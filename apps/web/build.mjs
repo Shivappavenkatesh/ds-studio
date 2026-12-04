@@ -2,10 +2,11 @@
 // Usage: npm run web:build
 import { build } from 'esbuild';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 
 const here = new URL('.', import.meta.url);
 const result = await build({
-  entryPoints: [new URL('src/main.ts', here).pathname],
+  entryPoints: [fileURLToPath(new URL('src/main.ts', here))],
   bundle: true,
   format: 'iife',
   platform: 'browser',
