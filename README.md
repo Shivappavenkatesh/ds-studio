@@ -22,7 +22,7 @@ Requires Node **22.18+** (TypeScript runs natively — no build step for the eng
 
 ```bash
 npm install            # dev tooling only: typescript, @types/node, esbuild
-npm run verify         # typecheck + 37 tests + Acme example + playground build
+npm run verify         # typecheck + 37 tests + Acme example + playground and web app builds
 npm run build:acme     # writes out/acme/*
 open out/acme/preview.html
 ```
@@ -38,6 +38,22 @@ open out/acme/preview.html
 | `ops.json` | Figma operations for the plugin |
 | `tokens.css` / `tokens.json` | Web projection (light + dark) and a DTCG-style export |
 | `preview.html` | Visual review: ramps, light/dark UI sample, type per channel, findings |
+
+## The DS Studio app (product UI)
+
+`apps/web` is the product front end, built from the Figma screens "DS Studio — Product UI · Build new". It is wired to the Phase 0 engine:
+
+```bash
+npm run web:build          # → apps/web/dist/index.html (one self-contained file)
+open apps/web/dist/index.html
+```
+
+- **Agency workspace.** Sidebar, client dashboard, and a project header with the 7-step stepper (Setup → Intake → Brand DNA → Foundations → Components → Docs → Handoff).
+- **Each step runs the real pipeline.** Steps covered: channel cards, ranked intake with conflict decisions, Brand DNA with personality sliders, and the Color, Type, Space, Shape and Motion foundations with standards checks. Handoff exports the Figma ops (paste them into the plugin), CSS, tokens JSON and the report.
+- **Approvals and locks.** Approvals gate the next step. Editing an approved stage reopens it and everything after it, matching the model's stage locks.
+- **Sample data.** Three fictional sample clients are included; state is kept in the browser's localStorage.
+- **Phase 2.** Components and Docs are placeholders for now.
+- **No framework.** It is vanilla TypeScript (an HTML-string UI kit in `src/ui.ts`) with no framework; the helpers map 1:1 to React components later.
 
 ## Try it in the browser — Playground
 
@@ -85,6 +101,7 @@ packages/
   pipeline/    Build New flow with approval gates, intake reconciliation, exports
 apps/
   cli/            `build` and `check` commands
+  web/            DS Studio product UI (Build new flow) wired to the engine
   playground/     Browser UI for testing the engine (bundled to one HTML file with esbuild)
   figma-plugin/   The only writer to Figma (manifest, code.ts, ui.html)
 examples/acme/    Example intake output
