@@ -26,11 +26,11 @@ import {
 } from './state.ts';
 
 const state: AppState = load();
-const ui: S.UIState & { drawer: boolean; ball: boolean } = { previewMode: 'light', drawer: false, ball: false };
+const ui: S.UIState & { drawer: boolean; ball: boolean } = { previewMode: 'light', drawer: false, ball: false, goldenChannel: null, goldenTab: 'matrix', docPage: 'component-button', docChannel: 'all', notify: 'batch' };
 const root = document.getElementById('root') as HTMLElement;
 
 // ---------------------------------------------------------------- routing
-const ROUTES = new Set<Route>(['projects', 'details', 'channels', 'intake', 'dna', 'color', 'type', 'space', 'shape', 'motion', 'components', 'docs', 'handoff']);
+const ROUTES = new Set<Route>(['projects', 'details', 'channels', 'intake', 'dna', 'color', 'type', 'space', 'shape', 'motion', 'components', 'golden', 'docs', 'handoff']);
 function parse(): { p: Project | null; route: Route } {
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   const p = state.projects.find((x) => x.id === parts[0]) ?? null;
@@ -46,7 +46,9 @@ function go(route: Route, p: Project | null = parse().p): void {
 }
 /** Where a project should open: the first stage still waiting for the designer. */
 function resumeRoute(p: Project): Route {
-  if (p.published || p.approved.includes('foundations')) return 'handoff';
+  if (p.published || p.approved.includes('docs')) return 'handoff';
+  if (p.approved.includes('components')) return 'docs';
+  if (p.approved.includes('foundations')) return p.planApproved ? 'golden' : 'components';
   if (p.approved.includes('dna')) return F_TABS.find((t) => !p.fApproved.includes(t.id))?.id ?? 'color';
   if (p.approved.includes('intake')) return 'dna';
   if (p.approved.includes('setup')) return 'intake';
@@ -79,7 +81,7 @@ function topbar(p: Project | null, route: Route): string {
 }
 
 function mobilenav(p: Project | null, route: Route): string {
-  const links: [string, string][] = p ? [['projects', 'Clients'], ...STAGES.filter((s) => !s.phase2).map((s) => [s.route, s.label] as [string, string])] : [['projects', 'Clients']];
+  const links: [string, string][] = p ? [['projects', 'Clients'], ...STAGES.map((s) => [s.route, s.label] as [string, string])] : [['projects', 'Clients']];
   return `<nav class="mobilenav" aria-label="Steps">${links.map(([r, l]) => `<button type="button" class="btn ${ROUTE_STAGE[r as Route] === ROUTE_STAGE[route] ? 'pri' : ''}" style="height:32px" data-route="${r}">${esc(l)}</button>`).join('')}</nav>`;
 }
 
@@ -87,9 +89,9 @@ function projectHeader(p: Project, route: Route): string {
   const cur = ROUTE_STAGE[route];
   const steps = STAGES.map((s, i) => {
     const done = p.approved.includes(s.id) || (s.id === 'handoff' && p.published);
-    const ok = s.phase2 || canVisit(p, s.id);
+    const ok = canVisit(p, s.id);
     const cls = s.id === cur ? 'cur' : done ? 'done' : '';
-    return `${i ? `<span class="sline ${done ? 'done' : ''}"></span>` : ''}<button type="button" class="step ${cls}" data-route="${s.route}" ${ok ? '' : 'disabled title="Approve the previous step first"'}><span class="c">${done ? icon('check', 12, 'stroke-width="3"') : s.phase2 ? icon('lock', 11) : i + 1}</span>${s.label}${s.phase2 ? '<span class="lk">Phase 2</span>' : ''}</button>`;
+    return `${i ? `<span class="sline ${done ? 'done' : ''}"></span>` : ''}<button type="button" class="step ${cls}" data-route="${s.route}" ${ok ? '' : 'disabled title="Approve the previous step first"'}><span class="c">${done ? icon('check', 12, 'stroke-width="3"') : i + 1}</span>${s.label}</button>`;
   }).join('');
   return `<section class="ph"><div class="phr"><div class="pht"><span class="cl" style="background:${esc(p.colors.primary)}">${esc(p.client.slice(0, 1))}</span><div><h1>${esc(p.client)} — ${esc(p.project)}</h1><small>${p.base === 'house' ? 'Studio Nord house kit' : 'DS Studio base'} · updated ${esc(p.updated)}</small></div>${badge('brand', 'Build new')}</div>
     <div class="btns"><span class="chs" title="${esc(p.channels.map(channelLabel).join(', '))}">${p.channels.map((c) => `<span>${icon(CHANNEL_META[c]?.icon ?? 'box', 14)}</span>`).join('')}</span>${btn('ghost', 'Activity', { 'data-action': 'activity' }, 'refresh')}${btn('sec', 'Share', { 'data-action': 'soon' }, 'share')}</div></div>
@@ -109,8 +111,9 @@ function view(p: Project, route: Route): S.View {
     case 'space': return S.space(p, out);
     case 'shape': return S.shape(p, out);
     case 'motion': return S.motion(p, out);
-    case 'components': return S.later('components');
-    case 'docs': return S.later('docs');
+    case 'components': return S.components(p, out);
+    case 'golden': return S.golden(p, out, ui);
+    case 'docs': return S.docs(p, out, ui);
     case 'handoff': return S.handoff(p, out);
     default: return S.details(p);
   }
@@ -120,7 +123,8 @@ function render(): void {
   let { p, route } = parse();
   if (p) {
     const st = ROUTE_STAGE[route];
-    if (st && st !== 'components' && st !== 'docs' && !canVisit(p, st)) {
+    if (route === 'golden' && !p.planApproved && !p.approved.includes('components')) route = 'components';
+    if (st && !canVisit(p, st)) {
       route = resumeRoute(p);
       history.replaceState(null, '', `#/${p.id}/${route}`);
     }
@@ -128,8 +132,9 @@ function render(): void {
   }
   const v = p ? view(p, route) : S.dashboard(state);
   const isF = F_TABS.some((t) => t.id === route);
+  const sub = isF && p ? S.subnav(p, route as FTab) : v.sub;
   const body = p
-    ? `<div class="body ${isF ? 'sub' : ''} ${v.panel ? '' : 'wide'}">${isF ? `<nav class="subnav" aria-label="Foundations">${S.subnav(p, route as FTab)}</nav>` : ''}<main class="canvas">${v.main}</main>${v.panel ? `<aside class="panel">${v.panel}</aside>` : ''}</div>`
+    ? `<div class="body ${sub ? 'sub' : ''} ${v.panel ? '' : 'wide'}">${sub ? `<nav class="subnav" aria-label="${isF ? 'Foundations' : 'Section'}">${sub}</nav>` : ''}<main class="canvas">${v.main}</main>${v.panel ? `<aside class="panel">${v.panel}</aside>` : ''}</div>`
     : `<div class="body wide"><main class="canvas">${v.main}</main></div>`;
   root.innerHTML = `<div class="app">${sidebar(!p)}<div class="mainc">${topbar(p, route)}${mobilenav(p, route)}${p ? projectHeader(p, route) : ''}${body}</div></div>${ui.drawer && p ? S.activity(p, runProject(p)) : ''}`;
   save(state);
@@ -206,7 +211,7 @@ root.addEventListener('input', (e) => {
   if (twin) twin.value = el.value.toUpperCase();
 });
 
-const SEG_KEYS = new Set(['chroma', 'typeRatio', 'typeBase']);
+const SEG_KEYS = new Set(['chroma', 'typeRatio', 'typeBase', 'componentSet', 'voice']);
 root.addEventListener('click', (e) => {
   const t = (e.target as HTMLElement).closest<HTMLElement>('[data-route],[data-action],[data-seg]');
   if (!t || (t as HTMLButtonElement).disabled) return;
@@ -216,6 +221,9 @@ root.addEventListener('click', (e) => {
     const v = t.dataset.v ?? '';
     if (k === 'previewMode') {
       ui.previewMode = v === 'dark' ? 'dark' : 'light';
+      render();
+    } else if (k === 'goldenChannel' || k === 'goldenTab' || k === 'docChannel' || k === 'notify') {
+      (ui as unknown as Record<string, string>)[k] = v;
       render();
     } else if (p && SEG_KEYS.has(k) && setPath(p, k, v)) edited(p, k);
     return;
@@ -301,12 +309,48 @@ root.addEventListener('click', (e) => {
       const tab = arg as FTab;
       approveTab(p, tab);
       const next = F_TABS.find((x) => !p.fApproved.includes(x.id));
-      toast(next ? `${F_TABS.find((x) => x.id === tab)?.label} approved` : 'Foundations approved — ready for handoff');
-      go(next ? next.id : 'handoff', p);
+      toast(next ? `${F_TABS.find((x) => x.id === tab)?.label} approved` : 'Foundations approved — on to the component plan');
+      go(next ? next.id : 'components', p);
       break;
     }
     case 'copy':
       void copy(S.exportText[arg] ?? '', arg === 'ops' ? 'Figma ops' : arg === 'css' ? 'CSS' : arg === 'tokens' ? 'Tokens JSON' : 'Report');
+      break;
+    case 'start-golden':
+      p.planApproved = true;
+      p.updated = 'just now';
+      toast('Plan accepted — building the golden Button first');
+      go('golden', p);
+      break;
+    case 'approve-golden':
+      approveStage(p, 'components');
+      toast(`Button approved — the remaining components build in batches`);
+      go('docs', p);
+      break;
+    case 'doc-page':
+      ui.docPage = arg;
+      render();
+      break;
+    case 'apply-term': {
+      const from = (document.getElementById('term-from') as HTMLInputElement | null)?.value.trim() ?? '';
+      const to = (document.getElementById('term-to') as HTMLInputElement | null)?.value.trim() ?? '';
+      if (!from || !to || from.toLowerCase() === to.toLowerCase()) return toast('Enter the word to replace and its replacement');
+      const n = S.termCount(p, from);
+      p.terms = [...(p.terms ?? []), { from, to }];
+      p.approved = p.approved.filter((x) => x !== 'docs' && x !== 'handoff');
+      p.published = false;
+      render();
+      toast(n ? `“${from}” → “${to}” applied to all docs (${n} change${n === 1 ? '' : 's'})` : `No “${from}” in the docs yet — the rule applies to future pages`);
+      break;
+    }
+    case 'undo-term':
+      p.terms = (p.terms ?? []).filter((_, i) => String(i) !== arg);
+      render();
+      break;
+    case 'approve-docs':
+      approveStage(p, 'docs');
+      toast('Docs approved — ready for handoff');
+      go('handoff', p);
       break;
     case 'publish':
       p.published = true;

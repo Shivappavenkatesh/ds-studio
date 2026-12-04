@@ -169,18 +169,46 @@ export interface Scales {
   rationale: string[];
 }
 
-// ---------- Components (Phase 2; minimal shape decided now) ----------
+// ---------- Components ----------
+
+/**
+ * How a channel gets a component:
+ *   shared      — the core spec as-is
+ *   native      — iOS variant generated from the shared spec (HIG conventions)
+ *   material    — Android variant generated from the shared spec (Material conventions)
+ *   bulletproof — email: table-based markup that renders in every client
+ *   table-safe  — email: layout-only variant built from tables
+ */
+export type ChannelVariantKind = 'shared' | 'native' | 'material' | 'bulletproof' | 'table-safe';
+
+export type ComponentGroup = 'golden' | 'controls' | 'core' | 'channel';
+export type ComponentSetId = 'starter' | 'product' | 'enterprise';
+
+export interface ComponentSize {
+  name: 'S' | 'M' | 'L' | 'XL';
+  height: number;
+  /** Omitted = every channel; otherwise only these channels get the size. */
+  channels?: ChannelId[];
+  note?: string;
+}
 
 export interface ComponentSpec {
   id: string;
   name: string;
   tier: 0 | 1 | 2 | 3;
+  group: ComponentGroup;
+  /** Channels that get this component (keys of `variants`). */
   channels: ChannelId[];
+  variants: Partial<Record<ChannelId, ChannelVariantKind>>;
   anatomy: string[];
   props: { name: string; type: 'variant' | 'boolean' | 'text' | 'instance'; values?: string[] }[];
   states: string[];
+  sizes?: ComponentSize[];
   /** part.property → semantic token name */
   bindings: Record<string, string>;
+  /** Per-channel adaptations of the shared spec, in plain language. */
+  adaptations?: Partial<Record<ChannelId, string>>;
+  status: 'planned' | 'built' | 'approved';
 }
 
 // ---------- Governance ----------

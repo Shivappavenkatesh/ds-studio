@@ -21,7 +21,7 @@ architecture" in the DS Product Figma page).
 - `tokens` — primitives (OKLCH ramps, pinned brand colors) and semantic tokens (light/dark)
 - `type` — one token set, translated per channel (`perChannel`)
 - `scales` — space, radius, control heights per channel, motion — each with a DNA rationale
-- `components` — shape fixed now, filled in Phase 2
+- `components` — specs per component: tier, group, per-channel variant kind (shared · native · material · bulletproof · table-safe), sizes, token bindings, adaptations. Docs are a projection of the model, never stored
 - `decisions`, `approvals` — governance
 
 Dimensions decided on day one: **channel × mode × locale × brand**.

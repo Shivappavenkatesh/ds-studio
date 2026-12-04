@@ -1,8 +1,10 @@
 /**
  * Screens of the Build New flow, matching "DS Studio — Product UI · Build new" in Figma:
  * 01 Details · 02 Channels · 03 Intake · 04 Brand DNA · 05 Color · 06 Type · Space/Shape/Motion
- * · 07–09 Components/Docs (Phase 2) · 10 Handoff, plus the dashboard and activity drawer.
+ * · 07–09 Components/Docs (stage2.ts) · 10 Handoff, plus the dashboard and activity drawer.
  */
+
+export * from './stage2.ts';
 
 import type { ChannelId, DSModel, ModeId, SemanticToken } from '#model';
 import { MIN_RATIO } from '#engines';
@@ -19,10 +21,14 @@ export interface View {
 }
 export interface UIState {
   previewMode: ModeId;
+  goldenChannel: ChannelId | null;
+  goldenTab: 'matrix' | 'anatomy' | 'sizes' | 'tokens' | 'a11y';
+  docPage: string;
+  docChannel: ChannelId | 'all';
+  notify: 'batch' | 'done';
 }
 
 export const exportText: Record<string, string> = {};
-const FIGMA_URL = 'https://www.figma.com/design/vvr3NnmnUBh5qZPG7GrxHs/Local-BIOGEN-DS-SANDBOX?node-id=29046-2';
 
 // ---------------------------------------------------------------- helpers
 const hexOf = (m: DSModel, n: string) => m.tokens.primitives.find((p) => p.name === n)?.hex ?? '#FF00FF';
@@ -34,11 +40,11 @@ const textOn = (hex: string) => {
   const n = parseInt(hex.slice(1), 16);
   return (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255 > 0.55 ? '#000' : '#fff';
 };
-const fam = (f: string, fb: string) => `'${f.replace(/'/g, '')}', ${fb}`;
+export const fam = (f: string, fb: string) => `'${f.replace(/'/g, '')}', ${fb}`;
 const pct = (v: number, max: number) => `${Math.max(2, Math.min(100, (v / max) * 100))}%`;
 const failed = (r: BuildResult, ids: (id: string) => boolean): Finding[] => r.report.findings.filter((f) => !f.passed && ids(f.ruleId));
 const sevTone = (f: Finding) => (f.severity === 'error' ? 'bad' : f.severity === 'warning' ? 'warn' : 'neutral') as 'bad' | 'warn' | 'neutral';
-const needsModel = (out: Outcome): View => ({
+export const needsModel = (out: Outcome): View => ({
   main: `<div class="card"><h3>Resolve intake first</h3><p class="muted">This step needs a reconciled brand. ${out.kind === 'intake' ? esc(out.message) : out.kind === 'error' ? esc(out.message) : ''}</p>${btn('pri', 'Go to intake', { 'data-route': 'intake' })}</div>`,
 });
 function bar(v: number, max: number, color = 'var(--brand)'): string {
@@ -363,15 +369,6 @@ export function motion(p: Project, out: Outcome): View {
 }
 
 // ---------------------------------------------------------------- 07–09 phase 2
-export function later(kind: 'components' | 'docs'): View {
-  const t = kind === 'components'
-    ? ['Components arrive in Phase 2', 'Golden component (Button) first, then tiered builds with an evaluator loop and batch review — 28 core components plus channel variants.']
-    : ['Docs arrive in Phase 2', 'Usage guidance generated from the model and Brand DNA, editable inline, published as a white-label docs site.'];
-  return {
-    main: `<div class="card" style="max-width:640px;justify-self:center;text-align:center;display:grid;gap:12px;justify-items:center;padding:40px">${iconBox('lock', 48)}<h2 class="t">${t[0]}</h2><p class="muted">${t[1]}</p><p class="faint">Phase 0 skips ahead to Handoff so you can take the foundations into Figma now.</p><div class="btns"><a class="btn" href="${FIGMA_URL}" target="_blank" rel="noopener">See the designs in Figma</a>${btn('pri', 'Go to handoff', { 'data-route': 'handoff' })}</div></div>`,
-  };
-}
-
 // ---------------------------------------------------------------- 10 handoff
 export function handoff(p: Project, out: Outcome): View {
   if (out.kind !== 'ok') return needsModel(out);
@@ -393,13 +390,13 @@ export function handoff(p: Project, out: Outcome): View {
         <div class="card" style="display:grid;gap:10px;align-content:start;justify-items:start">${iconBox('layers')}<b>Figma library</b><span class="faint">Copy, then paste into the DS Studio plugin and Apply &amp; verify.</span>${btn('pri', 'Copy Figma ops', { 'data-action': 'copy', 'data-arg': 'ops' }, 'copy')}</div>
         <div class="card" style="display:grid;gap:10px;align-content:start;justify-items:start">${iconBox('share')}<b>Token export</b><span class="faint">Web CSS variables (light + dark) and DTCG-style JSON.</span><div class="btns">${btn('sec', 'Copy CSS', { 'data-action': 'copy', 'data-arg': 'css' })}${btn('sec', 'Copy JSON', { 'data-action': 'copy', 'data-arg': 'tokens' })}</div></div>
         <div class="card" style="display:grid;gap:10px;align-content:start;justify-items:start">${iconBox('file')}<b>Standards report</b><span class="faint">${r.report.summary.errors} errors · ${r.report.summary.warnings} warnings · with citations.</span>${btn('sec', 'Copy report', { 'data-action': 'copy', 'data-arg': 'report' })}</div>
-        <div class="card" style="display:grid;gap:10px;align-content:start;justify-items:start;opacity:.75">${iconBox('globe')}<b>Docs site</b><span class="faint">White-label docs from the model.</span>${badge('neutral', 'Phase 2')}</div>
+        <div class="card" style="display:grid;gap:10px;align-content:start;justify-items:start">${iconBox('globe')}<b>Docs site</b><span class="faint">ds.${esc(p.client.toLowerCase().replace(/\W+/g, ''))}.com · ${r.docs.counts.pages} pages · ${r.docs.voice} voice</span>${p.approved.includes('docs') ? badge('ok', 'Approved') : badge('warn', 'Docs not approved')}</div>
       </div>
       ${flags.length ? `<div class="note warn" style="display:block"><b>${icon('alert', 16)} Carried into the client report · ${flags.length} flag${flags.length > 1 ? 's' : ''}</b>${flags.map((f) => `<div style="margin-top:6px">• ${esc(f.message)} <span class="faint">(${esc(f.citation)})</span></div>`).join('')}</div>` : ''}
       <pre id="copyout" style="display:none"></pre>`,
     panel: `<h3 style="font:600 16px/24px Inter;margin:0">White-label</h3>
       ${field('wl-a', 'Agency logo', 'studio-nord.svg', { readonly: true })}${field('wl-c', 'Client logo', `${p.client.toLowerCase().replace(/\W+/g, '-')}-logo.svg`, { readonly: true })}${field('wl-d', 'Docs domain', `ds.${p.client.toLowerCase().replace(/\W+/g, '')}.com`, { readonly: true })}
-      <div class="card" style="background:var(--subtle);border:0;padding:12px"><b>Release notes · v1.0</b><p class="faint" style="margin:6px 0 0">Brand DNA and ${F_TABS.length} foundations across ${m.project.channels.map((c) => channelLabel(c.id)).join(', ')}. ${r.report.summary.errors} errors, ${flags.length} open flags.</p></div>
+      <div class="card" style="background:var(--subtle);border:0;padding:12px"><b>Release notes · v1.0</b><p class="faint" style="margin:6px 0 0">Brand DNA, ${F_TABS.length} foundations and ${r.plan.counts.total} components (${r.plan.counts.core} core + ${r.plan.counts.channel} channel) across ${m.project.channels.map((c) => channelLabel(c.id)).join(', ')}. ${r.report.summary.errors} errors, ${flags.length} open flags.</p></div>
       <div class="grow"></div>
       <div class="btns">${btn('sec', 'Activity', { 'data-action': 'activity' })}${btn('pri', p.published ? 'Published ✓' : 'Publish v1.0', { 'data-action': 'publish', disabled: p.published || r.report.summary.errors > 0 })}</div>`,
   };

@@ -5,20 +5,21 @@
  * mirroring the model-level stage locks.
  */
 
-import type { ChannelId } from '#model';
+import type { ChannelId, ComponentSetId } from '#model';
 import { PRESETS, type PlayState } from '../../playground/src/presets.ts';
 
 export type Stage = 'setup' | 'intake' | 'dna' | 'foundations' | 'components' | 'docs' | 'handoff';
 export type FTab = 'color' | 'type' | 'space' | 'shape' | 'motion';
-export type Route = 'projects' | 'details' | 'channels' | 'intake' | 'dna' | FTab | 'components' | 'docs' | 'handoff';
+export type Route = 'projects' | 'details' | 'channels' | 'intake' | 'dna' | FTab | 'components' | 'golden' | 'docs' | 'handoff';
+export type Voice = 'friendly' | 'neutral' | 'technical';
 
-export const STAGES: { id: Stage; label: string; phase2?: boolean; route: Route }[] = [
+export const STAGES: { id: Stage; label: string; route: Route }[] = [
   { id: 'setup', label: 'Setup', route: 'details' },
   { id: 'intake', label: 'Intake', route: 'intake' },
   { id: 'dna', label: 'Brand DNA', route: 'dna' },
   { id: 'foundations', label: 'Foundations', route: 'color' },
-  { id: 'components', label: 'Components', route: 'components', phase2: true },
-  { id: 'docs', label: 'Docs', route: 'docs', phase2: true },
+  { id: 'components', label: 'Components', route: 'components' },
+  { id: 'docs', label: 'Docs', route: 'docs' },
   { id: 'handoff', label: 'Handoff', route: 'handoff' },
 ];
 export const F_TABS: { id: FTab; label: string; icon: string }[] = [
@@ -41,6 +42,7 @@ export const ROUTE_STAGE: Record<Route, Stage | null> = {
   shape: 'foundations',
   motion: 'foundations',
   components: 'components',
+  golden: 'components',
   docs: 'docs',
   handoff: 'handoff',
 };
@@ -52,6 +54,14 @@ export interface Project extends PlayState {
   fApproved: FTab[];
   published: boolean;
   updated: string;
+  /** Component set for the plan (Starter · Product · Enterprise). */
+  componentSet?: ComponentSetId;
+  /** Plan accepted → golden review unlocked. Golden approval approves the Components stage. */
+  planApproved?: boolean;
+  /** Docs voice; omitted = derived from the Brand DNA personality. */
+  voice?: Voice;
+  /** Terminology changes applied to every doc page, in order. */
+  terms?: { from: string; to: string }[];
 }
 
 export interface AppState {
@@ -112,8 +122,6 @@ const idx = (st: Stage) => STAGES.findIndex((x) => x.id === st);
 
 export function canVisit(p: Project, st: Stage): boolean {
   if (st === 'setup') return true;
-  if (st === 'components' || st === 'docs') return false;
-  if (st === 'handoff') return p.approved.includes('foundations');
   const prev = STAGES[idx(st) - 1];
   return prev ? p.approved.includes(prev.id) : true;
 }
@@ -124,13 +132,15 @@ export function ownerOf(key: string): { stage: Stage; tab?: FTab } {
   if (key.startsWith('colors.') || key === 'webPrimary' || key === 'fonts.display' || key === 'fonts.ui' || key.startsWith('resolutions')) return { stage: 'intake' };
   if (key === 'summary' || key.startsWith('personality.') || key === 'fonts.displayLicense' || key === 'fonts.displayMin' || key === 'fonts.email') return { stage: 'dna' };
   if (key === 'typeRatio' || key === 'typeBase') return { stage: 'foundations', tab: 'type' };
+  if (key === 'componentSet') return { stage: 'components' };
+  if (key === 'voice' || key === 'terms') return { stage: 'docs' };
   return { stage: 'foundations', tab: 'color' };
 }
 
 /** Reopens the owning stage and everything after it. Returns the label of what was reopened, if anything. */
 export function invalidate(p: Project, key: string): string | null {
   const { stage, tab } = ownerOf(key);
-  const before = p.approved.length + p.fApproved.length + (p.published ? 1 : 0);
+  const before = p.approved.length + p.fApproved.length + (p.planApproved ? 1 : 0) + (p.published ? 1 : 0);
   if (stage === 'foundations' && tab) {
     p.fApproved = p.fApproved.filter((t) => t !== tab);
     p.approved = p.approved.filter((s) => idx(s) < idx('foundations'));
@@ -140,9 +150,10 @@ export function invalidate(p: Project, key: string): string | null {
     p.approved = p.approved.filter((s) => idx(s) < from);
     if (from <= idx('foundations')) p.fApproved = [];
   }
+  if (idx(stage) <= idx('components')) p.planApproved = false;
   p.published = false;
   p.updated = 'just now';
-  const after = p.approved.length + p.fApproved.length;
+  const after = p.approved.length + p.fApproved.length + (p.planApproved ? 1 : 0);
   if (after === before) return null;
   return stage === 'foundations' ? `Foundations · ${tab}` : (STAGES.find((s) => s.id === stage)?.label ?? stage);
 }
@@ -158,7 +169,7 @@ export function approveTab(p: Project, t: FTab): void {
 }
 
 export function stageProgress(p: Project): { done: number; total: number; label: string } {
-  const live = STAGES.filter((s) => !s.phase2);
+  const live = STAGES;
   const done = live.filter((s) => p.approved.includes(s.id)).length + (p.published ? 1 : 0) - (p.approved.includes('handoff') ? 1 : 0);
   const next = live.find((s) => !p.approved.includes(s.id) && !(s.id === 'handoff' && p.published));
   return { done: Math.min(done, live.length), total: live.length, label: p.published ? 'Published v1.0' : next ? `${next.label}` : 'Ready to publish' };

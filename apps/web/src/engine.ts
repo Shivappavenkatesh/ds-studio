@@ -14,7 +14,7 @@ export type Outcome =
 const cache = new Map<string, Outcome>();
 
 export function runProject(p: Project): Outcome {
-  const input = toInput(p);
+  const input = { ...toInput(p), components: { set: p.componentSet ?? 'product', ...(p.voice ? { voice: p.voice } : {}) } };
   const key = JSON.stringify(input);
   const hit = cache.get(key);
   if (hit) return hit;

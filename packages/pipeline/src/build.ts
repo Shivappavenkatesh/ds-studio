@@ -23,9 +23,24 @@ import {
   type DSModel,
   type Personality,
   type PrimitiveToken,
+  type ComponentSetId,
   type Typeface,
 } from '#model';
-import { buildScales, buildSemanticTokens, buildTypeScale, generateRamp, STATUS_DEFAULTS, type ChromaCurve } from '#engines';
+import {
+  buildScales,
+  buildSemanticTokens,
+  buildTypeScale,
+  generateDocs,
+  generateRamp,
+  planComponents,
+  reviewGolden,
+  STATUS_DEFAULTS,
+  type ChromaCurve,
+  type ComponentPlan,
+  type DocSet,
+  type GoldenReview,
+  type Voice,
+} from '#engines';
 import { runRules, type Report, type Rule } from '#knowledge';
 import { compileOps, type CompiledOps } from '#ops';
 import { reconcile } from './reconcile.ts';
@@ -46,6 +61,8 @@ export interface BrandInput {
     usage?: Partial<Record<ColorRoleId, string>>;
   };
   foundations?: { typeBase?: number; typeRatio?: number; chroma?: ChromaCurve; neutralTint?: number };
+  /** Component set and docs voice. Defaults: product set, voice from personality. */
+  components?: { set?: ComponentSetId; voice?: Voice };
 }
 
 export class GateBlockedError extends Error {
@@ -63,6 +80,9 @@ export interface BuildResult {
   model: DSModel;
   report: Report;
   ops: CompiledOps;
+  plan: ComponentPlan;
+  golden: GoldenReview;
+  docs: DocSet;
   notes: string[];
 }
 
@@ -214,7 +234,30 @@ export function buildNew(input: BrandInput, opts: BuildOptions): BuildResult {
   }
   store.approve('foundations', designer, `Standards: ${report.summary.errors} errors, ${report.summary.warnings} warnings`);
 
-  // ---- Figma ops for everything approved so far
+  // ---- Figma ops for foundations (component ops arrive with the component compiler)
   const ops = compileOps(null, store.current, { projectId: input.project.id, fromVersion: null, toVersion: store.head });
-  return { store, model: store.current, report, ops, notes };
+
+  // ---- Components: plan by channel, golden review first
+  const plan = planComponents(store.current, input.components?.set ?? 'product');
+  const golden = reviewGolden(store.current);
+  const specs = plan.components.map((c) => (c.id === 'button' ? { ...golden.spec, status: 'built' as const } : c));
+  store.commit({
+    author: 'engine:components',
+    reason: `${plan.set} set: ${plan.counts.core} core + ${plan.counts.channel} channel components, ${plan.counts.variants} channel variants; golden Button evaluated in ${golden.iterations.length} step(s)`,
+    dnaRef: 'personality',
+    ops: [
+      { op: 'replace', path: '/components', value: specs },
+      { op: 'replace', path: '/project/stage', value: 'components' },
+    ],
+  });
+  const goldenFails = golden.checks.filter((c) => c.status === 'fail');
+  if (goldenFails.length && !opts.allowFailures) throw new GateBlockedError('components', `Golden component has ${goldenFails.length} failing check(s)`, goldenFails);
+  store.approve('components', designer, `Golden Button approved; propagates to ${golden.propagates.summary}`);
+
+  // ---- Docs: a projection of the approved model
+  const docs = generateDocs(store.current, plan, golden, input.components?.voice);
+  store.commit({ author: 'engine:docs', reason: `${docs.counts.pages} pages in the ${docs.voice} voice`, ops: [{ op: 'replace', path: '/project/stage', value: 'docs' }] });
+  store.approve('docs', designer, `${docs.counts.complete} of ${docs.counts.pages} pages complete`);
+
+  return { store, model: store.current, report, ops, plan, golden, docs, notes };
 }
