@@ -1,0 +1,61 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { loadStarterRules } from '#knowledge';
+import { buildNew, type BrandInput } from '#pipeline';
+import { applyPatch } from '#model';
+import { compileOps, desiredOps, opIdentity, COLLECTIONS } from '#ops';
+
+const acme = async () => {
+  const input = JSON.parse(await readFile(new URL('../../../examples/acme/brand.json', import.meta.url), 'utf8')) as BrandInput;
+  return buildNew(input, { rules: await loadStarterRules(), clock: () => 'T' });
+};
+
+test('first compile creates everything, in dependency order, with unique keys', async () => {
+  const { model, store } = await acme();
+  const ops = compileOps(null, model, { projectId: 'acme', fromVersion: null, toVersion: store.head });
+  const flat = ops.batches.flatMap((b) => b.ops);
+  assert.equal(ops.summary.creates, desiredOps(model).length);
+  const firstVar = flat.findIndex((o) => o.op === 'ensureVariable');
+  assert.ok(flat.slice(0, firstVar).every((o) => o.op === 'ensureCollection'));
+  const lastPrimitive = flat.map((o) => o.op === 'ensureVariable' && o.collection === COLLECTIONS.primitives).lastIndexOf(true);
+  const firstSemantic = flat.findIndex((o) => o.op === 'ensureVariable' && o.collection === COLLECTIONS.color);
+  assert.ok(lastPrimitive < firstSemantic, 'aliases target existing primitives');
+  assert.equal(new Set(flat.map((o) => o.key)).size, flat.length);
+});
+
+test('compiling the same model twice is deterministic', async () => {
+  const { model } = await acme();
+  const a = compileOps(null, model, { projectId: 'acme', fromVersion: null, toVersion: 1 });
+  const b = compileOps(null, model, { projectId: 'acme', fromVersion: null, toVersion: 1 });
+  assert.deepEqual(a, b);
+});
+
+test('a small model change produces a small diff and an exact inverse', async () => {
+  const { model } = await acme();
+  const i = model.tokens.semantic.findIndex((t) => t.name === 'text/secondary');
+  const next = applyPatch(model, [{ op: 'replace', path: `/tokens/semantic/${i}/modes/light`, value: 'neutral.700' }]);
+  const ops = compileOps(model, next, { projectId: 'acme', fromVersion: 1, toVersion: 2 });
+  const changed = ops.batches.flatMap((b) => b.ops).filter((o) => o.op !== 'ensureCollection');
+  assert.equal(ops.summary.updates, 1);
+  assert.equal(changed.length, 1);
+  assert.equal(opIdentity(changed[0]!), `variable:${COLLECTIONS.color}:text/secondary`);
+  const inv = ops.inverse.flatMap((b) => b.ops);
+  assert.equal(inv.length, 1);
+  assert.deepEqual((inv[0] as { valuesByMode: unknown }).valuesByMode, { Light: { alias: { collection: 'Primitives', name: 'neutral/600' } }, Dark: { alias: { collection: 'Primitives', name: 'neutral/300' } } });
+});
+
+test('removed tokens become remove ops, re-created by the inverse', async () => {
+  const { model } = await acme();
+  const next = structuredClone(model);
+  next.tokens.semantic = next.tokens.semantic.filter((t) => t.name !== 'fill/accent');
+  const ops = compileOps(model, next, { projectId: 'acme', fromVersion: 1, toVersion: 2 });
+  assert.equal(ops.summary.removes, 1);
+  assert.ok(ops.inverse.flatMap((b) => b.ops).some((o) => o.op === 'ensureVariable' && o.name === 'fill/accent'));
+});
+
+test('type variables use one mode per channel (the Platform dimension)', async () => {
+  const { model } = await acme();
+  const typeCollection = desiredOps(model).find((o) => o.op === 'ensureCollection' && o.name === COLLECTIONS.type);
+  assert.deepEqual(typeCollection && 'modes' in typeCollection ? typeCollection.modes : [], ['Web', 'iOS', 'Android', 'Website', 'Email']);
+});

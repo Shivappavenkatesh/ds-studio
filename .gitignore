@@ -1,0 +1,5 @@
+node_modules/
+out/
+apps/figma-plugin/code.js
+.DS_Store
+*.log

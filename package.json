@@ -1,0 +1,29 @@
+{
+  "name": "ds-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DS Studio — builds brand-specific design systems for agencies. Phase 0 core engine.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "imports": {
+    "#model": "./packages/model/src/index.ts",
+    "#engines": "./packages/engines/src/index.ts",
+    "#knowledge": "./packages/knowledge/src/index.ts",
+    "#ops": "./packages/ops/src/index.ts",
+    "#pipeline": "./packages/pipeline/src/index.ts"
+  },
+  "scripts": {
+    "build:acme": "node apps/cli/src/main.ts build examples/acme/brand.json --out out/acme",
+    "check:acme": "node apps/cli/src/main.ts check out/acme/model.json",
+    "test": "npm run -s plugin:build && node --test \"packages/**/test/*.test.ts\" \"apps/**/test/*.test.ts\"",
+    "typecheck": "tsc -p tsconfig.json",
+    "plugin:build": "tsc -p apps/figma-plugin/tsconfig.json",
+    "verify": "npm run typecheck && npm test && npm run build:acme && npm run plugin:build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.9.0"
+  }
+}

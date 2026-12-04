@@ -1,0 +1,84 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  :root { --brand:#5B4BDB; --brand-soft:#EFEDFF; --ink:#17181C; --sub:#5C5F66; --line:#E7E7EA; --ok:#16835A; --okbg:#E6F5EE; --warn:#A15C00; --warnbg:#FFF3DC; --bad:#C0362C; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px; font: 13px/18px Inter, system-ui, sans-serif; color: var(--figma-color-text, var(--ink)); background: var(--figma-color-bg, #fff); }
+  h1 { font-size:14px; margin:0 0 4px; display:flex; gap:8px; align-items:center; }
+  .mark { width:22px; height:22px; border-radius:6px; background:var(--brand); color:#fff; display:inline-flex; align-items:center; justify-content:center; font-size:11px; }
+  p.sub { margin:0 0 14px; color:var(--figma-color-text-secondary, var(--sub)); }
+  .card { border:1px solid var(--figma-color-border, var(--line)); border-radius:10px; padding:12px; margin-bottom:12px; }
+  .row { display:flex; gap:8px; }
+  button { flex:1; border:0; border-radius:8px; padding:9px 12px; font:500 13px Inter, system-ui; cursor:pointer; }
+  .primary { background:var(--brand); color:#fff; }
+  .secondary { background:transparent; border:1px solid var(--figma-color-border, #D4D5DA); color:inherit; }
+  button:disabled { opacity:.45; cursor:default; }
+  .bar { height:6px; border-radius:3px; background:var(--figma-color-bg-secondary, #F3F3F5); overflow:hidden; margin:8px 0 4px; }
+  .bar > i { display:block; height:100%; width:0; background:var(--brand); transition:width .2s; }
+  #log { height:180px; overflow:auto; font:12px/17px ui-monospace, Menlo, monospace; white-space:pre-wrap; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  input[type=file] { width:100%; }
+</style>
+</head>
+<body>
+  <h1><span class="mark">◆</span> DS Studio</h1>
+  <p class="sub">Applies an approved design system version to this file. Phase 0: load the <code>ops.json</code> produced by the CLI.</p>
+
+  <div class="card">
+    <input id="file" type="file" accept="application/json" />
+    <div id="meta" class="sub" style="margin-top:8px">No ops loaded.</div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button id="apply" class="primary" disabled>Apply & verify</button>
+      <button id="verify" class="secondary" disabled>Verify</button>
+      <button id="undo" class="secondary" disabled>Undo</button>
+    </div>
+    <div class="bar"><i id="bar"></i></div>
+    <div id="status" class="sub">Idle</div>
+  </div>
+
+  <div class="card"><div id="log"></div></div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const log = (msg, cls) => { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = msg; $('log').prepend(d); };
+  const post = (type, payload) => parent.postMessage({ pluginMessage: { type, payload } }, '*');
+
+  $('file').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { post('load', JSON.parse(await f.text())); }
+    catch (err) { log('Could not read file: ' + err, 'bad'); }
+  });
+  $('apply').onclick = () => { $('status').textContent = 'Applying…'; post('apply'); };
+  $('verify').onclick = () => post('verify');
+  $('undo').onclick = () => { $('status').textContent = 'Reverting…'; post('undo'); };
+
+  onmessage = ({ data }) => {
+    const m = data.pluginMessage; if (!m) return;
+    if (m.type === 'loaded') {
+      $('meta').textContent = `${m.projectId} · version ${m.version} · ${m.ops} operations`;
+      ['apply','verify','undo'].forEach((id) => $(id).disabled = false);
+      log(`Loaded ${m.ops} ops for ${m.projectId} v${m.version}`);
+    } else if (m.type === 'progress') {
+      $('bar').style.width = Math.round((m.done / Math.max(1, m.total)) * 100) + '%';
+      $('status').textContent = `${m.label}: batch ${m.batch} of ${m.batches}`;
+    } else if (m.type === 'result') {
+      $('status').textContent = `${m.label}: ${m.done} applied · ${m.skipped} already applied · ${m.failed.length} failed`;
+      log(`${m.label} done — ${m.done} applied, ${m.skipped} skipped`, m.failed.length ? 'bad' : 'ok');
+      m.failed.forEach((f) => log(`✕ ${f.key}: ${f.error}`, 'bad'));
+      m.warnings.forEach((w) => log(`! ${w}`, 'warn'));
+    } else if (m.type === 'verify') {
+      log(m.mismatches.length ? `Verify: ${m.mismatches.length} mismatches of ${m.checked} checks` : `Verify: ${m.checked} checks · 0 mismatches`, m.mismatches.length ? 'bad' : 'ok');
+      m.mismatches.slice(0, 50).forEach((x) => log('  ' + x, 'bad'));
+    } else if (m.type === 'error') {
+      log('Error: ' + m.message, 'bad');
+      $('status').textContent = 'Error';
+    }
+  };
+</script>
+</body>
+</html>

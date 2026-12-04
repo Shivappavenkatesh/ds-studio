@@ -1,0 +1,54 @@
+{
+  "$comment": "Example intake output for a fictional client. In the product these signals come from the intake parsers (PDF, website capture, logo, screenshots); here they are written by hand.",
+  "project": {
+    "id": "acme-ds-1",
+    "tenantId": "studio-nord",
+    "name": "Design system 1.0",
+    "client": "Acme Health",
+    "channels": [
+      { "id": "web", "primary": true },
+      { "id": "ios", "primary": false },
+      { "id": "android", "primary": false },
+      { "id": "website", "primary": false },
+      { "id": "email", "primary": false }
+    ],
+    "locales": ["en-IN"]
+  },
+  "designer": "ananya",
+  "sources": [
+    { "id": "src-brandbook", "kind": "pdf", "name": "Acme_Brand_Guidelines_2026.pdf", "rank": 1 },
+    { "id": "src-logo", "kind": "logo", "name": "logo-primary.svg", "rank": 2 },
+    { "id": "src-web", "kind": "url", "name": "acmehealth.com", "rank": 3 },
+    { "id": "src-app", "kind": "screens", "name": "old-app-screens.zip", "rank": 4 }
+  ],
+  "signals": [
+    { "id": "s1", "sourceId": "src-brandbook", "type": "color", "role": "primary", "value": "#2B59C3", "confidence": 0.95, "citation": { "source": "Brand book", "ref": "p.12" } },
+    { "id": "s2", "sourceId": "src-web", "type": "color", "role": "primary", "value": "#2D5BC5", "confidence": 0.8 },
+    { "id": "s3", "sourceId": "src-app", "type": "color", "role": "primary", "value": "#2B5AC4", "confidence": 0.7 },
+    { "id": "s4", "sourceId": "src-brandbook", "type": "color", "role": "accent", "value": "#E86F14", "confidence": 0.95, "citation": { "source": "Brand book", "ref": "p.14" } },
+    { "id": "s5", "sourceId": "src-web", "type": "color", "role": "accent", "value": "#E8701A", "confidence": 0.8 },
+    { "id": "s6", "sourceId": "src-app", "type": "color", "role": "accent", "value": "#FF6B00", "confidence": 0.6 },
+    { "id": "s7", "sourceId": "src-brandbook", "type": "color", "role": "neutral", "value": "#F4EFE8", "confidence": 0.9, "citation": { "source": "Brand book", "ref": "p.13" } },
+    { "id": "s8", "sourceId": "src-logo", "type": "color", "role": "ink", "value": "#1D2433", "confidence": 0.9 },
+    { "id": "s9", "sourceId": "src-brandbook", "type": "font", "role": "display", "value": "Recoleta", "confidence": 0.95, "citation": { "source": "Brand book", "ref": "p.18" } },
+    { "id": "s10", "sourceId": "src-app", "type": "font", "role": "display", "value": "Georgia", "confidence": 0.6 },
+    { "id": "s11", "sourceId": "src-brandbook", "type": "font", "role": "ui", "value": "Inter", "confidence": 0.95, "citation": { "source": "Brand book", "ref": "p.18" } },
+    { "id": "s12", "sourceId": "src-brandbook", "type": "tone", "value": "warm, assured", "confidence": 0.9 }
+  ],
+  "resolutions": {
+    "color.accent": "#E86F14",
+    "font.display": "Recoleta"
+  },
+  "dna": {
+    "summary": "Warm, assured healthcare. Calm surfaces, one confident blue for action, orange used sparingly.",
+    "personality": { "formalFriendly": 65, "calmEnergetic": 30, "classicModern": 70, "denseSpacious": 62 },
+    "constraints": ["WCAG AA everywhere", "Accent never used for body text", "No pure black"],
+    "usage": { "primary": "Trust · all primary actions", "accent": "Highlights only · never body text", "neutral": "Surfaces · cards", "ink": "Text · icons" },
+    "typefaces": [
+      { "role": "display", "fallbacks": ["Georgia", "serif"], "license": "needs-client", "minSize": 24 },
+      { "role": "ui", "fallbacks": ["Arial", "sans-serif"], "license": "ok" },
+      { "role": "email", "family": "Arial", "fallbacks": ["Helvetica", "sans-serif"], "license": "ok" }
+    ]
+  },
+  "foundations": { "typeBase": 16, "typeRatio": 1.25, "chroma": "natural", "neutralTint": 0.02 }
+}

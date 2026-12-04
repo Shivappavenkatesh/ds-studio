@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "target": "ES2017",
+    "lib": ["ES2019"],
+    "module": "esnext",
+    "strict": true,
+    "noEmit": false,
+    "outDir": ".",
+    "rootDir": ".",
+    "skipLibCheck": true,
+    "types": []
+  },
+  "files": ["figma-min.d.ts", "code.ts"]
+}

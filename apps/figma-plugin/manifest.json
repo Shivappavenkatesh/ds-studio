@@ -1,0 +1,13 @@
+{
+  "name": "DS Studio",
+  "id": "ds-studio-dev",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {
+    "allowedDomains": ["none"],
+    "reasoning": "Phase 0 loads ops from a local file. Phase 1 adds the DS Studio API domain for pairing."
+  }
+}
