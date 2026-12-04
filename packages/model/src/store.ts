@@ -1,14 +1,13 @@
 /**
  * Versioned model store. Each commit = one PatchEnvelope → one new version.
- * Phase 0 keeps versions in memory and can persist them to a JSON file;
+ * Phase 0 keeps versions in memory (the CLI writes them to history.json);
  * Phase 1 moves this to Postgres (JSONB snapshots + a patch-log table).
+ * No Node-only imports: the same code runs in the CLI and the browser playground.
  *
  * The store is branch-ready: every version records its parent, so adding
  * branches later (for many designers on one system) needs no data migration.
  */
 
-import { readFile, writeFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
 import type { Approval, DSModel, StageId } from './types.ts';
 import { applyPatch, checkPatchAllowed, type PatchEnvelope } from './patch.ts';
 
@@ -21,8 +20,16 @@ export interface ModelVersion {
   at: string;
 }
 
+/** Content hash for change detection (FNV-1a, two seeds). Not cryptographic; runs in Node and browsers. */
 export function hashModel(model: DSModel): string {
-  return createHash('sha256').update(JSON.stringify(model)).digest('hex').slice(0, 16);
+  const s = JSON.stringify(model);
+  let a = 0x811c9dc5, b = 0x01000193 ^ 0x9e3779b9;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x01000193 ^ 0x5bd1e995) >>> 0;
+  }
+  return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
 }
 
 export class ModelStore {
@@ -82,19 +89,8 @@ export class ModelStore {
     });
   }
 
+  /** Serializable form; persistence (file, Postgres) lives outside this browser-safe module. */
   toJSON(): { versions: ModelVersion[]; head: DSModel } {
-    return { versions: this.log, head: this.current };
-  }
-
-  async save(file: string): Promise<void> {
-    await writeFile(file, JSON.stringify(this.toJSON(), null, 2));
-  }
-
-  static async load(file: string): Promise<ModelStore> {
-    const data = JSON.parse(await readFile(file, 'utf8')) as { versions: ModelVersion[]; head: DSModel };
-    // Rebuild by replaying patches from version 0's content is not possible without
-    // the base snapshot, so persisted stores restart from the saved head.
-    const store = new ModelStore(data.head);
-    return store;
+    return { versions: [...this.log], head: this.current };
   }
 }

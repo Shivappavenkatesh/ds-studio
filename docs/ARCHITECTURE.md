@@ -46,7 +46,7 @@ commit as a version with a parent (branch-ready).
 guideline section ─▶ LLM proposes rules (offline) ─▶ validate ─▶ designer approves ─▶ compile ─▶ checks
 ```
 
-Rules are data (`packages/knowledge/rules/*.json`) with paraphrased titles, numbers and
+Rules are data (`packages/knowledge/src/starter-rules.ts`) with paraphrased titles, numbers and
 citations. `compileRule` turns each rule kind into a check; `runRules` produces a report.
 
 ## Figma write path

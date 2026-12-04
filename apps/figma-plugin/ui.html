@@ -24,10 +24,12 @@
 </head>
 <body>
   <h1><span class="mark">◆</span> DS Studio</h1>
-  <p class="sub">Applies an approved design system version to this file. Phase 0: load the <code>ops.json</code> produced by the CLI.</p>
+  <p class="sub">Applies an approved design system version to this file. Load the <code>ops.json</code> from the CLI, or paste ops copied from the Playground.</p>
 
   <div class="card">
     <input id="file" type="file" accept="application/json" />
+    <textarea id="paste" rows="3" placeholder="…or paste ops copied from the DS Studio Playground" style="width:100%;margin-top:8px;font:12px ui-monospace,Menlo,monospace;border:1px solid var(--figma-color-border,#D4D5DA);border-radius:8px;padding:8px;background:transparent;color:inherit"></textarea>
+    <button id="loadPaste" class="secondary" style="width:100%;margin-top:6px">Load pasted ops</button>
     <div id="meta" class="sub" style="margin-top:8px">No ops loaded.</div>
   </div>
 
@@ -53,7 +55,11 @@
     try { post('load', JSON.parse(await f.text())); }
     catch (err) { log('Could not read file: ' + err, 'bad'); }
   });
-  $('apply').onclick = () => { $('status').textContent = 'Applying…'; post('apply'); };
+  $('loadPaste').onclick = () => {
+    try { post('load', JSON.parse($('paste').value)); }
+    catch (err) { log('Pasted text is not valid JSON: ' + err, 'bad'); }
+  };
+  $('apply').onclick =() => { $('status').textContent = 'Applying…'; post('apply'); };
   $('verify').onclick = () => post('verify');
   $('undo').onclick = () => { $('status').textContent = 'Reverting…'; post('undo'); };
 

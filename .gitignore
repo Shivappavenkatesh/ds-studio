@@ -3,3 +3,4 @@ out/
 apps/figma-plugin/code.js
 .DS_Store
 *.log
+apps/playground/dist/

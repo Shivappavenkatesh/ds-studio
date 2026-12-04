@@ -21,8 +21,8 @@ brand inputs ─▶ Intake ─▶ Brand DNA ─▶ Foundations ─▶ Figma ops 
 Requires Node **22.18+** (TypeScript runs natively — no build step for the engine).
 
 ```bash
-npm install            # dev tooling only: typescript, @types/node
-npm run verify         # typecheck + 37 tests + Acme example + plugin build
+npm install            # dev tooling only: typescript, @types/node, esbuild
+npm run verify         # typecheck + 37 tests + Acme example + playground build
 npm run build:acme     # writes out/acme/*
 open out/acme/preview.html
 ```
@@ -39,11 +39,33 @@ open out/acme/preview.html
 | `tokens.css` / `tokens.json` | Web projection (light + dark) and a DTCG-style export |
 | `preview.html` | Visual review: ramps, light/dark UI sample, type per channel, findings |
 
+## Try it in the browser — Playground
+
+```bash
+npm run playground:build   # → apps/playground/dist/index.html (one self-contained file)
+open apps/playground/dist/index.html
+```
+
+The Playground runs the same engine packages in the browser. Edit brand colors, typefaces,
+personality, channels and type settings on the left; the right side re-runs the Build New
+pipeline on every change and shows:
+
+- **Gates** (Setup → Intake → Brand DNA → Foundations) — the Lumen Retail sample has a
+  primary-color conflict, so intake blocks until you pick a value
+- **Color** — OKLCH ramps (brand colors pinned), light/dark UI preview, semantic tokens with
+  contrast and the reason for every automatic fix
+- **Type** — one scale translated per channel, plus a specimen
+- **Scales** — radius, spacing, control heights per channel, motion you can play
+- **Standards** — every finding with its citation
+- **History** — every model version with author and reason
+- **Export** — copy Figma ops (paste them into the plugin), tokens.css, tokens.json, model.json
+
 ## Try it in Figma
 
 1. `npm run plugin:build`
 2. Figma desktop → **Plugins → Development → Import plugin from manifest…** → `apps/figma-plugin/manifest.json`
-3. Open a scratch file, run **DS Studio**, load `out/acme/ops.json`, click **Apply & verify**.
+3. Open a scratch file, run **DS Studio**, load `out/acme/ops.json` (or paste ops copied from the
+   Playground's Export tab), click **Apply & verify**.
 
 You get four variable collections (Primitives · Color with Light/Dark · Scales · Type with
 one mode per channel) and text styles per channel. Apply again and nothing changes
@@ -63,6 +85,7 @@ packages/
   pipeline/    Build New flow with approval gates, intake reconciliation, exports
 apps/
   cli/            `build` and `check` commands
+  playground/     Browser UI for testing the engine (bundled to one HTML file with esbuild)
   figma-plugin/   The only writer to Figma (manifest, code.ts, ui.html)
 examples/acme/    Example intake output
 docs/             Architecture, decisions, roadmap

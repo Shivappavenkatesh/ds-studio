@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DS Studio Playground</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:wght@600&family=IBM+Plex+Sans:wght@400;600&family=Poppins:wght@600&family=Fraunces:wght@600&display=swap">
+<style>
+/* VOICE  work: a product tool a design agency uses to test the engine
+   IDEA   the DS Studio workspace itself: inputs on the left, the generated system as the live result
+   PICTURE the brand's ramps and a light/dark UI sample, redrawn on every change
+   COLOUR DS Studio UI kit: neutral canvas, white surfaces, one violet for product actions
+   TYPE   Inter throughout; the client's own faces only inside the generated previews
+   LAYOUT laptop: 340px controls | results; phone: title, results, then controls */
+:root{color-scheme:light dark;--bg:light-dark(#F7F7F8,#121316);--surface:light-dark(#FFFFFF,#1B1C20);--subtle:light-dark(#F3F3F5,#24252B);--line:light-dark(#E7E7EA,#2E2F36);--line2:light-dark(#D4D5DA,#3B3D45);--ink:light-dark(#17181C,#EDEDF0);--ink2:light-dark(#5C5F66,#A7A9B0);--ink3:light-dark(#8B8E95,#7C7F87);--brand:light-dark(#5B4BDB,#8B7FF0);--brandSoft:light-dark(#EFEDFF,#2A2650);--ok:light-dark(#16835A,#4CC38A);--okBg:light-dark(#E6F5EE,#163327);--warn:light-dark(#A15C00,#E6A23C);--warnBg:light-dark(#FFF3DC,#3A2A10);--bad:light-dark(#C0362C,#F07167);--badBg:light-dark(#FDECEA,#3D1B19)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px max(2vw,16px);background:var(--surface);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.mark{width:26px;height:26px;border-radius:7px;background:var(--brand);color:#fff;display:grid;place-items:center;font-size:12px}
+.top h1{font-size:16px;margin:0;font-weight:600}
+.top .note{color:var(--ink3);font-size:12px}
+.top .sp{flex:1}
+.ctl{height:36px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);padding:0 10px}
+.btn{height:36px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);padding:0 14px;font-weight:500;cursor:pointer}
+.btn.pri{background:var(--brand);border-color:var(--brand);color:#fff}
+.btn:focus-visible,.ctl:focus-visible,input:focus-visible,select:focus-visible,.chip:focus-within{outline:2px solid var(--brand);outline-offset:2px}
+.app{display:grid;grid-template-columns:340px minmax(0,1fr);grid-template-areas:"aside main";min-height:calc(100% - 61px)}
+aside{grid-area:aside;background:var(--surface);border-right:1px solid var(--line);padding:18px 18px 40px}
+main{grid-area:main;padding:20px max(2vw,16px) 48px}
+@media(max-width:900px){.app{grid-template-columns:minmax(0,1fr);grid-template-areas:"main" "aside"}aside{border-right:0;border-top:1px solid var(--line)}}
+</style>
+<header class="top">
+  <span class="mark">◆</span><h1>DS Studio Playground</h1>
+  <span class="note">Phase 0 engine running in your browser · sample brands are fictional</span>
+  <span class="sp"></span>
+  <label for="preset" class="note">Brand</label>
+  <select id="preset" class="ctl"></select>
+  <button id="reset" class="btn" type="button">Reset</button>
+</header>
+
+<style>
+aside h2{font-size:12px;font-weight:600;color:var(--ink3);margin:22px 0 10px;letter-spacing:.02em}
+aside h2:first-child{margin-top:0}
+.f{display:grid;gap:6px;margin-bottom:12px}
+.f label,.lbl{font-size:13px;font-weight:500}
+.f input[type=text],.f input[type=number],.f select{height:40px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);padding:0 10px;font-size:16px;width:100%}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.colr{display:grid;grid-template-columns:40px minmax(0,1fr);gap:8px;align-items:center}
+.colr input[type=color]{width:40px;height:40px;border:1px solid var(--line2);border-radius:8px;padding:2px;background:var(--surface);cursor:pointer}
+.hint{font-size:12px;color:var(--ink3);margin:-4px 0 12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:6px 12px;cursor:pointer;font-size:13px;min-height:36px}
+.chip input{accent-color:var(--brand);width:16px;height:16px;margin:0}
+.chip.on{background:var(--brandSoft);border-color:var(--brand);color:var(--brand)}
+.slider{display:grid;gap:4px;margin-bottom:12px}
+.slider .ends{display:flex;justify-content:space-between;font-size:12px;color:var(--ink2)}
+.slider input{width:100%;accent-color:var(--brand);height:28px}
+.seg{display:inline-flex;background:var(--subtle);border-radius:8px;padding:3px;gap:2px}
+.seg button{border:0;background:transparent;border-radius:6px;padding:6px 12px;cursor:pointer;font-size:13px;min-height:32px}
+.seg button[aria-pressed=true]{background:var(--surface);box-shadow:0 0 0 1px var(--line2);font-weight:600}
+</style>
+<div class="app">
+<aside id="aside" aria-label="Brand inputs"></aside>
+
+<style>
+.status{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:start;margin-bottom:16px}
+.client{font-size:clamp(24px,3vw,34px);line-height:1.1;letter-spacing:-.02em;font-weight:600;margin:0}
+.sum{color:var(--ink2);margin:6px 0 12px;max-width:70ch}
+.gates{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.gate{display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:5px 10px;border-radius:999px;border:1px solid var(--line2);background:var(--surface)}
+.gate.done{border-color:transparent;background:var(--okBg);color:var(--ok)}
+.gate.block{border-color:transparent;background:var(--badBg);color:var(--bad);font-weight:600}
+.figs{display:grid;grid-template-columns:repeat(4,max-content);gap:8px 22px}
+.fig2 b{display:block;font-size:22px;line-height:1.1;font-variant-numeric:tabular-nums}
+.fig2 span{font-size:12px;color:var(--ink3)}
+.bad{color:var(--bad)}.ok{color:var(--ok)}.warn{color:var(--warn)}
+.banner{border-radius:12px;padding:14px 16px;margin-bottom:16px;background:var(--badBg);color:var(--ink)}
+.banner b{color:var(--bad)}
+@media(max-width:700px){.status{grid-template-columns:minmax(0,1fr)}.figs{grid-template-columns:repeat(2,max-content)}}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:18px}
+.tabs button{border:0;background:none;padding:10px 12px;cursor:pointer;color:var(--ink2);border-bottom:2px solid transparent;margin-bottom:-1px;font-weight:500;min-height:44px}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--brand)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+.card h3{font-size:15px;margin:0 0 12px}
+.scroll{overflow-x:auto}
+.ramp{display:grid;grid-template-columns:96px repeat(11,minmax(38px,1fr));gap:4px;align-items:center;margin-bottom:4px;min-width:560px}
+.ramp b{font-weight:500;font-size:13px}
+.ramp b small{display:block;color:var(--warn);font-weight:400;font-size:11px}
+.sw{height:44px;border-radius:7px;display:flex;align-items:flex-end;padding:3px 4px;font:10px/1 ui-monospace,Menlo,monospace;box-shadow:inset 0 0 0 1px rgba(0,0,0,.06)}
+.sw.pin{outline:2px solid var(--ink);outline-offset:1px}
+.pv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media(max-width:700px){.pv{grid-template-columns:minmax(0,1fr)}}
+.ui{border-radius:12px;padding:16px;position:relative}
+.ui .mode{position:absolute;top:8px;right:12px;font-size:11px;opacity:.65}
+.ui .panel{border:1px solid;padding:16px}
+.ui .in{border:1px solid;padding:9px 12px;margin:12px 0}
+.ui .btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ui .b{padding:9px 16px;font-weight:600}
+.ui .note2{margin-top:12px;padding:8px 12px;border-radius:8px;font-weight:500}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;padding:8px 10px;border-top:1px solid var(--line);vertical-align:top}
+th{background:var(--subtle);font-weight:600;border-top:0;white-space:nowrap}
+.tok{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.dot{width:16px;height:16px;border-radius:4px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12);flex:none}
+.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap}
+.badge.ok{background:var(--okBg)}.badge.bad{background:var(--badBg)}.badge.warn{background:var(--warnBg)}.badge.info{background:var(--subtle);color:var(--ink2)}
+.why{color:var(--ink2);font-size:12px}
+.bars{display:grid;gap:8px}
+.bar{display:grid;grid-template-columns:90px minmax(0,1fr) 52px;gap:10px;align-items:center;font-size:13px}
+.bar i{display:block;height:14px;border-radius:4px;background:var(--brand)}
+.bar .num{text-align:right;font-variant-numeric:tabular-nums}
+.radii{display:flex;gap:16px;flex-wrap:wrap}
+.radii div{width:96px;height:64px;border:2px solid var(--brand);background:var(--brandSoft);display:grid;place-items:center;font-size:12px}
+.motion{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.track{position:relative;height:36px;flex:1;min-width:200px;background:var(--subtle);border-radius:999px}
+.track span{position:absolute;top:6px;left:6px;width:24px;height:24px;border-radius:50%;background:var(--brand)}
+.track.go span{left:calc(100% - 30px)}
+.hist{list-style:none;margin:0;padding:0}
+.hist li{display:grid;grid-template-columns:44px 150px minmax(0,1fr);gap:10px;padding:9px 0;border-top:1px solid var(--line);align-items:baseline}
+.hist li:first-child{border-top:0}
+.who{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;justify-self:start;white-space:nowrap}
+.who.designer{background:var(--okBg);color:var(--ok)}.who.agent{background:var(--brandSoft);color:var(--brand)}.who.engine{background:var(--subtle);color:var(--ink2)}.who.system{background:var(--subtle)}
+@media(max-width:600px){.hist li{grid-template-columns:36px minmax(0,1fr)}.hist li .r{grid-column:1/-1}}
+pre{background:var(--subtle);border-radius:8px;padding:12px;font:12px/1.5 ui-monospace,Menlo,monospace;max-height:340px;overflow:auto;margin:0}
+.copyrow{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.cand{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+.cand button{display:flex;align-items:center;gap:10px;border:1px solid var(--line2);background:var(--surface);border-radius:10px;padding:10px 12px;cursor:pointer;text-align:left;min-height:44px}
+.cand .dot{width:28px;height:28px;border-radius:7px}
+.spec{display:grid;gap:14px}
+.spec .ln{display:grid;grid-template-columns:90px minmax(0,1fr);gap:12px;align-items:baseline;border-top:1px solid var(--line);padding-top:10px}
+.spec .ln:first-child{border-top:0;padding-top:0}
+.spec .t{overflow-wrap:anywhere}
+</style>
+<main id="main" aria-live="polite"></main>
+</div>
+<!--APP-->
+</body>
+</html>
