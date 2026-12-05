@@ -209,6 +209,18 @@ export function reviewGolden(model: DSModel): GoldenReview {
   }
   spec.sizes = sizes;
   spec.adaptations = adaptations;
+  // Record what each cell resolved to, per mode, so the op compiler can emit component tokens.
+  const stateTokens: Record<string, Record<ModeId, string>> = {};
+  for (const v of BUTTON_VARIANTS) {
+    for (const s of BUTTON_STATES) {
+      for (const part of ['fill', 'label', 'border', 'ring'] as const) {
+        const light = matrix.light[v][s].tokens[part];
+        const darkTok = matrix.dark[v][s].tokens[part];
+        if (light && darkTok) stateTokens[`${v}/${s}/${part}`] = { light, dark: darkTok };
+      }
+    }
+  }
+  spec.stateTokens = stateTokens;
 
   // ---- Check 4: the size each channel defaults to meets its minimum target.
   const targetFails = channels.filter((ch) => ch !== 'email' && Math.max(...sizes.filter((s) => s.name !== 'S' && (!s.channels || s.channels.includes(ch))).map((s) => s.height)) < minFor(ch));

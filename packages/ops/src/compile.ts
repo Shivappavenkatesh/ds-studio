@@ -11,11 +11,14 @@
  *   Collection "Scales"       1 mode  · space, radius, control heights
  *   Collection "Type"         one mode per channel (the "Platform" dimension)
  *   Text styles               "<Channel>/<token>" for every supported channel
+ *   Collection "Component"    Light / Dark · component tokens (see components.ts)
+ *   Pages "Components…"       component sets for built components
  */
 
 import type { ChannelId, DSModel, SemanticUsage } from '#model';
 import { primaryChannel } from '#model';
 import type { CompiledOps, FigmaScope, Op, OpBatch } from './types.ts';
+import { COMPONENT_COLLECTION, componentOps } from './components.ts';
 
 export const COLLECTIONS = {
   primitives: 'Primitives',
@@ -133,6 +136,7 @@ export function desiredOps(model: DSModel): Op[] {
       });
     }
   }
+  ops.push(...componentOps(model));
   return ops;
 }
 
@@ -147,25 +151,38 @@ export function opIdentity(op: Op): string {
     case 'ensureTextStyle':
     case 'removeTextStyle':
       return `textStyle:${op.name}`;
+    case 'ensurePage':
+      return `page:${op.name}`;
+    case 'ensureComponentSet':
+    case 'removeComponentSet':
+      return `componentSet:${op.page}:${op.name}`;
   }
 }
 
 const sameContent = (a: Op, b: Op) => JSON.stringify({ ...a, key: '' }) === JSON.stringify({ ...b, key: '' });
 
-/** Dependency order: collections → primitives → scales/semantic/type → styles; removals last, dependents first. */
+/**
+ * Dependency order: collections → primitives → scales/semantic/type → component tokens →
+ * styles → pages → component sets; removals last, dependents first.
+ */
 function rank(op: Op): number {
-  if (op.op === 'ensureCollection') return 0;
-  if (op.op === 'ensureVariable') return op.collection === COLLECTIONS.primitives ? 1 : 2;
-  if (op.op === 'ensureTextStyle') return 3;
-  if (op.op === 'removeTextStyle') return 4;
-  if (op.op === 'removeVariable') return op.collection === COLLECTIONS.primitives ? 6 : 5;
-  return 9;
+  switch (op.op) {
+    case 'ensureCollection': return 0;
+    case 'ensureVariable': return op.collection === COLLECTIONS.primitives ? 1 : op.collection === COMPONENT_COLLECTION ? 2.5 : 2;
+    case 'ensureTextStyle': return 3;
+    case 'ensurePage': return 3.5;
+    case 'ensureComponentSet': return 3.6;
+    case 'removeComponentSet': return 3.9;
+    case 'removeTextStyle': return 4;
+    case 'removeVariable': return op.collection === COLLECTIONS.primitives ? 6 : op.collection === COMPONENT_COLLECTION ? 4.5 : 5;
+  }
 }
 
 function toRemove(op: Op): Op | null {
   if (op.op === 'ensureVariable') return { op: 'removeVariable', key: '', collection: op.collection, name: op.name };
   if (op.op === 'ensureTextStyle') return { op: 'removeTextStyle', key: '', name: op.name };
-  return null; // collections are never auto-removed
+  if (op.op === 'ensureComponentSet') return { op: 'removeComponentSet', key: '', page: op.page, name: op.name };
+  return null; // collections and pages are never auto-removed
 }
 
 function diff(prevOps: Op[], nextOps: Op[]): { forward: Op[]; inverse: Op[]; creates: number; updates: number; removes: number } {
@@ -186,8 +203,8 @@ function diff(prevOps: Op[], nextOps: Op[]): { forward: Op[]; inverse: Op[]; cre
       forward.push(op);
       updates++;
       inverse.push(before);
-    } else if (op.op === 'ensureCollection') {
-      forward.push(op); // cheap, keeps modes in sync
+    } else if (op.op === 'ensureCollection' || op.op === 'ensurePage') {
+      forward.push(op); // cheap, keeps modes and pages in sync
     }
   }
   for (const [id, op] of prev) {

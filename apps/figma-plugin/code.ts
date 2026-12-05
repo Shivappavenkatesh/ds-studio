@@ -6,6 +6,7 @@
  *   • applied op keys are remembered in the file, so re-running a batch is safe
  *   • "Verify" re-reads the file and diffs it against the ops
  *   • "Undo" applies the compiled inverse batches
+ *   • component sets are upserted variant by variant, so instances keep their links
  *
  * Self-contained on purpose (no imports): Figma loads a single script.
  * The op types below mirror packages/ops/src/types.ts.
@@ -16,8 +17,22 @@ type PluginOp =
   | { op: 'ensureCollection'; key: string; name: string; modes: string[] }
   | { op: 'ensureVariable'; key: string; collection: string; name: string; type: 'COLOR' | 'FLOAT'; valuesByMode: Record<string, OpValue>; scopes: string[]; description?: string }
   | { op: 'ensureTextStyle'; key: string; name: string; family: string; fallbackFamily: string; weight: number; size: number; lineHeight: number; tracking: number; description?: string }
+  | { op: 'ensurePage'; key: string; name: string }
+  | { op: 'ensureComponentSet'; key: string; page: string; name: string; description?: string; props: { name: string; values: string[] }[]; variants: PluginVariant[] }
   | { op: 'removeVariable'; key: string; collection: string; name: string }
-  | { op: 'removeTextStyle'; key: string; name: string };
+  | { op: 'removeTextStyle'; key: string; name: string }
+  | { op: 'removeComponentSet'; key: string; page: string; name: string };
+interface ColorRef { collection: string; name: string; hex: string }
+interface PluginVariant {
+  name: string;
+  height: number;
+  paddingX: number;
+  gap: number;
+  radius: { collection: string; name: string; value: number };
+  fill: ColorRef | null;
+  stroke: (ColorRef & { weight: number }) | null;
+  label: { text: string; family: string; fallbackFamily: string; weight: number; size: number; lineHeight: number; fill: ColorRef };
+}
 interface PluginBatch { id: string; index: number; ops: PluginOp[] }
 interface PluginPayload { format: string; projectId: string; toVersion: number; batches: PluginBatch[]; inverse: PluginBatch[] }
 
@@ -29,6 +44,10 @@ figma.showUI(__html__, { width: 380, height: 560, themeColors: true, title: 'DS 
 function hexToRgba(hex: string): RGBA {
   const h = hex.replace('#', '');
   return { r: parseInt(h.slice(0, 2), 16) / 255, g: parseInt(h.slice(2, 4), 16) / 255, b: parseInt(h.slice(4, 6), 16) / 255, a: 1 };
+}
+function hexToRgb(hex: string): { r: number; g: number; b: number } {
+  const { r, g, b } = hexToRgba(hex);
+  return { r, g, b };
 }
 function rgbaToHex(c: RGBA): string {
   const x = (n: number) => Math.round(n * 255).toString(16).padStart(2, '0');
@@ -50,6 +69,7 @@ class Writer {
   textStyles = new Map<string, TextStyle>();
   fonts: FontName[] = [];
   warnings: string[] = [];
+  private warnedFonts = new Set<string>();
 
   async load(): Promise<void> {
     for (const c of await figma.variables.getLocalVariableCollectionsAsync()) this.collections.set(c.name, c);
@@ -79,8 +99,151 @@ class Writer {
     return { font: { family: 'Inter', style: 'Regular' }, substituted: true };
   }
 
+  async page(name: string, create = true): Promise<PageNode | undefined> {
+    let p = figma.root.children.find((x) => x.name === name);
+    if (!p && create) {
+      p = figma.createPage();
+      p.name = name;
+    }
+    if (p) await p.loadAsync(); // pages load on demand ("dynamic-page" document access)
+    return p;
+  }
+
+  async findSet(pageName: string, name: string): Promise<ComponentSetNode | undefined> {
+    const p = await this.page(pageName, false);
+    return p?.children.find((n): n is ComponentSetNode => n.type === 'COMPONENT_SET' && n.name === name);
+  }
+
+  /** Solid paint bound to a variable; falls back to the raw colour if the variable is missing. */
+  paint(ref: ColorRef): SolidPaint {
+    const base: SolidPaint = { type: 'SOLID', color: hexToRgb(ref.hex) };
+    const v = this.findVar(ref.collection, ref.name);
+    if (!v) {
+      this.warnings.push(`Variable ${ref.collection}/${ref.name} not found — used ${ref.hex} unbound`);
+      return base;
+    }
+    return figma.variables.setBoundVariableForPaint(base, 'color', v);
+  }
+
+  async buildVariant(c: ComponentNode, spec: PluginVariant): Promise<void> {
+    c.name = spec.name;
+    c.layoutMode = 'HORIZONTAL';
+    c.primaryAxisAlignItems = 'CENTER';
+    c.counterAxisAlignItems = 'CENTER';
+    c.paddingLeft = spec.paddingX;
+    c.paddingRight = spec.paddingX;
+    c.paddingTop = 0;
+    c.paddingBottom = 0;
+    c.itemSpacing = spec.gap;
+    c.resize(Math.max(1, c.width), spec.height);
+    c.primaryAxisSizingMode = 'AUTO'; // width hugs the label
+    c.counterAxisSizingMode = 'FIXED'; // height is the control height
+    c.fills = spec.fill ? [this.paint(spec.fill)] : [];
+    if (spec.stroke) {
+      c.strokes = [this.paint(spec.stroke)];
+      c.strokeWeight = spec.stroke.weight;
+      c.strokeAlign = spec.stroke.weight > 1 ? 'OUTSIDE' : 'INSIDE'; // focus ring sits outside the control
+    } else {
+      c.strokes = [];
+    }
+    c.cornerRadius = spec.radius.value;
+    const rv = spec.radius.name ? this.findVar(spec.radius.collection, spec.radius.name) : undefined;
+    for (const corner of ['topLeftRadius', 'topRightRadius', 'bottomLeftRadius', 'bottomRightRadius'] as const) c.setBoundVariable(corner, rv ?? null);
+
+    let t = c.children.find((n): n is TextNode => n.type === 'TEXT');
+    if (!t) {
+      t = figma.createText();
+      c.appendChild(t);
+    }
+    const l = spec.label;
+    const { font, substituted } = this.resolveFont(l.family, l.fallbackFamily, l.weight);
+    if (substituted && !this.warnedFonts.has(l.family)) {
+      this.warnedFonts.add(l.family);
+      this.warnings.push(`Components: "${l.family}" not available — labels use ${font.family} ${font.style}`);
+    }
+    await figma.loadFontAsync(font);
+    t.name = 'Label';
+    t.fontName = font;
+    t.characters = l.text;
+    t.fontSize = l.size;
+    t.lineHeight = { unit: 'PIXELS', value: l.lineHeight };
+    t.fills = [this.paint(l.fill)];
+  }
+
+  /** Grid: one column per state, one row per variant × size. */
+  layoutSet(set: ComponentSetNode, props: { name: string; values: string[] }[]): void {
+    const parse = (name: string): Record<string, string> => {
+      const out: Record<string, string> = {};
+      for (const part of name.split(',')) {
+        const [k, v] = part.split('=').map((x) => x.trim());
+        if (k && v) out[k] = v;
+      }
+      return out;
+    };
+    const [rowsA, cols, rowsB] = props;
+    const comps = set.children.filter((n): n is ComponentNode => n.type === 'COMPONENT');
+    const colW = Math.max(120, ...comps.map((c) => c.width)) + 24;
+    const rowH = Math.max(...comps.map((c) => c.height), 32) + 24;
+    const nA = rowsA ? rowsA.values.length : 1;
+    for (const c of comps) {
+      const p = parse(c.name);
+      const col = cols ? Math.max(0, cols.values.indexOf(p[cols.name] ?? '')) : 0;
+      const a = rowsA ? Math.max(0, rowsA.values.indexOf(p[rowsA.name] ?? '')) : 0;
+      const b = rowsB ? Math.max(0, rowsB.values.indexOf(p[rowsB.name] ?? '')) : 0;
+      c.x = 24 + col * colW;
+      c.y = 24 + (b * nA + a) * rowH;
+    }
+    const nCols = cols ? cols.values.length : 1;
+    const nRows = nA * (rowsB ? rowsB.values.length : 1);
+    set.resizeWithoutConstraints(24 + nCols * colW, 24 + nRows * rowH);
+  }
+
   async apply(op: PluginOp): Promise<void> {
     switch (op.op) {
+      case 'ensurePage': {
+        await this.page(op.name);
+        return;
+      }
+      case 'ensureComponentSet': {
+        const page = (await this.page(op.page)) as PageNode;
+        let set = page.children.find((n): n is ComponentSetNode => n.type === 'COMPONENT_SET' && n.name === op.name);
+        const wanted = new Set(op.variants.map((v) => v.name));
+        if (!set) {
+          const comps: ComponentNode[] = [];
+          for (const v of op.variants) {
+            const c = figma.createComponent();
+            page.appendChild(c);
+            await this.buildVariant(c, v);
+            comps.push(c);
+          }
+          const below = page.children.filter((n) => n.type === 'COMPONENT_SET').reduce((m, n) => Math.max(m, n.y + n.height), -80);
+          set = figma.combineAsVariants(comps, page);
+          set.name = op.name;
+          set.x = 0;
+          set.y = below + 80;
+        } else {
+          // Upsert in place: existing variants keep their node ids, so instances in the file stay linked.
+          const existing = new Map<string, ComponentNode>();
+          for (const n of set.children) if (n.type === 'COMPONENT') existing.set(n.name, n);
+          for (const v of op.variants) {
+            let c = existing.get(v.name);
+            if (!c) {
+              c = figma.createComponent();
+              set.appendChild(c);
+            }
+            await this.buildVariant(c, v);
+          }
+          for (const [name, c] of existing) if (!wanted.has(name)) c.remove();
+        }
+        set.description = op.description ?? '';
+        this.layoutSet(set, op.props);
+        return;
+      }
+      case 'removeComponentSet': {
+        const set = await this.findSet(op.page, op.name);
+        if (set) set.remove();
+        return;
+      }
       case 'ensureCollection': {
         let c = this.collections.get(op.name);
         if (!c) {
@@ -233,6 +396,35 @@ async function verify(payload: PluginPayload): Promise<void> {
       checked++;
       if (!s) mismatches.push(`missing text style ${op.name}`);
       else if (s.fontSize !== op.size) mismatches.push(`${op.name} size ${s.fontSize} ≠ ${op.size}`);
+    } else if (op.op === 'ensureComponentSet') {
+      const set = await w.findSet(op.page, op.name);
+      checked++;
+      if (!set) {
+        mismatches.push(`missing component set ${op.page} / ${op.name}`);
+        continue;
+      }
+      const byName = new Map<string, ComponentNode>();
+      for (const n of set.children) if (n.type === 'COMPONENT') byName.set(n.name, n);
+      for (const v of op.variants) {
+        const c = byName.get(v.name);
+        checked++;
+        if (!c) {
+          mismatches.push(`${op.name}: missing variant ${v.name}`);
+          continue;
+        }
+        if (c.height !== v.height) mismatches.push(`${op.name} ${v.name}: height ${c.height} ≠ ${v.height}`);
+        const bound = (p: SolidPaint | undefined, ref: ColorRef | null, what: string) => {
+          if (!ref) return;
+          const target = w.findVar(ref.collection, ref.name);
+          if (!p) mismatches.push(`${op.name} ${v.name}: no ${what}`);
+          else if (target ? p.boundVariables?.color?.id !== target.id : rgbaToHex({ ...p.color, a: 1 }) !== ref.hex.toUpperCase()) mismatches.push(`${op.name} ${v.name}: ${what} is not ${ref.name}`);
+        };
+        bound(c.fills[0], v.fill, 'fill');
+        bound(c.strokes[0], v.stroke, 'stroke');
+        const t = c.children.find((n): n is TextNode => n.type === 'TEXT');
+        if (!t || t.characters !== v.label.text) mismatches.push(`${op.name} ${v.name}: label ≠ "${v.label.text}"`);
+        else bound(t.fills[0], v.label.fill, 'label colour');
+      }
     }
   }
   figma.ui.postMessage({ type: 'verify', checked, mismatches });

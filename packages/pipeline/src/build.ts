@@ -234,9 +234,6 @@ export function buildNew(input: BrandInput, opts: BuildOptions): BuildResult {
   }
   store.approve('foundations', designer, `Standards: ${report.summary.errors} errors, ${report.summary.warnings} warnings`);
 
-  // ---- Figma ops for foundations (component ops arrive with the component compiler)
-  const ops = compileOps(null, store.current, { projectId: input.project.id, fromVersion: null, toVersion: store.head });
-
   // ---- Components: plan by channel, golden review first
   const plan = planComponents(store.current, input.components?.set ?? 'product');
   const golden = reviewGolden(store.current);
@@ -259,5 +256,7 @@ export function buildNew(input: BrandInput, opts: BuildOptions): BuildResult {
   store.commit({ author: 'engine:docs', reason: `${docs.counts.pages} pages in the ${docs.voice} voice`, ops: [{ op: 'replace', path: '/project/stage', value: 'docs' }] });
   store.approve('docs', designer, `${docs.counts.complete} of ${docs.counts.pages} pages complete`);
 
+  // ---- Figma ops for everything approved: foundations, component tokens and built component sets
+  const ops = compileOps(null, store.current, { projectId: input.project.id, fromVersion: null, toVersion: store.head });
   return { store, model: store.current, report, ops, plan, golden, docs, notes };
 }

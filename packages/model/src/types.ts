@@ -208,6 +208,11 @@ export interface ComponentSpec {
   bindings: Record<string, string>;
   /** Per-channel adaptations of the shared spec, in plain language. */
   adaptations?: Partial<Record<ChannelId, string>>;
+  /**
+   * Resolved colours for built components: "variant/state/part" (part = fill · label ·
+   * border · ring) → primitive token per mode. Compiled into component tokens in Figma.
+   */
+  stateTokens?: Record<string, Record<ModeId, string>>;
   status: 'planned' | 'built' | 'approved';
 }
 
