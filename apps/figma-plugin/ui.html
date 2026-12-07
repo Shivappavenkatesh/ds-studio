@@ -6,6 +6,7 @@
   :root { --brand:#5B4BDB; --brand-soft:#EFEDFF; --ink:#17181C; --sub:#5C5F66; --line:#E7E7EA; --ok:#16835A; --okbg:#E6F5EE; --warn:#A15C00; --warnbg:#FFF3DC; --bad:#C0362C; }
   * { box-sizing: border-box; }
   body { margin:0; padding:16px; font: 13px/18px Inter, system-ui, sans-serif; color: var(--figma-color-text, var(--ink)); background: var(--figma-color-bg, #fff); }
+  [hidden] { display:none !important; }
   h1 { font-size:14px; margin:0 0 4px; display:flex; gap:8px; align-items:center; }
   .mark { width:22px; height:22px; border-radius:6px; background:var(--brand); color:#fff; display:inline-flex; align-items:center; justify-content:center; font-size:11px; }
   p.sub { margin:0 0 14px; color:var(--figma-color-text-secondary, var(--sub)); }
@@ -41,6 +42,13 @@
     </div>
     <div class="bar"><i id="bar"></i></div>
     <div id="status" class="sub">Idle</div>
+    <div id="current" class="sub" style="margin-top:2px;opacity:.8;overflow-wrap:anywhere"></div>
+  </div>
+
+  <div class="card" id="summary" hidden>
+    <b style="font-size:12px">What’s in this file now</b>
+    <div id="summaryBody" class="sub" style="margin-top:6px"></div>
+    <div class="row" style="margin-top:8px"><button id="revealF" class="secondary" style="flex:1" hidden>Show foundations</button><button id="reveal" class="secondary" style="flex:1" hidden>Show components</button></div>
   </div>
 
   <div class="card"><div id="log"></div></div>
@@ -61,25 +69,49 @@
   };
   $('apply').onclick =() => { $('status').textContent = 'Applying…'; post('apply'); };
   $('verify').onclick = () => post('verify');
-  $('undo').onclick = () => { $('status').textContent = 'Reverting…'; post('undo'); };
+  $('undo').onclick = () => { $('status').textContent = 'Reverting…'; $('summary').hidden = true; post('undo'); };
+  $('reveal').onclick = () => parent.postMessage({ pluginMessage: { type: 'reveal', target: 'components' } }, '*');
+  $('revealF').onclick = () => parent.postMessage({ pluginMessage: { type: 'reveal', target: 'foundations' } }, '*');
+  const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
   onmessage = ({ data }) => {
     const m = data.pluginMessage; if (!m) return;
     if (m.type === 'loaded') {
       $('meta').textContent = `${m.projectId} · version ${m.version} · ${m.ops} operations`;
       ['apply','verify','undo'].forEach((id) => $(id).disabled = false);
+      $('summary').hidden = true;
       log(`Loaded ${m.ops} ops for ${m.projectId} v${m.version}`);
     } else if (m.type === 'progress') {
       $('bar').style.width = Math.round((m.done / Math.max(1, m.total)) * 100) + '%';
-      $('status').textContent = `${m.label}: batch ${m.batch} of ${m.batches}`;
+      $('status').textContent = `${m.label}: ${m.done} of ${m.total} operations · batch ${m.batch} of ${m.batches}`;
+      $('current').textContent = m.current ? `Now: ${m.current}` : '';
     } else if (m.type === 'result') {
       $('status').textContent = `${m.label}: ${m.done} applied · ${m.skipped} already applied · ${m.failed.length} failed`;
+      $('bar').style.width = '100%';
+      $('current').textContent = '';
       log(`${m.label} done — ${m.done} applied, ${m.skipped} skipped`, m.failed.length ? 'bad' : 'ok');
       m.failed.forEach((f) => log(`✕ ${f.key}: ${f.error}`, 'bad'));
       m.warnings.forEach((w) => log(`! ${w}`, 'warn'));
     } else if (m.type === 'verify') {
       log(m.mismatches.length ? `Verify: ${m.mismatches.length} mismatches of ${m.checked} checks` : `Verify: ${m.checked} checks · 0 mismatches`, m.mismatches.length ? 'bad' : 'ok');
       m.mismatches.slice(0, 50).forEach((x) => log('  ' + x, 'bad'));
+    } else if (m.type === 'summary') {
+      const cols = Object.entries(m.variables).map(([c, n]) => `${esc(c)} ${n}`).join(' · ');
+      const total = Object.values(m.variables).reduce((a, b) => a + b, 0);
+      const lines = [
+        m.sheet && m.sheet.length ? `<div><b>Foundations page</b> — ${m.sheet.map(esc).join(' · ')}. Every swatch and sample is bound to the variables and styles below.</div>` : '',
+        `<div style="margin-top:4px"><b>${total} variables</b> (${cols}) — open <i>Local variables</i>: click an empty spot on the canvas, then the variables icon next to <i>Local variables</i> in the right panel; switch collections with the menu at the top left of that window.</div>`,
+        `<div style="margin-top:4px"><b>${m.textStyles} text styles</b> — in the right panel under <i>Text styles</i> (nothing selected).</div>`,
+        m.componentSets.length
+          ? `<div style="margin-top:4px"><b>${m.componentSets.length} component sets</b> on their own pages (see the Pages list):` + m.componentSets.map((x) => `<br>· ${esc(x.page)} → ${esc(x.name)} (${x.variants} variants)`).join('') + `</div>`
+          : `<div style="margin-top:4px">No component sets in these ops. Variables and styles don’t appear on the canvas — that’s expected. Copy ops again from DS Studio → Handoff after approving Components to get them.</div>`,
+      ];
+      $('summaryBody').innerHTML = lines.join('');
+      $('reveal').hidden = !m.componentSets.length;
+      $('revealF').hidden = !(m.sheet && m.sheet.length);
+      $('summary').hidden = false;
+    } else if (m.type === 'revealed') {
+      log(m.target === 'foundations' ? 'Opened the Foundations page' : 'Opened the Components page and zoomed to the Button set', 'ok');
     } else if (m.type === 'error') {
       log('Error: ' + m.message, 'bad');
       $('status').textContent = 'Error';

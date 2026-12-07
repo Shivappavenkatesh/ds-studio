@@ -12,6 +12,7 @@
  *   Collection "Type"         one mode per channel (the "Platform" dimension)
  *   Text styles               "<Channel>/<token>" for every supported channel
  *   Collection "Component"    Light / Dark · component tokens (see components.ts)
+ *   Page "Foundations"        visible specimen bound to the variables and styles (foundations.ts)
  *   Pages "Components…"       component sets for built components
  */
 
@@ -19,6 +20,7 @@ import type { ChannelId, DSModel, SemanticUsage } from '#model';
 import { primaryChannel } from '#model';
 import type { CompiledOps, FigmaScope, Op, OpBatch } from './types.ts';
 import { COMPONENT_COLLECTION, componentOps } from './components.ts';
+import { foundationsSheetOp } from './foundations.ts';
 
 export const COLLECTIONS = {
   primitives: 'Primitives',
@@ -136,6 +138,8 @@ export function desiredOps(model: DSModel): Op[] {
       });
     }
   }
+  const sheet = foundationsSheetOp(model, primary, CHANNEL_LABEL[primary] ?? primary);
+  if (sheet) ops.push({ op: 'ensurePage', key: '', name: sheet.op === 'ensureFoundationsSheet' ? sheet.page : 'Foundations' }, sheet);
   ops.push(...componentOps(model));
   return ops;
 }
@@ -156,6 +160,9 @@ export function opIdentity(op: Op): string {
     case 'ensureComponentSet':
     case 'removeComponentSet':
       return `componentSet:${op.page}:${op.name}`;
+    case 'ensureFoundationsSheet':
+    case 'removeFoundationsSheet':
+      return `sheet:${op.page}`;
   }
 }
 
@@ -171,7 +178,9 @@ function rank(op: Op): number {
     case 'ensureVariable': return op.collection === COLLECTIONS.primitives ? 1 : op.collection === COMPONENT_COLLECTION ? 2.5 : 2;
     case 'ensureTextStyle': return 3;
     case 'ensurePage': return 3.5;
+    case 'ensureFoundationsSheet': return 3.55;
     case 'ensureComponentSet': return 3.6;
+    case 'removeFoundationsSheet': return 3.85;
     case 'removeComponentSet': return 3.9;
     case 'removeTextStyle': return 4;
     case 'removeVariable': return op.collection === COLLECTIONS.primitives ? 6 : op.collection === COMPONENT_COLLECTION ? 4.5 : 5;
@@ -182,6 +191,7 @@ function toRemove(op: Op): Op | null {
   if (op.op === 'ensureVariable') return { op: 'removeVariable', key: '', collection: op.collection, name: op.name };
   if (op.op === 'ensureTextStyle') return { op: 'removeTextStyle', key: '', name: op.name };
   if (op.op === 'ensureComponentSet') return { op: 'removeComponentSet', key: '', page: op.page, name: op.name };
+  if (op.op === 'ensureFoundationsSheet') return { op: 'removeFoundationsSheet', key: '', page: op.page };
   return null; // collections and pages are never auto-removed
 }
 

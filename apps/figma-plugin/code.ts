@@ -19,9 +19,18 @@ type PluginOp =
   | { op: 'ensureTextStyle'; key: string; name: string; family: string; fallbackFamily: string; weight: number; size: number; lineHeight: number; tracking: number; description?: string }
   | { op: 'ensurePage'; key: string; name: string }
   | { op: 'ensureComponentSet'; key: string; page: string; name: string; description?: string; props: { name: string; values: string[] }[]; variants: PluginVariant[] }
+  | { op: 'ensureFoundationsSheet'; key: string; page: string; sections: SheetSection[] }
+  | { op: 'removeFoundationsSheet'; key: string; page: string }
   | { op: 'removeVariable'; key: string; collection: string; name: string }
   | { op: 'removeTextStyle'; key: string; name: string }
   | { op: 'removeComponentSet'; key: string; page: string; name: string };
+interface VarRef { collection: string; name: string }
+type SheetSection =
+  | { kind: 'ramps'; title: string; ramps: { name: string; swatches: { label: string; hex: string; variable: VarRef; pinned: boolean }[] }[] }
+  | { kind: 'semantic'; title: string; collection: string; modes: string[]; tokens: { name: string; variable: VarRef; hex: Record<string, string> }[] }
+  | { kind: 'type'; title: string; styles: { style: string; sample: string; meta: string }[] }
+  | { kind: 'scale'; title: string; shape: 'bar' | 'radius'; items: { label: string; value: number; variable: VarRef }[] };
+const SHEET_PREFIX = 'DS Studio · ';
 interface ColorRef { collection: string; name: string; hex: string }
 interface PluginVariant {
   name: string;
@@ -70,6 +79,8 @@ class Writer {
   fonts: FontName[] = [];
   warnings: string[] = [];
   private warnedFonts = new Set<string>();
+  /** Called during long ops (component sets) so the UI can show what is being built. */
+  onDetail: (detail: string) => void = () => {};
 
   async load(): Promise<void> {
     for (const c of await figma.variables.getLocalVariableCollectionsAsync()) this.collections.set(c.name, c);
@@ -170,6 +181,140 @@ class Writer {
     t.fills = [this.paint(l.fill)];
   }
 
+  // ---------------------------------------------------------------- foundations sheet
+  async label(chars: string, size: number, weight: number, color: SolidPaint): Promise<TextNode> {
+    const { font } = this.resolveFont('Inter', 'Inter', weight);
+    await figma.loadFontAsync(font);
+    const t = figma.createText();
+    t.fontName = font;
+    t.characters = chars;
+    t.fontSize = size;
+    t.lineHeight = { unit: 'PIXELS', value: Math.round(size * 1.4) };
+    t.fills = [color];
+    return t;
+  }
+
+  stack(dir: 'HORIZONTAL' | 'VERTICAL', gap: number, pad = 0): FrameNode {
+    const f = figma.createFrame();
+    f.layoutMode = dir;
+    f.primaryAxisSizingMode = 'AUTO';
+    f.counterAxisSizingMode = 'AUTO';
+    f.counterAxisAlignItems = dir === 'HORIZONTAL' ? 'CENTER' : 'MIN';
+    f.itemSpacing = gap;
+    f.paddingLeft = f.paddingRight = f.paddingTop = f.paddingBottom = pad;
+    f.fills = [];
+    return f;
+  }
+
+  swatch(w: number, h: number, fill: SolidPaint, radius = 8): RectangleNode {
+    const r = figma.createRectangle();
+    r.resize(w, h);
+    r.cornerRadius = radius;
+    r.fills = [fill];
+    return r;
+  }
+
+  async ensureSheet(op: { page: string; sections: SheetSection[] }): Promise<void> {
+    const page = (await this.page(op.page)) as PageNode;
+    // The sheet is a projection: redraw it each time (nothing links to these frames).
+    for (const n of page.children.slice()) if (n.name.startsWith(SHEET_PREFIX)) n.remove();
+    const ink: SolidPaint = { type: 'SOLID', color: hexToRgb('#17181C') };
+    const muted: SolidPaint = { type: 'SOLID', color: hexToRgb('#5C5F66') };
+    const white: SolidPaint = { type: 'SOLID', color: hexToRgb('#FFFFFF') };
+    let y = 0;
+    for (const sec of op.sections) {
+      this.onDetail(`Foundations page: ${sec.title}`);
+      await tick();
+      const frame = this.stack('VERTICAL', 20, 40);
+      frame.name = SHEET_PREFIX + sec.title;
+      frame.fills = [white];
+      frame.cornerRadius = 16;
+      page.appendChild(frame);
+      frame.x = 0;
+      frame.y = y;
+      frame.appendChild(await this.label(sec.title, 24, 600, ink));
+
+      if (sec.kind === 'ramps') {
+        for (const ramp of sec.ramps) {
+          const row = this.stack('HORIZONTAL', 8);
+          const name = await this.label(ramp.name, 13, 600, ink);
+          name.textAutoResize = 'NONE';
+          name.resize(96, 18);
+          row.appendChild(name);
+          for (const sw of ramp.swatches) {
+            const cell = this.stack('VERTICAL', 4);
+            const rect = this.swatch(64, 56, this.paint({ ...sw.variable, hex: sw.hex }));
+            if (sw.pinned) {
+              rect.strokes = [ink];
+              rect.strokeWeight = 2;
+              rect.strokeAlign = 'OUTSIDE';
+            }
+            cell.appendChild(rect);
+            cell.appendChild(await this.label(sw.label + (sw.pinned ? ' · brand' : ''), 11, 500, ink));
+            cell.appendChild(await this.label(sw.hex, 10, 400, muted));
+            row.appendChild(cell);
+          }
+          frame.appendChild(row);
+        }
+      } else if (sec.kind === 'semantic') {
+        const cols = this.stack('HORIZONTAL', 24);
+        const collection = this.collections.get(sec.collection);
+        for (const mode of sec.modes) {
+          const col = this.stack('VERTICAL', 10, 24);
+          col.cornerRadius = 12;
+          const page = this.paint({ collection: sec.collection, name: 'surface/page', hex: mode === 'Dark' ? '#17181C' : '#FFFFFF' });
+          const text = this.paint({ collection: sec.collection, name: 'text/primary', hex: mode === 'Dark' ? '#FFFFFF' : '#17181C' });
+          col.fills = [page];
+          // Show this column in its mode, so the same variables render Light and Dark side by side.
+          const m = collection?.modes.find((x) => x.name === mode);
+          if (collection && m) col.setExplicitVariableModeForCollection(collection, m.modeId);
+          col.appendChild(await this.label(mode, 16, 600, text));
+          for (const t of sec.tokens) {
+            const row = this.stack('HORIZONTAL', 10);
+            row.appendChild(this.swatch(32, 32, this.paint({ ...t.variable, hex: t.hex[mode] ?? '#FF00FF' }), 6));
+            row.appendChild(await this.label(t.name, 12, 500, text));
+            col.appendChild(row);
+          }
+          cols.appendChild(col);
+        }
+        frame.appendChild(cols);
+      } else if (sec.kind === 'type') {
+        for (const st of sec.styles) {
+          const style = this.textStyles.get(st.style);
+          const row = this.stack('VERTICAL', 4);
+          const sample = await this.label(st.sample, 16, 400, ink);
+          if (style) {
+            await figma.loadFontAsync(style.fontName);
+            await sample.setTextStyleIdAsync(style.id);
+          } else {
+            this.warnings.push(`Foundations page: text style ${st.style} not found`);
+          }
+          row.appendChild(sample);
+          row.appendChild(await this.label(st.meta, 11, 400, muted));
+          frame.appendChild(row);
+        }
+      } else {
+        for (const it of sec.items) {
+          const row = this.stack('HORIZONTAL', 16);
+          const v = this.findVar(it.variable.collection, it.variable.name);
+          const brand = this.paint({ collection: 'Color', name: 'action/primary', hex: '#5B4BDB' });
+          if (sec.shape === 'bar') {
+            const bar = this.swatch(Math.max(1, it.value), 16, brand, 2);
+            if (v) bar.setBoundVariable('width', v);
+            row.appendChild(bar);
+          } else {
+            const box = this.swatch(64, 64, this.paint({ collection: 'Color', name: 'fill/accent', hex: '#EFEDFF' }), it.value);
+            if (v) for (const corner of ['topLeftRadius', 'topRightRadius', 'bottomLeftRadius', 'bottomRightRadius'] as const) box.setBoundVariable(corner, v);
+            row.appendChild(box);
+          }
+          row.appendChild(await this.label(it.label, 12, 500, ink));
+          frame.appendChild(row);
+        }
+      }
+      y += frame.height + 80;
+    }
+  }
+
   /** Grid: one column per state, one row per variant × size. */
   layoutSet(set: ComponentSetNode, props: { name: string; values: string[] }[]): void {
     const parse = (name: string): Record<string, string> => {
@@ -200,6 +345,15 @@ class Writer {
 
   async apply(op: PluginOp): Promise<void> {
     switch (op.op) {
+      case 'ensureFoundationsSheet': {
+        await this.ensureSheet(op);
+        return;
+      }
+      case 'removeFoundationsSheet': {
+        const page = await this.page(op.page, false);
+        if (page) for (const n of page.children.slice()) if (n.name.startsWith(SHEET_PREFIX)) n.remove();
+        return;
+      }
       case 'ensurePage': {
         await this.page(op.name);
         return;
@@ -215,6 +369,10 @@ class Writer {
             page.appendChild(c);
             await this.buildVariant(c, v);
             comps.push(c);
+            if (comps.length % 8 === 0) {
+              this.onDetail(`${op.page} / ${op.name}: ${comps.length} of ${op.variants.length} variants`);
+              await tick();
+            }
           }
           const below = page.children.filter((n) => n.type === 'COMPONENT_SET').reduce((m, n) => Math.max(m, n.y + n.height), -80);
           set = figma.combineAsVariants(comps, page);
@@ -225,6 +383,7 @@ class Writer {
           // Upsert in place: existing variants keep their node ids, so instances in the file stay linked.
           const existing = new Map<string, ComponentNode>();
           for (const n of set.children) if (n.type === 'COMPONENT') existing.set(n.name, n);
+          let n = 0;
           for (const v of op.variants) {
             let c = existing.get(v.name);
             if (!c) {
@@ -232,6 +391,10 @@ class Writer {
               set.appendChild(c);
             }
             await this.buildVariant(c, v);
+            if (++n % 8 === 0) {
+              this.onDetail(`${op.page} / ${op.name}: ${n} of ${op.variants.length} variants`);
+              await tick();
+            }
           }
           for (const [name, c] of existing) if (!wanted.has(name)) c.remove();
         }
@@ -336,32 +499,104 @@ function writeApplied(keys: Set<string>): void {
   figma.root.setPluginData(APPLIED_KEY, JSON.stringify(arr.slice(Math.max(0, arr.length - MAX_REMEMBERED))));
 }
 
+/** Yields to Figma so progress messages reach the UI during long runs. */
+function tick(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function describe(op: PluginOp): string {
+  switch (op.op) {
+    case 'ensureCollection': return `Variable collection “${op.name}”`;
+    case 'ensureVariable': return `Variable ${op.collection} / ${op.name}`;
+    case 'ensureTextStyle': return `Text style ${op.name}`;
+    case 'ensurePage': return `Page “${op.name}”`;
+    case 'ensureComponentSet': return `Component set ${op.page} / ${op.name} (${op.variants.length} variants)`;
+    case 'ensureFoundationsSheet': return `Foundations page (${op.sections.length} frames)`;
+    case 'removeFoundationsSheet': return `Remove foundations frames from ${op.page}`;
+    case 'removeVariable': return `Remove variable ${op.collection} / ${op.name}`;
+    case 'removeTextStyle': return `Remove text style ${op.name}`;
+    case 'removeComponentSet': return `Remove component set ${op.page} / ${op.name}`;
+  }
+}
+
 async function runBatches(batches: PluginBatch[], label: string): Promise<void> {
+  const total = batches.reduce((n, b) => n + b.ops.length, 0);
+  const progress = (done: number, batch: number, current: string) =>
+    figma.ui.postMessage({ type: 'progress', label, batch, batches: batches.length, done, total, current });
+  figma.notify(`DS Studio: ${label === 'Apply' ? 'applying' : 'reverting'} ${total} operations…`, { timeout: 3000 });
+  progress(0, 1, 'Reading this file’s variables, styles and fonts…');
+  await tick();
   const w = new Writer();
   await w.load();
   const applied = readApplied();
   const failed: { key: string; error: string }[] = [];
   let done = 0, skipped = 0;
-  const total = batches.reduce((n, b) => n + b.ops.length, 0);
   for (const batch of batches) {
     for (const op of batch.ops) {
       if (applied.has(op.key)) {
         skipped++;
         continue;
       }
+      const what = describe(op);
+      w.onDetail = (detail) => progress(done + skipped, batch.index + 1, detail);
+      // Report before slow ops and every few fast ones, then yield so the UI repaints.
+      if (op.op === 'ensureComponentSet' || op.op === 'ensureFoundationsSheet' || op.op === 'ensureTextStyle' || (done + skipped) % 10 === 0) {
+        progress(done + skipped, batch.index + 1, what);
+        await tick();
+      }
       try {
         await w.apply(op);
         applied.add(op.key);
         done++;
       } catch (e) {
-        failed.push({ key: op.key, error: String(e) });
+        failed.push({ key: op.key, error: `${what}: ${String(e)}` });
       }
     }
     writeApplied(applied); // checkpoint after every batch → safe resume
-    figma.ui.postMessage({ type: 'progress', label, batch: batch.index + 1, batches: batches.length, done: done + skipped, total });
+    progress(done + skipped, batch.index + 1, `Batch ${batch.index + 1} of ${batches.length} saved`);
+    await tick();
   }
   figma.ui.postMessage({ type: 'result', label, done, skipped, failed, warnings: w.warnings });
-  figma.notify(failed.length ? `DS Studio: ${failed.length} ops failed` : `DS Studio: ${label} complete (${done} applied, ${skipped} already applied)`, { error: failed.length > 0 });
+  figma.notify(failed.length ? `DS Studio: ${failed.length} ops failed — see the plugin log` : `DS Studio: ${label} complete (${done} applied, ${skipped} already applied)`, { error: failed.length > 0 });
+}
+
+/** What the ops put in the file, and where to find it in Figma. */
+function summarize(payload: PluginPayload): void {
+  const ops = payload.batches.flatMap((b) => b.ops);
+  const vars: Record<string, number> = {};
+  let styles = 0;
+  const sets: { page: string; name: string; variants: number }[] = [];
+  const sheet: string[] = [];
+  for (const op of ops) {
+    if (op.op === 'ensureFoundationsSheet') sheet.push(...op.sections.map((x) => x.title));
+    if (op.op === 'ensureVariable') vars[op.collection] = (vars[op.collection] ?? 0) + 1;
+    else if (op.op === 'ensureTextStyle') styles++;
+    else if (op.op === 'ensureComponentSet') sets.push({ page: op.page, name: op.name, variants: op.variants.length });
+  }
+  figma.ui.postMessage({ type: 'summary', variables: vars, textStyles: styles, componentSets: sets, sheet });
+}
+
+/** Opens the Foundations page, or the first page with a component set, and zooms to it. */
+async function reveal(payload: PluginPayload, target: 'foundations' | 'components'): Promise<boolean> {
+  const w = new Writer();
+  for (const op of payload.batches.flatMap((b) => b.ops)) {
+    if (target === 'foundations' && op.op === 'ensureFoundationsSheet') {
+      const page = await w.page(op.page, false);
+      const frames = page ? page.children.filter((n) => n.name.startsWith(SHEET_PREFIX)) : [];
+      if (!page || !frames.length) continue;
+      await figma.setCurrentPageAsync(page);
+      figma.viewport.scrollAndZoomIntoView(frames);
+      return true;
+    }
+    if (target !== 'components' || op.op !== 'ensureComponentSet') continue;
+    const page = await w.page(op.page, false);
+    const set = await w.findSet(op.page, op.name);
+    if (!page || !set) continue;
+    await figma.setCurrentPageAsync(page);
+    figma.viewport.scrollAndZoomIntoView([set]);
+    return true;
+  }
+  return false;
 }
 
 async function verify(payload: PluginPayload): Promise<void> {
@@ -396,6 +631,12 @@ async function verify(payload: PluginPayload): Promise<void> {
       checked++;
       if (!s) mismatches.push(`missing text style ${op.name}`);
       else if (s.fontSize !== op.size) mismatches.push(`${op.name} size ${s.fontSize} ≠ ${op.size}`);
+    } else if (op.op === 'ensureFoundationsSheet') {
+      const page = await w.page(op.page, false);
+      for (const sec of op.sections) {
+        checked++;
+        if (!page || !page.children.some((n) => n.name === SHEET_PREFIX + sec.title)) mismatches.push(`missing frame “${SHEET_PREFIX + sec.title}” on ${op.page}`);
+      }
     } else if (op.op === 'ensureComponentSet') {
       const set = await w.findSet(op.page, op.name);
       checked++;
@@ -441,6 +682,12 @@ figma.ui.onmessage = async (msg: { type: string; payload?: PluginPayload }) => {
     } else if (msg.type === 'apply' && lastPayload) {
       await runBatches(lastPayload.batches, 'Apply');
       await verify(lastPayload);
+      summarize(lastPayload);
+      if (await reveal(lastPayload, 'foundations')) figma.ui.postMessage({ type: 'revealed', target: 'foundations' });
+      else if (await reveal(lastPayload, 'components')) figma.ui.postMessage({ type: 'revealed', target: 'components' });
+    } else if (msg.type === 'reveal' && lastPayload) {
+      const target = (msg as { target?: string }).target === 'foundations' ? 'foundations' : 'components';
+      if (!(await reveal(lastPayload, target))) figma.notify(`DS Studio: nothing to show on the ${target} page yet — Apply first`);
     } else if (msg.type === 'verify' && lastPayload) {
       await verify(lastPayload);
     } else if (msg.type === 'undo' && lastPayload) {

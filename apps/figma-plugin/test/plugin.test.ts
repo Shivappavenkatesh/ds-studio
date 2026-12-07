@@ -38,6 +38,8 @@ function mockFigma(fontFamilies = ['Inter', 'Arial']) {
       resize(w: number, h: number) { this.width = w; this.height = h; },
       resizeWithoutConstraints(w: number, h: number) { this.width = w; this.height = h; },
       setBoundVariable(field: string, v: Any) { if (v) this.boundVariables[field] = { type: 'VARIABLE_ALIAS', id: v.id }; else delete this.boundVariables[field]; },
+      explicitModes: {} as Any,
+      setExplicitVariableModeForCollection(c: Any, modeId: string) { this.explicitModes[c.id] = modeId; },
       remove() { detach(this); },
     });
   const fonts = fontFamilies.flatMap((family) => ['Regular', 'Medium', 'Semi Bold', 'Bold'].map((style) => ({ fontName: { family, style } })));
@@ -76,7 +78,22 @@ function mockFigma(fontFamilies = ['Inter', 'Arial']) {
       return p;
     },
     createComponent: () => frame('COMPONENT'),
-    createText: () => ({ id: id(), type: 'TEXT', name: '', x: 0, y: 0, width: 40, height: 16, characters: '', fontName: null, fontSize: 12, fills: [], parent: null, remove() { detach(this); } }),
+    createFrame: () => frame('FRAME'),
+    createRectangle: () => ({
+      id: id(), type: 'RECTANGLE', name: '', x: 0, y: 0, width: 100, height: 100, fills: [], strokes: [], strokeWeight: 1, strokeAlign: 'INSIDE', cornerRadius: 0, boundVariables: {} as Any, parent: null,
+      resize(w: number, h: number) { this.width = w; this.height = h; },
+      setBoundVariable(field: string, v: Any) { if (v) this.boundVariables[field] = { type: 'VARIABLE_ALIAS', id: v.id }; else delete this.boundVariables[field]; },
+      remove() { detach(this); },
+    }),
+    createText: () => ({
+      id: id(), type: 'TEXT', name: '', x: 0, y: 0, width: 40, height: 16, characters: '', fontName: null, fontSize: 12, fills: [], textAutoResize: 'WIDTH_AND_HEIGHT', textStyleId: '', parent: null,
+      resize(w: number, h: number) { this.width = w; this.height = h; },
+      async setTextStyleIdAsync(sid: string) { this.textStyleId = sid; },
+      remove() { detach(this); },
+    }),
+    currentPage: null as Any,
+    async setCurrentPageAsync(p: Any) { this.currentPage = p; },
+    viewport: { zoomedTo: null as Any, scrollAndZoomIntoView(nodes: Any[]) { this.zoomedTo = nodes; } },
     combineAsVariants(nodes: Any[], parent: Any) {
       const set = frame('COMPONENT_SET');
       parent.appendChild(set);
@@ -103,7 +120,7 @@ async function setup() {
   const input = JSON.parse(await readFile(new URL('../../../examples/acme/brand.json', import.meta.url), 'utf8')) as BrandInput;
   const { ops } = buildNew(input, { rules: await loadStarterRules(), clock: () => 'T' });
   const mock = mockFigma();
-  vm.runInNewContext(code, { figma: mock.figma, __html__: '', console });
+  vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
   const send = (type: string, payload?: unknown) => mock.figma.ui.onmessage({ type, payload });
   return { ops, mock, send };
 }
@@ -152,7 +169,7 @@ test('component sets: one per channel group, variables bound, verified, re-apply
   const flat = ops.batches.flatMap((b) => b.ops);
   const setOps = flat.filter((o) => o.op === 'ensureComponentSet');
   assert.ok(setOps.length >= 2, 'shared Button plus channel variants');
-  assert.deepEqual(mock.pages.map((p: Any) => p.name).sort(), [...new Set(setOps.map((o) => (o as Any).page))].sort());
+  assert.deepEqual(mock.pages.map((p: Any) => p.name).filter((n: string) => n.startsWith('Components')).sort(), [...new Set(setOps.map((o) => (o as Any).page))].sort());
   for (const op of setOps as Any[]) {
     const page = mock.pages.find((p: Any) => p.name === op.page);
     const set = page.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === op.name);
@@ -182,4 +199,55 @@ test('component sets: one per channel group, variables bound, verified, re-apply
   const sharedAfter = mock.pages.find((p: Any) => p.name === 'Components').children.filter((n: Any) => n.type === 'COMPONENT_SET');
   assert.equal(sharedAfter.length, 1);
   assert.deepEqual(sharedAfter[0].children.map((c: Any) => c.id).sort(), ids);
+});
+
+test('apply reports progress as it goes, summarizes where things are, and opens the Components page', async () => {
+  const { ops, mock, send } = await setup();
+  await send('load', JSON.parse(JSON.stringify(ops)));
+  await send('apply');
+  const total = ops.summary.total;
+  const progress = mock.messages.filter((m: Any) => m.type === 'progress');
+  assert.ok(progress.length > total / 10, `${progress.length} progress updates for ${total} ops`);
+  assert.match(progress[0].current, /Reading/);
+  assert.ok(progress.some((m: Any) => /Component set Components \/ Button/.test(m.current)));
+  assert.ok(progress.some((m: Any) => /of 96 variants/.test(m.current)), 'per-variant progress inside a set');
+  const summary = mock.messages.find((m: Any) => m.type === 'summary');
+  assert.equal(summary.variables.Component > 0, true);
+  assert.equal(summary.componentSets.length, ops.batches.flatMap((b) => b.ops).filter((o) => o.op === 'ensureComponentSet').length);
+  // After apply the Foundations page opens; "Show components" jumps to the Button set.
+  assert.equal(mock.figma.currentPage.name, 'Foundations');
+  assert.ok(mock.messages.some((m: Any) => m.type === 'revealed' && m.target === 'foundations'));
+  await mock.figma.ui.onmessage({ type: 'reveal', target: 'components' });
+  assert.equal(mock.figma.currentPage.name, 'Components');
+  assert.equal(mock.figma.viewport.zoomedTo[0].type, 'COMPONENT_SET');
+});
+
+test('foundations page: one frame per section, swatches bound to variables, Light and Dark columns, styles applied', async () => {
+  const { ops, mock, send } = await setup();
+  await send('load', JSON.parse(JSON.stringify(ops)));
+  await send('apply');
+  const page = mock.pages.find((p: Any) => p.name === 'Foundations');
+  assert.ok(page, 'Foundations page created');
+  const sheetOp = ops.batches.flatMap((b) => b.ops).find((o) => o.op === 'ensureFoundationsSheet') as Any;
+  assert.deepEqual(page.children.map((f: Any) => f.name), sheetOp.sections.map((s: Any) => `DS Studio · ${s.title}`));
+  const all = (n: Any): Any[] => [n, ...(n.children ?? []).flatMap(all)];
+  const nodes = page.children.flatMap(all);
+  const prim = mock.variables.find((v: Any) => v.name === 'primary/700');
+  assert.ok(nodes.some((n: Any) => n.type === 'RECTANGLE' && n.fills[0]?.boundVariables?.color?.id === prim.id), 'ramp swatch bound to its primitive');
+  const color = mock.collections.find((c: Any) => c.name === 'Color');
+  const dark = color.modes.find((m: Any) => m.name === 'Dark').modeId;
+  assert.ok(nodes.some((n: Any) => n.explicitModes?.[color.id] === dark), 'a column shows the Dark mode');
+  const styleIds = new Set(mock.styles.map((s: Any) => s.id));
+  assert.ok(nodes.filter((n: Any) => n.type === 'TEXT' && styleIds.has(n.textStyleId)).length >= 8, 'type specimen uses the text styles');
+  const space1 = mock.variables.find((v: Any) => v.name === 'space/1');
+  assert.ok(nodes.some((n: Any) => n.boundVariables?.width?.id === space1.id), 'space bars bound to space variables');
+  const verify = mock.messages.find((m: Any) => m.type === 'verify');
+  assert.equal(verify.mismatches.length, 0, verify.mismatches.join('; '));
+  // Re-applying redraws instead of duplicating; undo clears the page.
+  const again = JSON.parse(JSON.stringify(ops).replace(/:v(\d+):fwd:/g, ':v$1-b:fwd:'));
+  await send('load', again);
+  await send('apply');
+  assert.equal(page.children.length, sheetOp.sections.length);
+  await send('undo');
+  assert.equal(page.children.length, 0);
 });

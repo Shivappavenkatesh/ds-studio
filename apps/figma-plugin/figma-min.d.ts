@@ -67,6 +67,9 @@ interface TextNode extends BaseSceneNode {
   fontSize: number;
   lineHeight: { unit: 'PIXELS' | 'PERCENT'; value: number } | { unit: 'AUTO' };
   fills: SolidPaint[];
+  textAutoResize: 'NONE' | 'WIDTH_AND_HEIGHT' | 'HEIGHT' | 'TRUNCATE';
+  resize(width: number, height: number): void;
+  setTextStyleIdAsync(styleId: string): Promise<void>;
 }
 
 interface FrameLikeNode extends BaseSceneNode {
@@ -91,16 +94,30 @@ interface FrameLikeNode extends BaseSceneNode {
   appendChild(child: SceneNode): void;
   resize(width: number, height: number): void;
   resizeWithoutConstraints(width: number, height: number): void;
-  setBoundVariable(field: 'topLeftRadius' | 'topRightRadius' | 'bottomLeftRadius' | 'bottomRightRadius', variable: Variable | null): void;
+  setBoundVariable(field: 'topLeftRadius' | 'topRightRadius' | 'bottomLeftRadius' | 'bottomRightRadius' | 'width' | 'height', variable: Variable | null): void;
+  setExplicitVariableModeForCollection(collection: VariableCollection, modeId: string): void;
 }
 
+interface FrameNode extends FrameLikeNode {
+  readonly type: 'FRAME';
+}
+interface RectangleNode extends BaseSceneNode {
+  readonly type: 'RECTANGLE';
+  fills: SolidPaint[];
+  strokes: SolidPaint[];
+  strokeWeight: number;
+  strokeAlign: 'INSIDE' | 'OUTSIDE' | 'CENTER';
+  cornerRadius: number;
+  resize(width: number, height: number): void;
+  setBoundVariable(field: 'topLeftRadius' | 'topRightRadius' | 'bottomLeftRadius' | 'bottomRightRadius' | 'width' | 'height', variable: Variable | null): void;
+}
 interface ComponentNode extends FrameLikeNode {
   readonly type: 'COMPONENT';
 }
 interface ComponentSetNode extends FrameLikeNode {
   readonly type: 'COMPONENT_SET';
 }
-type SceneNode = ComponentNode | ComponentSetNode | TextNode;
+type SceneNode = ComponentNode | ComponentSetNode | TextNode | FrameNode | RectangleNode;
 
 interface PageNode {
   readonly id: string;
@@ -124,8 +141,12 @@ interface PluginAPI {
   };
   createPage(): PageNode;
   createComponent(): ComponentNode;
+  createFrame(): FrameNode;
+  createRectangle(): RectangleNode;
   createText(): TextNode;
   combineAsVariants(nodes: ComponentNode[], parent: PageNode): ComponentSetNode;
+  setCurrentPageAsync(page: PageNode): Promise<void>;
+  readonly viewport: { scrollAndZoomIntoView(nodes: ReadonlyArray<SceneNode>): void };
   showUI(html: string, options?: { width?: number; height?: number; themeColors?: boolean; title?: string }): void;
   getLocalTextStylesAsync(): Promise<TextStyle[]>;
   createTextStyle(): TextStyle;
@@ -137,3 +158,5 @@ interface PluginAPI {
 
 declare const figma: PluginAPI;
 declare const __html__: string;
+
+declare function setTimeout(callback: () => void, ms?: number): number;

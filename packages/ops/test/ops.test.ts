@@ -36,11 +36,14 @@ test('a small model change produces a small diff and an exact inverse', async ()
   const i = model.tokens.semantic.findIndex((t) => t.name === 'text/secondary');
   const next = applyPatch(model, [{ op: 'replace', path: `/tokens/semantic/${i}/modes/light`, value: 'neutral.700' }]);
   const ops = compileOps(model, next, { projectId: 'acme', fromVersion: 1, toVersion: 2 });
-  const changed = ops.batches.flatMap((b) => b.ops).filter((o) => o.op !== 'ensureCollection' && o.op !== 'ensurePage');
-  assert.equal(ops.summary.updates, 1);
+  // The token itself changes; the Foundations sheet, which shows it, is redrawn alongside.
+  const all = ops.batches.flatMap((b) => b.ops).filter((o) => o.op !== 'ensureCollection' && o.op !== 'ensurePage');
+  assert.ok(all.some((o) => o.op === 'ensureFoundationsSheet'));
+  const changed = all.filter((o) => o.op !== 'ensureFoundationsSheet');
+  assert.equal(ops.summary.updates, 2);
   assert.equal(changed.length, 1);
   assert.equal(opIdentity(changed[0]!), `variable:${COLLECTIONS.color}:text/secondary`);
-  const inv = ops.inverse.flatMap((b) => b.ops);
+  const inv = ops.inverse.flatMap((b) => b.ops).filter((o) => o.op !== 'ensureFoundationsSheet');
   assert.equal(inv.length, 1);
   assert.deepEqual((inv[0] as { valuesByMode: unknown }).valuesByMode, { Light: { alias: { collection: 'Primitives', name: 'neutral/600' } }, Dark: { alias: { collection: 'Primitives', name: 'neutral/300' } } });
 });

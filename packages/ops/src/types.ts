@@ -59,6 +59,8 @@ export type Op =
       props: { name: string; values: string[] }[];
       variants: VariantSpec[];
     }
+  | { op: 'ensureFoundationsSheet'; key: string; page: string; sections: SheetSection[] }
+  | { op: 'removeFoundationsSheet'; key: string; page: string }
   | { op: 'removeVariable'; key: string; collection: string; name: string }
   | { op: 'removeTextStyle'; key: string; name: string }
   | { op: 'removeComponentSet'; key: string; page: string; name: string };
@@ -107,3 +109,18 @@ export interface CompiledOps {
   inverse: OpBatch[];
   summary: { creates: number; updates: number; removes: number; total: number };
 }
+
+export interface VarRef {
+  collection: string;
+  name: string;
+}
+
+/**
+ * A visible specimen of the foundations, drawn on its own page from the same variables
+ * and text styles the library uses. Each section becomes one frame named "DS Studio · <title>".
+ */
+export type SheetSection =
+  | { kind: 'ramps'; title: string; ramps: { name: string; swatches: { label: string; hex: string; variable: VarRef; pinned: boolean }[] }[] }
+  | { kind: 'semantic'; title: string; collection: string; modes: string[]; tokens: { name: string; variable: VarRef; hex: Record<string, string> }[] }
+  | { kind: 'type'; title: string; styles: { style: string; sample: string; meta: string }[] }
+  | { kind: 'scale'; title: string; shape: 'bar' | 'radius'; items: { label: string; value: number; variable: VarRef }[] };
