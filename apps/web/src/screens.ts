@@ -13,6 +13,7 @@ import { toCSS, toDTCG, type BuildResult } from '#pipeline';
 import { badge, btn, checkbox, colorInput, esc, field, icon, iconBox, seg, slider, swatch } from './ui.ts';
 import { runProject, type Outcome } from './engine.ts';
 import { CHANNEL_META, F_TABS, channelLabel, stageProgress, type AppState, type FTab, type Project } from './state.ts';
+import { LIKES, rankedSources, shortUrl, sourceLabel, type ExtraKind, type ExtraSource } from '../../playground/src/presets.ts';
 
 export interface View {
   main: string;
@@ -26,6 +27,10 @@ export interface UIState {
   docPage: string;
   docChannel: ChannelId | 'all';
   notify: 'batch' | 'done';
+  /** Source type picked in Intake's "Add a source" card. */
+  addKind: ExtraKind;
+  /** Intake rows and inspiration cards whose "Edit values" is open. */
+  openSrc: string[];
 }
 
 export const exportText: Record<string, string> = {};
@@ -153,41 +158,209 @@ export function channels(p: Project, out: Outcome): View {
 }
 
 // ---------------------------------------------------------------- 03 intake
-export function intake(p: Project, out: Outcome): View {
+// Matches "03 Intake · v2" in Figma: compact ranked rows (what was read, at a glance), type
+// tiles under the dropzone, and an Inspirations section. Phase 0 has no parsers yet, so each
+// row's "Edit values" opens the fields the PDF, website and kit parsers will fill in Phase 1.
+const KIND_META: Record<ExtraKind, { label: string; icon: string; desc: string; url: string; accept: string; files: string }> = {
+  brandbook: { label: 'Brand book', icon: 'book', desc: 'PDF · logo sheet', url: 'Link to a hosted brand book PDF', accept: '.pdf,.svg,image/*', files: 'PDF, SVG or images' },
+  website: { label: 'Website', icon: 'globe', desc: 'Paste any URL', url: 'https://client.com', accept: '', files: '' },
+  uikit: { label: 'Old DS / UI kit', icon: 'layers', desc: 'Figma · Sketch · XD', url: 'Figma or Storybook link', accept: '.fig,.sketch,.xd,.pdf,.zip,image/*', files: 'Figma, Sketch, XD, PDF, ZIP or screenshots' },
+  inspiration: { label: 'Inspiration', icon: 'sparkles', desc: 'Sites, apps, images', url: 'https://site-they-like.com', accept: 'image/*,.pdf', files: 'images or PDF' },
+};
+const kb = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+const link = (url: string, text: string) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
+const HEX6 = /^#[0-9A-F]{6}$/i;
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+/** "6 colors · Fraunces, Inter": what a source contributes, as the row's meta line says it. */
+function readout(colors: string[], fonts: string[]): string {
+  const bits = [];
+  if (colors.length) bits.push(plural(colors.length, 'color'));
+  if (fonts.length) bits.push(fonts.map(esc).join(', '));
+  return bits.join(' · ');
+}
+
+/** Where a source lives: a link for URLs, the size for files. */
+function origin(x: ExtraSource): string {
+  return x.url ? link(x.url, shortUrl(x.url)) : x.file ? esc(kb(x.file.size)) : '';
+}
+
+interface Row {
+  id: string;
+  rank: number;
+  icon: string;
+  name: string;
+  meta: string;
+  colors: string[];
+  status: string;
+  actions: string;
+  /** Values form, shown under the row when "Edit values" is open. */
+  body: string;
+  open: boolean;
+  /** Added brand sources can be dragged to a new rank; the brand book and website keep 1 and 2. */
+  movable: boolean;
+}
+
+function srow(r: Row): string {
+  const sw = r.colors.length ? `<span class="sws" aria-label="${esc(r.colors.join(', '))}">${r.colors.map((c) => `<i style="background:${esc(c)}"></i>`).join('')}</span>` : '';
+  const edit = btn('ghost', r.open ? 'Done' : 'Edit values', { 'data-action': 'src-edit', 'data-arg': r.id, 'aria-expanded': String(r.open), 'aria-controls': `vals-${r.id}` }, r.open ? 'check' : 'pencil');
+  return `<div class="srow ${r.open ? 'open' : ''}" data-row="${esc(r.id)}" ${r.movable ? `draggable="true" data-drag="${esc(r.id)}"` : ''}>
+    <div class="sh"><span class="grip" ${r.movable ? 'title="Drag to change trust"' : 'title="Fixed rank"'}>${r.movable ? icon('grip', 14) : ''}</span><span class="rk">${r.rank}</span>${iconBox(r.icon)}
+      <span class="sm"><b class="clip">${esc(r.name)}</b><span class="faint">${r.meta}</span></span>
+      ${sw}${r.status}<span class="sa">${r.actions}${edit}</span></div>
+    ${r.open ? `<div class="sb" id="vals-${esc(r.id)}">${r.body}</div>` : ''}</div>`;
+}
+
+function sigField(x: ExtraSource, role: 'primary' | 'accent' | 'display' | 'ui'): string {
+  const v = x.signals?.[role] ?? '';
+  const id = `sig-${x.id}-${role}`;
+  const label = role === 'primary' ? 'Primary color' : role === 'accent' ? 'Accent color' : role === 'display' ? 'Display typeface' : 'UI typeface';
+  const color = role === 'primary' || role === 'accent';
+  const lead = color ? (v ? swatch(v, 36, 8) : `<span class="sw empty" aria-hidden="true"></span>`) : '';
+  return `<div class="fld"><label for="${id}">${label}</label><div class="${color ? 'colr' : ''}">${lead}<input type="text" id="${id}" value="${esc(v)}" data-src="${esc(x.id)}" data-f="signals.${role}" placeholder="${color ? '#RRGGBB' : 'Not found'}" spellcheck="false" ${color ? 'maxlength="7"' : ''}></div></div>`;
+}
+
+function addedRow(x: ExtraSource, rank: number, first: boolean, last: boolean, open: boolean): Row {
+  const m = KIND_META[x.kind];
+  const colors = [x.signals?.primary, x.signals?.accent].filter((c): c is string => !!c && HEX6.test(c));
+  const fonts = [x.signals?.display, x.signals?.ui].map((f) => f?.trim()).filter((f): f is string => !!f);
+  const read = readout(colors, fonts);
+  const meta = [esc(m.label), origin(x), read || 'no values yet', x.note ? `“${esc(x.note)}”` : ''].filter(Boolean).join(' · ');
+  const actions = `${btn('ghost', '', { 'data-action': 'src-up', 'data-arg': x.id, disabled: first, 'aria-label': `Move ${x.name} up`, title: 'Move up' }, 'arrow-up')}${btn('ghost', '', { 'data-action': 'src-down', 'data-arg': x.id, disabled: last, 'aria-label': `Move ${x.name} down`, title: 'Move down' }, 'arrow-down')}${btn('ghost', '', { 'data-action': 'src-remove', 'data-arg': x.id, 'aria-label': `Remove ${x.name}`, title: 'Remove' }, 'x')}`;
+  return {
+    id: x.id,
+    rank,
+    icon: x.file && !x.url ? (x.kind === 'uikit' && !/\.(fig|sketch|xd)$/i.test(x.file.name) ? 'file' : m.icon) : m.icon,
+    name: x.name,
+    meta,
+    colors,
+    status: read ? badge('ok', 'Values added') : badge('neutral', 'Reference'),
+    actions,
+    open,
+    movable: true,
+    body: `<div><span class="lbl">Values in this source</span> <span class="faint">· leave blank if it doesn’t define them. Phase 1 reads these for you.</span></div>
+      <div class="g4">${sigField(x, 'primary')}${sigField(x, 'accent')}${sigField(x, 'display')}${sigField(x, 'ui')}</div>
+      ${field(`note-${x.id}`, 'Note', x.note ?? '', { 'data-src': x.id, 'data-f': 'note', placeholder: x.kind === 'uikit' ? 'e.g. 2021 kit, buttons and forms still in use' : 'Anything the team should know' })}`,
+  };
+}
+
+function inspirationCard(x: ExtraSource, open: boolean): string {
+  const likes = x.likes ?? [];
+  const media = x.thumb ? `<img class="thumb" src="${esc(x.thumb)}" alt="">` : `<span class="thumb">${icon(x.url ? 'globe' : x.file?.type.startsWith('image/') ? 'image' : 'file', 24)}</span>`;
+  const kind = x.url ? 'Website · linked' : x.file ? `${x.file.type.startsWith('image/') ? 'Screenshot' : 'File'} · ${kb(x.file.size)}` : 'Reference';
+  const name = x.url ? link(x.url, x.name) : esc(x.name);
+  const summary = `<div class="likes"><span class="faint">They like</span>${likes.length ? likes.map((l) => badge('brand', l)).join('') : '<span class="faint">— not set</span>'}</div>
+    ${x.note ? `<span class="muted" style="font-size:13px">“${esc(x.note)}”</span>` : ''}`;
+  const editor = `<div class="fld"><span class="lbl">They like its</span><div class="btns">${LIKES.map((l) => `<button type="button" class="chip" aria-pressed="${likes.includes(l)}" data-action="src-like" data-arg="${esc(x.id)}|${l}">${l}</button>`).join('')}</div></div>
+    ${field(`note-${x.id}`, 'What stands out', x.note ?? '', { 'data-src': x.id, 'data-f': 'note', placeholder: 'e.g. calm whitespace, bold photography' })}`;
+  return `<div class="card insp" data-row="${esc(x.id)}">${media}
+    <div class="hrow" style="flex-wrap:nowrap;align-items:flex-start"><span style="min-width:0"><b class="clip">${name}</b><span class="faint">${esc(kind)}</span></span>
+      <span class="sa">${btn('ghost', '', { 'data-action': 'src-edit', 'data-arg': x.id, 'aria-expanded': String(open), 'aria-label': `${open ? 'Done editing' : 'Edit'} ${x.name}`, title: open ? 'Done' : 'Edit' }, open ? 'check' : 'pencil')}${btn('ghost', '', { 'data-action': 'src-remove', 'data-arg': x.id, 'aria-label': `Remove ${x.name}`, title: 'Remove' }, 'x')}</span></div>
+    ${open ? editor : summary}</div>`;
+}
+
+/** Dropzone, type tiles and the link/upload row. The picked type decides what a drop or a link becomes. */
+function addSource(kind: ExtraKind): string {
+  const m = KIND_META[kind];
+  const tiles = (Object.keys(KIND_META) as ExtraKind[])
+    .map((k) => `<button type="button" class="opt tile ${k === kind ? 'on' : ''}" data-action="add-kind" data-arg="${k}" aria-pressed="${k === kind}">${iconBox(KIND_META[k].icon)}<span><b>${KIND_META[k].label}</b><br><span class="faint">${KIND_META[k].desc}</span></span></button>`)
+    .join('');
+  const upload = m.accept ? `<label class="btn">${icon('upload', 16)}Upload<input type="file" hidden multiple accept="${esc(m.accept)}" data-upload="${kind}"></label>` : '';
+  return `<div class="dropz drop" data-drop>
+      <div class="dz">${iconBox('upload', 40)}<span style="min-width:0"><b>Drop brand books, old UI kits, screenshots or inspiration</b><br><span class="faint">PDF, SVG, PNG, ZIP, .fig, .sketch, .xd — or paste a website, Figma or Storybook link · up to 200 MB</span></span></div>
+      <div class="addrow"><input type="url" id="add-url" placeholder="${esc(m.url)}" aria-label="${esc(m.label)} link" data-enter="add-link">${btn('pri', 'Add', { 'data-action': 'add-link' }, 'plus')}${upload}</div>
+      <span class="faint">Adding as <b>${esc(m.label)}</b>${m.accept ? ` · ${esc(m.files)}` : ' · each site becomes its own ranked source'}. Design files (.fig, .sketch, .xd) always count as an old UI kit.</span>
+    </div>
+    <div class="g4">${tiles}</div>`;
+}
+
+export function intake(p: Project, out: Outcome, ui: UIState): View {
   const conflicts = out.kind === 'intake' || out.kind === 'ok' ? out.conflicts : [];
   const open = out.kind === 'intake' ? out.conflicts.length : 0;
-  const sourceCard = (rank: number, ic: string, name: string, meta: string, inner: string) =>
-    `<div class="card" style="display:grid;gap:14px"><div class="hrow"><span style="display:flex;gap:10px;align-items:center"><span class="faint">⋮⋮</span><span class="av" style="background:var(--subtle);color:var(--ink2);width:22px;height:22px">${rank}</span>${iconBox(ic)}<span><b>${esc(name)}</b><br><span class="faint">${esc(meta)}</span></span></span>${badge('ok', 'Read')}</div>${inner}</div>`;
-  const book = `<div class="g2">${(['primary', 'accent', 'neutral', 'ink'] as const).map((k) => `<div class="fld"><span class="lbl">${k[0]?.toUpperCase()}${k.slice(1)}</span>${colorInput(`colors.${k}`, p.colors[k], k)}</div>`).join('')}</div>
-    <div class="g2">${field('fd', 'Display typeface', p.fonts.display, { 'data-k': 'fonts.display' })}${field('fu', 'UI & body typeface', p.fonts.ui, { 'data-k': 'fonts.ui' })}</div>`;
-  const web = `<div class="fld"><span class="lbl">Primary color used on the site</span>${colorInput('webPrimary', p.webPrimary, 'website primary')}</div>`;
+  const isOpen = (id: string) => ui.openSrc.includes(id);
+  const ranked = rankedSources(p);
+  const brandExtras = ranked.filter((r) => r.extra && r.rank !== null);
+  const insp = (p.sources ?? []).filter((x) => x.kind === 'inspiration');
+
+  const bookColors = (['primary', 'accent', 'neutral', 'ink'] as const).map((k) => p.colors[k]);
+  const book: Row = {
+    id: 'src-book',
+    rank: 1,
+    icon: 'file',
+    name: ranked[0]?.name ?? '',
+    meta: ['Brand book', p.bookFile ? esc(kb(p.bookFile.size)) : 'sample values — upload the real PDF', readout(bookColors, [p.fonts.display, p.fonts.ui])].join(' · '),
+    colors: bookColors,
+    status: badge('ok', 'Read'),
+    actions: `<label class="btn ghost" title="${p.bookFile ? 'Replace the PDF' : 'Upload the brand book PDF'}">${icon('upload', 16)}${p.bookFile ? 'Replace' : 'Upload PDF'}<input type="file" hidden accept=".pdf,image/*" data-upload="book"></label>`,
+    open: isOpen('src-book'),
+    movable: false,
+    body: `<div class="g4">${(['primary', 'accent', 'neutral', 'ink'] as const).map((k) => `<div class="fld"><span class="lbl">${k[0]?.toUpperCase()}${k.slice(1)}</span>${colorInput(`colors.${k}`, p.colors[k], k)}</div>`).join('')}</div>
+      <div class="g2">${field('fd', 'Display typeface', p.fonts.display, { 'data-k': 'fonts.display' })}${field('fu', 'UI & body typeface', p.fonts.ui, { 'data-k': 'fonts.ui' })}</div>`,
+  };
+  const site: Row = {
+    id: 'src-web',
+    rank: 2,
+    icon: 'globe',
+    name: ranked[1]?.name ?? '',
+    meta: ['Website', p.siteUrl ? link(p.siteUrl, shortUrl(p.siteUrl)) : 'add the address', readout([p.webPrimary], [])].join(' · '),
+    colors: [p.webPrimary],
+    status: badge('ok', 'Read'),
+    actions: '',
+    open: isOpen('src-web'),
+    movable: false,
+    body: `<div class="g2">${field('site-url', 'Website address', p.siteUrl ?? '', { 'data-k': 'siteUrl', placeholder: 'https://client.com' }, 'url')}<div class="fld"><span class="lbl">Primary color used on the site</span>${colorInput('webPrimary', p.webPrimary, 'website primary')}</div></div>`,
+  };
+  const rows = [book, site, ...brandExtras.map((r, i) => addedRow(r.extra as ExtraSource, r.rank as number, i === 0, i === brandExtras.length - 1, isOpen(r.id)))];
+
   const notes = out.kind === 'ok' ? out.res.notes.filter((n) => n.includes('merged')) : [];
   const conflictCard = (c: (typeof conflicts)[number]) => {
     const chosen = p.resolutions[c.id] ?? c.resolved;
+    const on = (v: string) => (chosen ?? '').toUpperCase() === v.toUpperCase();
+    const choices =
+      c.kind === 'color'
+        ? `<div class="ctiles">${c.candidates
+            .map((x) => `<button type="button" class="opt ctile ${on(x.value) ? 'on' : ''}" aria-pressed="${on(x.value)}" data-action="resolve" data-arg="${esc(c.id)}|${esc(x.value)}">${swatch(x.value, 36, 6)}<b>${esc(x.value)}</b><span class="faint clip" title="${esc(sourceLabel(p, x.sourceId))}">${esc(sourceLabel(p, x.sourceId))}</span></button>`)
+            .join('')}</div>`
+        : `<div style="display:grid;gap:8px">${c.candidates
+            .map((x) => `<button type="button" class="opt ${on(x.value) ? 'on' : ''}" style="align-items:center;padding:10px" aria-pressed="${on(x.value)}" data-action="resolve" data-arg="${esc(c.id)}|${esc(x.value)}">${checkbox(on(x.value))}<span style="min-width:0"><b style="font:600 16px ${esc(fam(x.value, 'Georgia, serif'))}">Aa</b> <b>${esc(x.value)}</b><br><span class="faint">${esc(sourceLabel(p, x.sourceId))}</span></span></button>`)
+            .join('')}</div>`;
     return `<div class="card" style="display:grid;gap:10px;padding:14px;${chosen ? '' : 'border-color:var(--warn)'}"><div class="hrow"><b>${c.kind === 'color' ? 'Color' : 'Typeface'} · ${esc(c.role)}</b>${chosen ? badge('ok', 'Resolved') : badge('warn', 'Decide')}</div>
-      <div style="display:grid;gap:8px">${c.candidates
-        .map((x) => {
-          const on = (chosen ?? '').toUpperCase() === x.value.toUpperCase();
-          return `<button type="button" class="opt ${on ? 'on' : ''}" style="align-items:center;padding:10px" data-action="resolve" data-arg="${esc(c.id)}|${esc(x.value)}">${checkbox(on)}${c.kind === 'color' ? swatch(x.value, 28, 6) : `<b style="font:600 18px ${esc(fam(x.value, 'Georgia, serif'))}">Aa</b>`}<span><b>${esc(x.value)}</b><br><span class="faint">${x.sourceId === 'src-book' ? 'Brand guidelines · rank 1' : 'Client website · rank 2'}</span></span></button>`;
-        })
-        .join('')}</div><span class="faint">${esc(c.note ?? '')}</span></div>`;
+      ${choices}<span class="faint">${esc(c.note ?? '')}</span></div>`;
   };
+
   return {
-    main: `<div class="hrow"><div><h2 class="t">Brand sources</h2><p class="lead">Ranked by trust. Higher sources win conflicts automatically.</p></div></div>
-      <div class="note info">${icon('upload', 16)}<span><b>Phase 0:</b> type the values the PDF and website parsers will extract in Phase 1. Every change re-runs intake.</span></div>
-      ${sourceCard(1, 'file', `${p.client} brand guidelines.pdf`, 'Extracted signals', book)}
-      ${sourceCard(2, 'globe', 'Client website', 'Captured pages', web)}
+    main: `<div class="hrow"><div><h2 class="t">Brand sources</h2><p class="lead">Ranked by trust — drag or use ↑ ↓ to reorder. Higher sources win conflicts; inspirations never do.</p></div>${btn('sec', 'Add link', { 'data-action': 'add-focus' }, 'plus')}</div>
+      ${addSource(ui.addKind)}
+      <div class="srows">${rows.map(srow).join('')}</div>
+      <div class="note info">${icon('sparkles', 16)}<span><b>Phase 0:</b> files and links are kept as references. Open <b>Edit values</b> on a row to type what the PDF, website and kit parsers will read in Phase 1. Every change re-runs intake.</span></div>
+      <div class="hrow"><div><h3 style="margin:0">Inspirations · ${insp.length}</h3><p class="faint" style="margin:4px 0 0">What the client likes. Guides Brand DNA; never sets brand colors or typefaces.</p></div>${btn('sec', 'Add inspiration', { 'data-action': 'add-inspiration' }, 'plus')}</div>
+      ${insp.length ? `<div class="g3">${insp.map((x) => inspirationCard(x, isOpen(x.id))).join('')}</div>` : `<div class="card faint" style="text-align:center;border-style:dashed">No inspirations yet. Drop screenshots or paste links to sites and apps the client likes.</div>`}
       <div class="card" style="display:flex;gap:14px;align-items:center">${iconBox('message')}<span style="flex:1"><b>Questionnaire · answered</b><br><span class="faint">${p.channels.map(channelLabel).join(' · ')} · WCAG AA · Light + Dark · Single brand</span></span>${btn('ghost', 'Edit', { 'data-route': 'channels' })}</div>`,
     panel: `<div class="hrow"><h3 style="font:600 16px/24px Inter;margin:0">Needs your decision</h3>${open ? badge('warn', `${open} left`) : badge('ok', 'All clear')}</div>
       ${conflicts.length ? conflicts.map(conflictCard).join('') : '<p class="faint">No conflicts between sources.</p>'}
       ${notes.length ? `<div class="card" style="background:var(--subtle);border:0;padding:14px"><b>Handled automatically · ${notes.length}</b>${notes.map((n) => `<div class="faint" style="margin-top:6px">✓ ${esc(n)}</div>`).join('')}</div>` : ''}
       <div class="grow"></div>
       ${open ? `<span class="faint">Resolve ${open} more decision${open > 1 ? 's' : ''} to continue</span>` : ''}
-      <div class="btns">${btn('pri', 'Continue to Brand DNA', { 'data-action': 'approve-intake', disabled: out.kind !== 'ok' })}</div>`,
+      <div class="btns">${btn('ghost', 'Save & exit', { 'data-route': 'projects' })}${btn('pri', 'Continue to Brand DNA', { 'data-action': 'approve-intake', disabled: out.kind !== 'ok' })}</div>`,
   };
 }
 
 // ---------------------------------------------------------------- 04 brand DNA
+function inspirationsDNA(p: Project): string {
+  const insp = (p.sources ?? []).filter((x) => x.kind === 'inspiration');
+  const edit = `<button type="button" class="btn ghost" style="justify-self:start;padding:0;height:28px;color:var(--brand)" data-route="intake">${icon('plus', 16)}${insp.length ? 'Edit in Intake' : 'Add in Intake'}</button>`;
+  if (!insp.length) return `<div class="card" style="display:grid;gap:8px"><h3 style="margin:0">Inspirations</h3><p class="faint" style="margin:0">None yet. Add sites, apps or images the client likes to calibrate personality.</p>${edit}</div>`;
+  const liked = new Map<string, number>();
+  for (const x of insp) for (const l of x.likes ?? []) liked.set(l, (liked.get(l) ?? 0) + 1);
+  const top = [...liked].sort((a, b) => b[1] - a[1]);
+  return `<div class="card" style="display:grid;gap:12px"><h3 style="margin:0">Inspirations · ${insp.length}</h3>
+    ${top.length ? `<div class="btns">${top.map(([l, n]) => badge('brand', `${l} · ${n}`)).join('')}</div>` : ''}
+    ${insp
+      .map((x) => `<div style="display:flex;gap:10px;align-items:flex-start">${x.thumb ? `<img src="${esc(x.thumb)}" alt="" style="width:32px;height:32px;border-radius:8px;object-fit:cover;flex:none">` : iconBox(x.url ? 'globe' : 'file', 32)}<span style="min-width:0"><b class="clip">${x.url ? link(x.url, x.name) : esc(x.name)}</b><span class="faint">${[(x.likes ?? []).map(esc).join(', '), x.note ? `“${esc(x.note)}”` : ''].filter(Boolean).join(' — ') || 'No notes yet'}</span></span></div>`)
+      .join('')}
+    <span class="faint">References for tuning personality. They never set brand colors or typefaces.</span>${edit}</div>`;
+}
+
 export function dna(p: Project, out: Outcome): View {
   if (out.kind !== 'ok') return needsModel(out);
   const m = out.res.model;
@@ -213,6 +386,7 @@ export function dna(p: Project, out: Outcome): View {
           <div class="card" style="display:grid;gap:14px"><div class="hrow"><h3 style="margin:0">Personality</h3>${badge('neutral', 'drives shape, density, motion')}</div>
             ${slider('personality.formalFriendly', 'Formal', 'Friendly', p.personality.formalFriendly)}${slider('personality.calmEnergetic', 'Calm', 'Energetic', p.personality.calmEnergetic)}${slider('personality.classicModern', 'Classic', 'Modern', p.personality.classicModern)}${slider('personality.denseSpacious', 'Dense', 'Spacious', p.personality.denseSpacious)}</div>
           <div class="card"><h3>Constraints</h3><div class="btns">${d.constraints.map((c) => badge('neutral', c)).join('')}</div></div>
+          ${inspirationsDNA(p)}
         </div>
       </div>`,
     panel: `<div style="display:flex;gap:8px;align-items:center">${iconBox('sparkles', 28)}<h3 style="font:600 16px/24px Inter;margin:0">What this means for the system</h3></div>

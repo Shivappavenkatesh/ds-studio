@@ -42,7 +42,12 @@ export interface Citation {
 
 // ---------- Brand ----------
 
-export type SourceKind = 'pdf' | 'url' | 'logo' | 'screens' | 'manual';
+/**
+ * Where a brand input came from. 'uikit' is a client's previous design system or UI kit;
+ * 'inspiration' is a reference the client likes: it informs Brand DNA but never supplies
+ * brand values, so it carries no signals.
+ */
+export type SourceKind = 'pdf' | 'url' | 'logo' | 'screens' | 'manual' | 'uikit' | 'inspiration';
 
 export interface BrandSource {
   id: string;

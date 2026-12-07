@@ -6,6 +6,7 @@
 import { badge, btn, esc, icon } from './ui.ts';
 import { runProject } from './engine.ts';
 import * as S from './screens.ts';
+import { LIKES, normalizeUrl, shortUrl, type ExtraKind, type ExtraSource, type FileMeta } from '../../playground/src/presets.ts';
 import {
   CHANNEL_META,
   F_TABS,
@@ -26,7 +27,7 @@ import {
 } from './state.ts';
 
 const state: AppState = load();
-const ui: S.UIState & { drawer: boolean; ball: boolean } = { previewMode: 'light', drawer: false, ball: false, goldenChannel: null, goldenTab: 'matrix', docPage: 'component-button', docChannel: 'all', notify: 'batch' };
+const ui: S.UIState & { drawer: boolean; ball: boolean } = { previewMode: 'light', drawer: false, ball: false, goldenChannel: null, goldenTab: 'matrix', docPage: 'component-button', docChannel: 'all', notify: 'batch', addKind: 'brandbook', openSrc: [] };
 const root = document.getElementById('root') as HTMLElement;
 
 // ---------------------------------------------------------------- routing
@@ -104,7 +105,7 @@ function view(p: Project, route: Route): S.View {
   switch (route) {
     case 'details': return S.details(p);
     case 'channels': return S.channels(p, out);
-    case 'intake': return S.intake(p, out);
+    case 'intake': return S.intake(p, out, ui);
     case 'dna': return S.dna(p, out);
     case 'color': return S.color(p, out, ui);
     case 'type': return S.type(p, out);
@@ -184,6 +185,16 @@ function setPath(p: Project, key: string, raw: string): boolean {
     const hex = raw.trim().startsWith('#') ? raw.trim() : `#${raw.trim()}`;
     if (!/^#[0-9a-f]{6}$/i.test(hex)) return false;
     value = hex.toUpperCase();
+  } else if (key === 'siteUrl') {
+    if (!raw.trim()) value = undefined;
+    else {
+      const url = normalizeUrl(raw);
+      if (!url) {
+        toast('Enter a web address, like client.com');
+        return false;
+      }
+      value = url;
+    }
   } else if (typeof raw === 'string' && !raw.trim() && key !== 'summary') return false;
   if (target[last] === value) return false;
   target[last] = value;
@@ -195,11 +206,137 @@ function edited(p: Project, key: string): void {
   render();
 }
 
+// ---------------------------------------------------------------- brand sources
+const KINDS: ExtraKind[] = ['brandbook', 'website', 'uikit', 'inspiration'];
+const KIND_LABEL: Record<ExtraKind, string> = { brandbook: 'Brand book', website: 'Website', uikit: 'UI kit', inspiration: 'Inspiration' };
+const MAX_FILE = 200 * 1024 * 1024;
+let seq = 0;
+const newId = () => `x${Date.now().toString(36)}${(seq++).toString(36)}`;
+const meta = (f: File): FileMeta => ({ name: f.name, size: f.size, type: f.type });
+/** Design files are an old UI kit whatever type was picked. */
+const DESIGN_FILE = /\.(fig|sketch|xd)$/i;
+/** New sources open their values editor: the designer is about to describe them. */
+function openRows(xs: ExtraSource[]): void {
+  ui.openSrc = [...new Set([...ui.openSrc, ...xs.map((x) => x.id)])];
+}
+/** Moves brand source `id` to where `target` is (or one step with ±1), keeping inspirations last. */
+function moveSource(p: Project, id: string, to: string | 1 | -1): void {
+  const list = p.sources ?? [];
+  const ranked = list.filter((s) => s.kind !== 'inspiration');
+  const i = ranked.findIndex((s) => s.id === id);
+  const j = typeof to === 'number' ? i + to : ranked.findIndex((s) => s.id === to);
+  if (i < 0 || j < 0 || j >= ranked.length || i === j) return;
+  const [x] = ranked.splice(i, 1);
+  ranked.splice(j, 0, x as ExtraSource);
+  p.sources = [...ranked, ...list.filter((s) => s.kind === 'inspiration')];
+  sourcesChanged(p, x);
+}
+function focusAdd(): void {
+  const el = document.getElementById('add-url');
+  el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  el?.focus({ preventScroll: true });
+}
+
+/** Brand sources feed the engine, so changing them reopens Intake; inspirations only inform DNA. */
+function sourcesChanged(p: Project, x: ExtraSource | undefined): void {
+  if (x && x.kind !== 'inspiration') edited(p, 'sources');
+  else {
+    p.updated = 'just now';
+    render();
+  }
+}
+
+/** Downscaled JPEG preview, small enough to keep in local storage. */
+async function thumbOf(f: File): Promise<string | undefined> {
+  if (!f.type.startsWith('image/')) return undefined;
+  try {
+    const bmp = await createImageBitmap(f);
+    const k = Math.min(1, 320 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(bmp.width * k));
+    c.height = Math.max(1, Math.round(bmp.height * k));
+    c.getContext('2d')?.drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close();
+    return c.toDataURL('image/jpeg', 0.72);
+  } catch {
+    return undefined; // e.g. an SVG the browser will not rasterize: listed without a preview
+  }
+}
+
+async function addFiles(p: Project, kind: ExtraKind | 'book', files: File[]): Promise<void> {
+  const ok = files.filter((f) => f.size <= MAX_FILE);
+  if (ok.length < files.length) toast(`Skipped ${files.length - ok.length} file(s) over 200 MB`);
+  if (!ok.length) return render();
+  if (kind === 'book') {
+    p.bookFile = meta(ok[0] as File);
+    toast(`${p.bookFile.name} attached as the brand guidelines`);
+    return edited(p, 'bookFile');
+  }
+  if (kind === 'website' && !ok.some((f) => DESIGN_FILE.test(f.name))) return toast('Websites are added by link: pick another type for files');
+  if (kind === 'website') return addFiles(p, 'uikit', ok.filter((f) => DESIGN_FILE.test(f.name)));
+  const added: ExtraSource[] = [];
+  for (const f of ok) added.push({ id: newId(), kind: DESIGN_FILE.test(f.name) ? 'uikit' : kind, name: f.name, file: meta(f), thumb: await thumbOf(f), signals: {}, likes: [] });
+  p.sources = [...(p.sources ?? []), ...added];
+  openRows(added);
+  const kinds = new Set(added.map((x) => KIND_LABEL[x.kind].toLowerCase()));
+  toast(`Added ${added.length} ${[...kinds].join(' and ')}${added.length > 1 ? ' files' : ''}`);
+  // A mixed drop (say, a .fig onto Inspiration) holds a brand source: that reopens Intake.
+  sourcesChanged(p, added.find((x) => x.kind !== 'inspiration') ?? added[0]);
+}
+
+function addLink(p: Project): void {
+  const input = document.getElementById('add-url') as HTMLInputElement | null;
+  const url = normalizeUrl(input?.value ?? '');
+  if (!url) return toast('Enter a web address, like client.com or a Figma link');
+  if ((p.sources ?? []).some((x) => x.url === url && x.kind === ui.addKind) || (ui.addKind === 'website' && p.siteUrl === url)) return toast('That link is already a source');
+  const x: ExtraSource = { id: newId(), kind: ui.addKind, name: shortUrl(url), url, signals: {}, likes: [] };
+  p.sources = [...(p.sources ?? []), x];
+  openRows([x]);
+  toast(`${KIND_LABEL[x.kind]} added: ${x.name}`);
+  sourcesChanged(p, x);
+}
+
+/** Field edits on an added source: a rejected value toasts and re-renders the old one. */
+function setSourceField(p: Project, id: string, f: string, raw: string): void {
+  const x = (p.sources ?? []).find((s) => s.id === id);
+  if (!x) return;
+  const v = raw.trim();
+  if (f === 'note') {
+    if ((x.note ?? '') === v) return;
+    x.note = v || undefined;
+    p.updated = 'just now';
+    return render(); // notes are for people; the engine does not read them
+  }
+  const role = f.replace('signals.', '') as 'primary' | 'accent' | 'display' | 'ui';
+  if (!['primary', 'accent', 'display', 'ui'].includes(role)) return;
+  let value: string | undefined = v || undefined;
+  if (value && (role === 'primary' || role === 'accent')) {
+    const hex = (value.startsWith('#') ? value : `#${value}`).toUpperCase();
+    if (!/^#[0-9A-F]{6}$/.test(hex)) {
+      toast('Colors are 6-digit hex, like #2B59C3');
+      return render();
+    }
+    value = hex;
+  }
+  x.signals = { ...x.signals };
+  if (x.signals[role] === value) return render();
+  if (value) x.signals[role] = value;
+  else delete x.signals[role];
+  sourcesChanged(p, x);
+}
+
 root.addEventListener('change', (e) => {
   const el = e.target as HTMLInputElement | HTMLSelectElement;
   const key = el.dataset.k;
   const p = parse().p;
-  if (!key || !p) return;
+  if (!p) return;
+  if (el instanceof HTMLInputElement && el.type === 'file' && el.dataset.upload) {
+    const kind = el.dataset.upload as ExtraKind | 'book';
+    void addFiles(p, kind, [...(el.files ?? [])]);
+    return;
+  }
+  if (el.dataset.src && el.dataset.f) return setSourceField(p, el.dataset.src, el.dataset.f, el.value);
+  if (!key) return;
   if (setPath(p, key, el.value)) edited(p, key);
   else render();
 });
@@ -295,6 +432,49 @@ root.addEventListener('click', (e) => {
       }
       break;
     }
+    case 'add-kind':
+      if (KINDS.includes(arg as ExtraKind)) ui.addKind = arg as ExtraKind;
+      render();
+      document.getElementById('add-url')?.focus();
+      break;
+    case 'add-focus':
+      focusAdd();
+      break;
+    case 'add-inspiration':
+      ui.addKind = 'inspiration';
+      render();
+      focusAdd();
+      break;
+    case 'add-link':
+      addLink(p);
+      break;
+    case 'src-edit':
+      ui.openSrc = ui.openSrc.includes(arg) ? ui.openSrc.filter((x) => x !== arg) : [...ui.openSrc, arg];
+      render();
+      break;
+    case 'src-remove': {
+      const x = (p.sources ?? []).find((s) => s.id === arg);
+      if (!x) break;
+      p.sources = (p.sources ?? []).filter((s) => s.id !== arg);
+      ui.openSrc = ui.openSrc.filter((id) => id !== arg);
+      toast(`Removed ${x.name}`);
+      sourcesChanged(p, x);
+      break;
+    }
+    case 'src-up':
+    case 'src-down':
+      // Reorder among brand sources only; inspirations keep their place.
+      moveSource(p, arg, t.dataset.action === 'src-up' ? -1 : 1);
+      break;
+    case 'src-like': {
+      const [id, like] = arg.split('|');
+      const x = (p.sources ?? []).find((s) => s.id === id);
+      if (!x || !like || !(LIKES as readonly string[]).includes(like)) break;
+      const has = (x.likes ?? []).includes(like);
+      x.likes = has ? (x.likes ?? []).filter((l) => l !== like) : [...(x.likes ?? []), like];
+      sourcesChanged(p, x);
+      break;
+    }
     case 'approve-intake':
       approveStage(p, 'intake');
       toast('Intake approved — Brand DNA drafted from your sources');
@@ -366,8 +546,71 @@ root.addEventListener('click', (e) => {
     }
   }
 });
+// Drag a ranked source row onto another to change its trust.
+const ROW_TYPE = 'application/x-ds-source';
+let dragging: string | null = null;
+const rowAt = (e: Event) => (e.target as HTMLElement).closest<HTMLElement>('[data-drag]');
+const clearDropMarks = () => root.querySelectorAll('.dropto').forEach((el) => el.classList.remove('dropto'));
+root.addEventListener('dragstart', (e) => {
+  const row = rowAt(e);
+  if (!row || !e.dataTransfer || (e.target as HTMLElement).closest('input,button,a,label')) return;
+  dragging = row.dataset.drag ?? null;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData(ROW_TYPE, dragging ?? '');
+  row.classList.add('dragging');
+});
+root.addEventListener('dragend', () => {
+  dragging = null;
+  clearDropMarks();
+  root.querySelectorAll('.dragging').forEach((el) => el.classList.remove('dragging'));
+});
+root.addEventListener('dragover', (e) => {
+  if (!dragging) return;
+  const row = rowAt(e);
+  if (!row || row.dataset.drag === dragging) return;
+  e.preventDefault();
+  clearDropMarks();
+  row.classList.add('dropto');
+});
+root.addEventListener('drop', (e) => {
+  if (!dragging) return;
+  const row = rowAt(e);
+  const p = parse().p;
+  const id = dragging;
+  dragging = null;
+  clearDropMarks();
+  if (!row || !p || !row.dataset.drag) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  moveSource(p, id, row.dataset.drag);
+});
+// Drop files on the "Add a source" card.
+root.addEventListener('dragover', (e) => {
+  const zone = (e.target as HTMLElement).closest<HTMLElement>('[data-drop]');
+  if (!zone || !e.dataTransfer?.types.includes('Files')) return;
+  e.preventDefault();
+  zone.classList.add('over');
+});
+root.addEventListener('dragleave', (e) => {
+  const zone = (e.target as HTMLElement).closest<HTMLElement>('[data-drop]');
+  if (zone && !zone.contains(e.relatedTarget as Node | null)) zone.classList.remove('over');
+});
+root.addEventListener('drop', (e) => {
+  const zone = (e.target as HTMLElement).closest<HTMLElement>('[data-drop]');
+  const p = parse().p;
+  if (!zone || !p) return;
+  e.preventDefault();
+  zone.classList.remove('over');
+  void addFiles(p, ui.addKind, [...(e.dataTransfer?.files ?? [])]);
+});
 root.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement;
+  if (e.key === 'Enter' && t.dataset.enter === 'add-link') {
+    e.preventDefault();
+    const p = parse().p;
+    if (p) addLink(p);
+    return;
+  }
   if ((e.key === 'Enter' || e.key === ' ') && t.getAttribute('role') === 'button') {
     e.preventDefault();
     t.click();

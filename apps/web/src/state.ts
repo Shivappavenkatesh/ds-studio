@@ -129,7 +129,7 @@ export function canVisit(p: Project, st: Stage): boolean {
 /** Which stage (and foundations tab) owns an input key. */
 export function ownerOf(key: string): { stage: Stage; tab?: FTab } {
   if (key === 'channels' || key === 'primary' || key === 'client' || key === 'project' || key === 'base') return { stage: 'setup' };
-  if (key.startsWith('colors.') || key === 'webPrimary' || key === 'fonts.display' || key === 'fonts.ui' || key.startsWith('resolutions')) return { stage: 'intake' };
+  if (key.startsWith('colors.') || key === 'webPrimary' || key === 'sources' || key === 'siteUrl' || key === 'bookFile' || key === 'fonts.display' || key === 'fonts.ui' || key.startsWith('resolutions')) return { stage: 'intake' };
   if (key === 'summary' || key.startsWith('personality.') || key === 'fonts.displayLicense' || key === 'fonts.displayMin' || key === 'fonts.email') return { stage: 'dna' };
   if (key === 'typeRatio' || key === 'typeBase') return { stage: 'foundations', tab: 'type' };
   if (key === 'componentSet') return { stage: 'components' };
