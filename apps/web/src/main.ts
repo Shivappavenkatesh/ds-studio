@@ -90,7 +90,8 @@ function sidebar(onProjects: boolean): string {
   ];
   return `<nav class="side" aria-label="Main">
     <div class="logo"><i>◆</i>DS Studio</div>
-    <div class="ws"><b>SN</b><span style="flex:1">Studio Nord</span>${badge('neutral', 'Agency')}</div>
+    <button type="button" class="ws" data-action="soon" aria-label="Switch workspace"><b>SN</b><span style="flex:1;text-align:left">Studio Nord</span>${icon('chevron-down', 16)}</button>
+    <span class="ov">WORKSPACE</span>
     ${items.map(([ic, l, a], i) => `<button type="button" class="nav ${(i === 1 && onProjects) || (i === 2 && !onProjects) ? 'on' : ''}" ${a === 'soon' ? 'data-action="soon"' : 'data-action="home"'}>${icon(ic, 18)}<span>${l}</span></button>`).join('')}
     <div class="grow"></div>
     <button type="button" class="nav" data-action="soon">${icon('sliders', 18)}<span>Settings</span></button>
@@ -100,8 +101,8 @@ function sidebar(onProjects: boolean): string {
 
 function topbar(p: Project | null, route: Route): string {
   const here = p && isUpRoute(route) ? `Uplift · ${UP_STEPS.find((x) => x.id === route)?.label ?? ''}` : p ? (F_TABS.find((t) => t.id === route) ? `Foundations · ${F_TABS.find((t) => t.id === route)?.label}` : STAGES.find((s) => s.id === ROUTE_STAGE[route])?.label ?? '') : '';
-  return `<header class="topbar"><div class="crumb"><span>Studio Nord</span><span>/</span>${p ? `<button type="button" data-action="home">Clients</button><span>/</span><span>${esc(p.client)}</span><span>/</span><b>${esc(here)}</b>` : route === 'new' ? '<button type="button" data-action="home">Clients</button><span>/</span><b>New client project</b>' : '<b>Clients</b>'}</div>
-    <div class="tright"><span class="search">${icon('search', 16)}Search clients, tokens… <kbd style="font:11px Inter;padding:0 4px;border:1px solid var(--line2);border-radius:4px">⌘K</kbd></span><button type="button" class="btn ghost" style="padding:0 6px" aria-label="Notifications" data-action="soon">${icon('bell', 18)}</button><span class="av">AS</span></div></header>`;
+  return `<header class="topbar"><div class="crumb"><span>Studio Nord</span><span class="sep">${icon('chevron-right', 14)}</span>${p ? `<button type="button" data-action="home">Clients</button><span class="sep">${icon('chevron-right', 14)}</span><span>${esc(p.client)}</span><span class="sep">${icon('chevron-right', 14)}</span><b>${esc(here)}</b>` : route === 'new' ? `<button type="button" data-action="home">Clients</button><span class="sep">${icon('chevron-right', 14)}</span><b>New client project</b>` : '<b>Clients</b>'}</div>
+    <div class="tright"><span class="search">${icon('search', 16)}Search <kbd style="font:11px Inter;padding:0 4px;border:1px solid var(--line2);border-radius:4px">⌘K</kbd></span><button type="button" class="btn ghost" style="padding:0 6px" aria-label="Notifications" data-action="soon">${icon('bell', 18)}</button><span class="av">AS</span></div></header>`;
 }
 
 function mobilenav(p: Project | null, route: Route): string {
@@ -190,7 +191,7 @@ function render(): void {
   const sub = isF && p ? S.subnav(p, route as FTab) : v.sub;
   const body = p
     ? `<div class="body ${sub ? 'sub' : ''} ${v.panel ? '' : 'wide'}">${sub ? `<nav class="subnav" aria-label="${isF ? 'Foundations' : 'Section'}">${sub}</nav>` : ''}<main class="canvas">${v.main}</main>${v.panel ? `<aside class="panel">${v.panel}</aside>` : ''}</div>`
-    : `<div class="body wide"><main class="canvas">${v.main}</main></div>`;
+    : `<div class="body ${v.panel ? '' : 'wide'}"><main class="canvas">${v.main}</main>${v.panel ? `<aside class="panel">${v.panel}</aside>` : ''}</div>`;
   root.innerHTML = `<div class="app">${sidebar(!p)}<div class="mainc">${topbar(p, route)}${mobilenav(p, route)}${p ? projectHeader(p, route) : ''}${body}</div></div>${ui.drawer && p ? (isUplift(p) ? U.activity(p) : S.activity(p, runProject(p))) : ''}`;
   save(state);
 }
@@ -434,6 +435,10 @@ root.addEventListener('click', (e) => {
       break;
     }
     case 'new':
+      go('new', null);
+      break;
+    case 'import-library':
+      ui.newMode = 'uplift';
       go('new', null);
       break;
     case 'new-mode':

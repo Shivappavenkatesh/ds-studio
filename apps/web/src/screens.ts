@@ -12,8 +12,8 @@ import { reportToMarkdown, type Finding } from '#knowledge';
 import { toCSS, toDTCG, type BuildResult } from '#pipeline';
 import { badge, btn, checkbox, colorInput, esc, field, icon, iconBox, seg, slider, stageBanner, swatch } from './ui.ts';
 import { runProject, type Outcome } from './engine.ts';
-import { CHANNEL_META, F_TABS, channelLabel, isUplift, stageProgress, type AppState, type FTab, type Project } from './state.ts';
-import { upliftResume } from './uplift.ts';
+import { CHANNEL_META, F_TABS, STAGES, channelLabel, isUplift, type AppState, type FTab, type Project } from './state.ts';
+import { SAMPLE_SCAN, healthScore, planCounts, progress, projectedScore, totalBatches, upliftResume } from './uplift.ts';
 import { LIKES, rankedSources, shortUrl, sourceLabel, type ExtraKind, type ExtraSource } from '../../playground/src/presets.ts';
 
 export interface View {
@@ -69,64 +69,131 @@ function approveBlock(done: boolean, action: string, arg: string, label: string,
 
 // ---------------------------------------------------------------- dashboard
 export type DashFilter = 'all' | 'build' | 'uplift' | 'needs';
-/** What the designer has to do next on a project, or null while it runs without them. */
-export function needsYou(p: Project): string | null {
+export interface NeedItem {
+  kind: 'wait' | 'fyi';
+  title: string;
+  desc: string;
+}
+
+/** What a project needs from the designer: a decision ("wait") or a heads-up ("fyi"). Empty while it runs on its own. */
+export function needsOf(p: Project): NeedItem[] {
   if (isUplift(p)) {
     const u = p.uplift;
-    if (u.published) return null;
+    if (u.published) return [];
     const at = upliftResume(u);
-    if (at === 'connect') return 'Connect and scan the library';
-    if (at === 'report') return 'Review the gap report';
-    if (at === 'plan') return 'Decide the uplift plan';
-    if (at === 'verify') return 'Verify and publish';
-    return u.paused ? 'Applying is paused' : null;
+    const c = planCounts(SAMPLE_SCAN, u.decisions);
+    const out: NeedItem[] = [];
+    if (at === 'connect') out.push({ kind: 'wait', title: 'Connect and scan the library', desc: `${u.file} · read-only until you approve a plan` });
+    if (at === 'report') out.push({ kind: 'wait', title: 'Review the gap report', desc: `Health ${healthScore(SAMPLE_SCAN)} / 100 · ${SAMPLE_SCAN.findings.length} findings` });
+    if (at === 'plan') out.push({ kind: 'wait', title: c.needs ? `Decide ${c.needs} color mapping${c.needs === 1 ? '' : 's'}` : 'Approve the uplift plan', desc: c.needs ? 'Low-confidence matches in the uplift plan' : `${c.mapped} values → ${c.tokens} tokens` });
+    if (at === 'apply' && u.paused) out.push({ kind: 'wait', title: 'Applying is paused', desc: `Batch ${u.applied + 1} of ${totalBatches(SAMPLE_SCAN)} · resume or undo` });
+    if (at === 'verify') out.push({ kind: 'wait', title: 'Verify and publish', desc: `Health ${healthScore(SAMPLE_SCAN)} → ${projectedScore(SAMPLE_SCAN)} · migration log ready` });
+    if (u.applied > 0 && SAMPLE_SCAN.skipped.length)
+      out.push({ kind: 'fyi', title: `${SAMPLE_SCAN.skipped.length} layers skipped`, desc: `Missing font “Graphik” · review after phase ${Math.min(2, SAMPLE_SCAN.phases.length)}` });
+    return out;
   }
-  if (p.published) return null;
-  const next = stageProgress(p).label;
-  return next === 'Ready to publish' ? 'Publish v1.0' : `Approve ${next}`;
+  if (p.published) return [];
+  const next = STAGES.find((x) => !p.approved.includes(x.id));
+  if (!next) return [{ kind: 'wait', title: 'Publish v1.0', desc: 'Library, tokens and docs are approved' }];
+  if (next.id === 'foundations') {
+    const tab = F_TABS.find((t) => !p.fApproved.includes(t.id)) ?? F_TABS[0]!;
+    const desc: Record<FTab, string> = {
+      color: `Color roles and contrast across ${p.channels.length} channels`,
+      type: `Type scale ×${p.typeRatio} across ${p.channels.length} channels`,
+      space: 'Spacing scale and density',
+      shape: 'Radius and control heights',
+      motion: 'Durations and easing',
+    };
+    return [{ kind: 'wait', title: `Approve Foundations · ${tab.label}`, desc: desc[tab.id] }];
+  }
+  const desc: Record<string, string> = {
+    setup: 'Pick channels and the starting kit',
+    intake: 'Confirm sources and resolve conflicts',
+    dna: 'Confirm personality, typefaces and voice',
+    components: p.planApproved ? 'Review the golden Button' : 'Check the plan and start with Button',
+    docs: 'Review the generated docs pages',
+    handoff: 'Publish v1.0',
+  };
+  return [{ kind: 'wait', title: next.id === 'handoff' ? 'Publish v1.0' : `Approve ${next.label}`, desc: desc[next.id] ?? '' }];
+}
+
+function cardFor(p: Project, out: Outcome | null): { line: string; pct: number; color: string; meta: string; status: string } {
+  if (isUplift(p)) {
+    const u = p.uplift;
+    const at = upliftResume(u);
+    const pr = progress(SAMPLE_SCAN, u.applied);
+    const c = planCounts(SAMPLE_SCAN, u.decisions);
+    const before = healthScore(SAMPLE_SCAN);
+    const after = projectedScore(SAMPLE_SCAN);
+    const short = esc(u.file.split(' — ')[1] ?? u.file);
+    if (u.published) return { line: `Published · health ${after} / 100`, pct: 100, color: 'var(--ok)', meta: esc(u.duplicate), status: badge('ok', 'Published') };
+    if (at === 'connect') return { line: 'Connect + scan · not scanned yet', pct: 2, color: 'var(--brand)', meta: short, status: badge('warn', 'Needs your approval') };
+    if (at === 'apply') {
+      const phase = SAMPLE_SCAN.phases.findIndex((x) => x.id === pr.current?.id) + 1;
+      const left = Math.max(1, Math.round((pr.total - pr.applied) * 0.25));
+      return { line: `Applying phase ${phase} of ${SAMPLE_SCAN.phases.length} · ${pr.pct}%`, pct: pr.pct, color: 'var(--brand)', meta: `Plugin connected · ~${left} min left`, status: u.paused ? badge('warn', 'Paused') : badge('info', 'Running') };
+    }
+    if (at === 'verify') return { line: `Verify · health ${after} / 100`, pct: after, color: 'var(--ok)', meta: `${short} · all batches verified`, status: badge('warn', 'Needs your approval') };
+    return {
+      line: at === 'report' ? `Gap report · health ${before} / 100` : `Plan · health ${before} / 100`,
+      pct: before,
+      color: `var(--${before >= 75 ? 'ok' : before >= 50 ? 'warn' : 'bad'})`,
+      meta: `${short} · ${SAMPLE_SCAN.pages} pages scanned`,
+      status: c.needs ? badge('warn', `${c.needs} decision${c.needs === 1 ? '' : 's'}`) : badge('warn', 'Needs your approval'),
+    };
+  }
+  const st = out?.kind === 'ok' ? out.res.report.summary : null;
+  const meta = `${p.channels.length} channels · updated ${esc(p.updated)}`;
+  if (p.published) {
+    const pages = out?.kind === 'ok' ? out.res.docs.counts.pages : 0;
+    return { line: 'Published v1.0 · docs live', pct: 100, color: 'var(--ok)', meta: `ds.${esc(p.client.toLowerCase().split(/\s+/)[0] ?? 'client')}.com · ${pages} pages`, status: badge('ok', 'Published') };
+  }
+  const i = STAGES.findIndex((x) => !p.approved.includes(x.id));
+  const stage = STAGES[i] ?? STAGES[STAGES.length - 1]!;
+  const tab = stage.id === 'foundations' ? F_TABS.find((t) => !p.fApproved.includes(t.id)) : undefined;
+  const status = out?.kind === 'intake' ? badge('warn', 'Needs your decision') : st?.errors ? badge('bad', `${st.errors} error${st.errors === 1 ? '' : 's'}`) : badge('warn', 'Needs your approval');
+  return { line: `Stage ${i + 1} / ${STAGES.length} · ${esc(stage.label)}${tab ? ` · approve ${esc(tab.label)}` : ''}`, pct: ((i + 1) / STAGES.length) * 100, color: 'var(--brand)', meta, status };
 }
 
 export function dashboard(s: AppState, filter: DashFilter = 'all'): View {
-  const rows = s.projects.map((p) => ({ p, out: isUplift(p) ? null : runProject(p), prog: stageProgress(p), need: needsYou(p) }));
+  const rows = s.projects.map((p) => ({ p, out: isUplift(p) ? null : runProject(p), needs: needsOf(p) }));
   const errs = rows.reduce((n, r) => n + (r.out?.kind === 'ok' ? r.out.res.report.summary.errors : 0), 0);
-  const waiting = rows.filter((r) => r.need).length;
-  const shown = rows.filter((r) => (filter === 'build' ? !isUplift(r.p) : filter === 'uplift' ? isUplift(r.p) : filter === 'needs' ? !!r.need : true));
-  const card = ({ p, out, prog }: (typeof rows)[number]) => {
-    const st = out?.kind === 'ok' ? out.res.report.summary : null;
+  const waiting = rows.filter((r) => r.needs.some((x) => x.kind === 'wait'));
+  const count: Record<DashFilter, number> = { all: rows.length, build: rows.filter((r) => !isUplift(r.p)).length, uplift: rows.filter((r) => isUplift(r.p)).length, needs: waiting.length };
+  const shown = rows.filter((r) => (filter === 'build' ? !isUplift(r.p) : filter === 'uplift' ? isUplift(r.p) : filter === 'needs' ? r.needs.some((x) => x.kind === 'wait') : true));
+  const card = ({ p, out }: (typeof rows)[number]) => {
     const up = isUplift(p);
-    const status = p.published
-      ? badge('ok', 'Published')
-      : up
-        ? p.uplift.paused ? badge('warn', 'Paused') : prog.label.startsWith('Applying') ? badge('brand', 'Running') : badge('ok', 'On track')
-        : out?.kind === 'intake' ? badge('warn', 'Needs your decision') : st && st.errors ? badge('bad', `${st.errors} errors`) : badge('ok', 'On track');
-    const meta = up ? `${esc(p.uplift.file)} · updated ${esc(p.updated)}` : `${p.channels.length} channels · updated ${esc(p.updated)}`;
-    return `<button type="button" class="card" data-action="open" data-arg="${esc(p.id)}" data-mode="${up ? 'uplift' : 'build'}" style="text-align:left;cursor:pointer;display:grid;gap:12px">
-      <div class="hrow"><span style="display:flex;gap:10px;align-items:center"><span class="cl" style="background:${esc(p.colors.primary)}">${esc(p.client.slice(0, 1))}</span><b style="font-size:16px">${esc(p.client)}</b></span>${up ? badge('info', 'Uplift') : badge('brand', 'Build new')}</div>
-      <span class="muted">Stage ${prog.done}/${prog.total} · ${esc(prog.label)}</span>
-      ${bar(prog.done, prog.total, up ? 'var(--info)' : 'var(--brand)')}
-      <span class="hrow"><span class="faint">${meta}</span>${status}</span></button>`;
+    const c = cardFor(p, out);
+    return `<button type="button" class="card pcard" data-action="open" data-arg="${esc(p.id)}" data-mode="${up ? 'uplift' : 'build'}">
+      <span class="hrow"><span class="pcl"><span class="cl" style="background:${esc(p.colors.primary)}">${esc(p.client.slice(0, 1))}</span><b>${esc(p.client)}</b></span>${up ? badge('info', 'Uplift') : badge('brand', 'Build new')}</span>
+      <span class="muted">${c.line}</span>
+      <span class="pbar"><i style="width:${Math.max(2, Math.min(100, c.pct))}%;background:${c.color}"></i></span>
+      <span class="hrow"><span class="faint">${c.meta}</span>${c.status}</span></button>`;
   };
-  const chips = (['all', 'needs', 'build', 'uplift'] as DashFilter[])
-    .map((f) => `<button type="button" class="chip" data-seg="dashFilter" data-v="${f}" aria-pressed="${filter === f}">${{ all: `All ${rows.length}`, needs: `Needs you ${waiting}`, build: 'Build new', uplift: 'Uplift' }[f]}</button>`)
+  const chips = (['all', 'build', 'uplift', 'needs'] as DashFilter[])
+    .map((f) => `<button type="button" class="chip" data-seg="dashFilter" data-v="${f}" aria-pressed="${filter === f}">${{ all: 'All', build: 'Build new', uplift: 'Uplift', needs: 'Needs me' }[f]} · ${count[f]}</button>`)
     .join('');
-  const needs = rows.filter((r) => r.need);
+  const items = rows.flatMap((r) => r.needs.map((n) => ({ p: r.p, n }))).sort((a, b) => (a.n.kind === b.n.kind ? 0 : a.n.kind === 'wait' ? -1 : 1));
   return {
-    main: `<div class="hrow"><div><h2 class="t">Clients</h2><p class="lead">${s.projects.length} design systems · Studio Nord · sample clients are fictional</p></div>${btn('pri', 'New client project', { 'data-route': 'new' }, 'plus')}</div>
+    main: `<div class="hrow"><div><h2 class="t">Clients</h2><p class="lead">${s.projects.length} design systems · Studio Nord · sample clients are fictional</p></div><div class="btns">${btn('sec', 'Import a Figma library', { 'data-action': 'import-library' })}${btn('pri', 'New client project', { 'data-route': 'new' })}</div></div>
     <div class="g4">${[
       ['Active projects', String(s.projects.length), ''],
-      ['Awaiting your approval', String(waiting), 'warn'],
+      ['Awaiting your approval', String(waiting.length), 'warn'],
       ['Standards errors', String(errs), errs ? 'bad' : 'ok'],
       ['Published', String(s.projects.filter((p) => p.published).length), 'ok'],
     ]
-      .map(([l, v, c]) => `<div class="card"><span class="muted" style="font-size:13px">${l}</span><div class="${c}" style="font:600 32px/40px Inter">${v}</div></div>`)
+      .map(([l, v, c]) => `<div class="card stat"><span class="muted">${l}</span><div class="${c}">${v}</div></div>`)
       .join('')}</div>
-    <div class="dash"><div style="display:grid;gap:12px;align-content:start"><div class="btns" role="group" aria-label="Filter projects">${chips}</div>
-      ${shown.length ? `<div class="g3">${shown.map(card).join('')}</div>` : '<div class="card"><span class="faint">No projects match this filter.</span></div>'}</div>
-      <aside class="card needs" aria-label="Needs you" style="display:grid;gap:10px;align-content:start"><div class="hrow"><h3 style="margin:0">Needs you</h3>${badge(needs.length ? 'warn' : 'ok', String(needs.length))}</div>${
-        needs.length
-          ? needs.map((r) => `<button type="button" class="opt" data-action="open" data-arg="${esc(r.p.id)}" style="align-items:center;padding:10px 12px"><span class="cl" style="width:28px;height:28px;font-size:13px;background:${esc(r.p.colors.primary)}">${esc(r.p.client.slice(0, 1))}</span><span style="flex:1"><b style="font-weight:500">${esc(r.need)}</b><br><span class="faint">${esc(r.p.client)} · ${esc(r.p.project)}</span></span>${icon('arrow-right', 16)}</button>`).join('')
+    <div class="chips" role="group" aria-label="Filter projects">${chips}</div>
+    ${shown.length ? `<div class="pcards">${shown.map(card).join('')}</div>` : '<div class="card"><span class="faint">No projects match this filter.</span></div>'}`,
+    panel: `<h3 style="font:600 20px/28px Inter;margin:0">Needs you</h3>
+      <div class="needs">${
+        items.length
+          ? items.map(({ p, n }) => `<button type="button" class="card need" data-action="open" data-arg="${esc(p.id)}" data-need="${n.kind}"><span class="hrow"><span class="faint">${esc(p.client)}</span>${n.kind === 'wait' ? badge('warn', 'Waiting on you') : badge('info', 'FYI')}</span><b>${esc(n.title)}</b><span class="muted">${esc(n.desc)}</span></button>`).join('')
           : '<span class="faint">Nothing waiting on you.</span>'
-      }</aside></div>`,
+      }</div>
+      <div class="grow"></div>
+      <div class="note info">${icon('sparkles', 16)}<span>Agents keep working while you’re away. You’re only notified when something can move forward with you.</span></div>`,
   };
 }
 

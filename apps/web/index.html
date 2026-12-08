@@ -180,8 +180,21 @@ label.btn{position:relative}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.stb.working .ib svg{animation:none}.sbar i{transition:none}}
 @media(max-width:700px){.stb{flex-wrap:wrap}.stb .btns{width:100%}}
-.dash{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:start}
-@media(max-width:1100px){.dash{grid-template-columns:minmax(0,1fr)}}
+/* Dashboard: 2-up project cards, count chips, Needs-you panel */
+.ws{cursor:pointer;width:100%;color:inherit;font:inherit;font-weight:500;font-size:13px;margin-bottom:12px}.ws svg{color:var(--ink3)}
+.side>.ov{padding:12px 10px 6px}
+.crumb .sep{display:inline-flex;color:var(--ink3)}
+.stat{display:grid;gap:6px}.stat>div{font:600 32px/40px Inter}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chips .chip{height:30px;padding:0 12px;border:0;background:transparent;font-size:13px}.chips .chip:hover{background:var(--subtle)}
+.chips .chip[aria-pressed=true]{background:var(--brandSoft);color:var(--brand)}
+.pcards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+@media(max-width:800px){.pcards{grid-template-columns:minmax(0,1fr)}}
+.pcard{text-align:left;cursor:pointer;display:grid;gap:14px;padding:20px;color:inherit;font:inherit}.pcard:hover{border-color:var(--line2);box-shadow:var(--shadow)}
+.pcl{display:flex;gap:12px;align-items:center}.pcl b{font:600 18px/24px Inter}.pcl .cl{width:36px;height:36px;font-size:18px}
+.pbar{display:block;height:8px;border-radius:4px;background:var(--subtle);overflow:hidden}.pbar i{display:block;height:100%;border-radius:4px}
+.needs{display:grid;gap:12px}
+.need{text-align:left;cursor:pointer;display:grid;gap:6px;padding:16px 18px;color:inherit;font:inherit}.need:hover{border-color:var(--line2)}.need b{font:500 15px/22px Inter}.need .muted{font-size:13px}
 code{font:12px/16px ui-monospace,SFMono-Regular,Menlo,monospace}
 </style>
 <!--APP-->
