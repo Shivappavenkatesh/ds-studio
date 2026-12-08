@@ -167,6 +167,22 @@ th{background:var(--subtle);font:500 12px Inter;color:var(--ink2);border-top:0;w
 .ctile b{font:500 12px ui-monospace,Menlo,monospace}
 @media(max-width:700px){.sh{flex-wrap:wrap;gap:10px}.sm{flex:1 1 calc(100% - 120px)}.sa{margin-left:auto}}
 label.btn{position:relative}
+/* Stage banner (DSS/StageBanner): empty · working · ready · blocked · approved */
+.stb{display:flex;gap:12px;align-items:center;padding:12px 16px;border-radius:12px;border:1px solid var(--line);background:var(--surface)}
+.stb .ib{width:36px;height:36px;flex:none}
+.stb .stt{flex:1;min-width:0;display:grid;gap:2px;font-size:13px;line-height:18px}.stb .stt>span{color:var(--ink2)}
+.stb.empty .ib{background:var(--subtle);color:var(--ink2)}
+.stb.working{border-color:var(--brand)}.stb.working .ib{background:var(--brandSoft);color:var(--brand)}.stb.working .ib svg{animation:spin 1.2s linear infinite}
+.stb.ready{border-color:var(--info);background:var(--infoBg)}.stb.ready .ib{background:var(--surface);color:var(--info)}
+.stb.blocked{border-color:var(--bad);background:var(--badBg)}.stb.blocked .ib{background:var(--surface);color:var(--bad)}
+.stb.approved{border-color:var(--ok);background:var(--okBg)}.stb.approved .ib{background:var(--surface);color:var(--ok)}
+.sbar{display:block;height:6px;border-radius:3px;background:var(--subtle);margin-top:6px;overflow:hidden}.sbar i{display:block;height:100%;background:var(--brand);border-radius:3px;transition:width .3s}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.stb.working .ib svg{animation:none}.sbar i{transition:none}}
+@media(max-width:700px){.stb{flex-wrap:wrap}.stb .btns{width:100%}}
+.dash{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:start}
+@media(max-width:1100px){.dash{grid-template-columns:minmax(0,1fr)}}
+code{font:12px/16px ui-monospace,SFMono-Regular,Menlo,monospace}
 </style>
 <!--APP-->
 </body>

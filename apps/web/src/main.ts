@@ -6,6 +6,8 @@
 import { badge, btn, esc, icon } from './ui.ts';
 import { runProject } from './engine.ts';
 import * as S from './screens.ts';
+import * as U from './upliftScreens.ts';
+import { SAMPLE_SCAN, UP_STEPS, canOpen, planCounts, progress, stepDone, upliftResume } from './uplift.ts';
 import { LIKES, normalizeUrl, shortUrl, type ExtraKind, type ExtraSource, type FileMeta } from '../../playground/src/presets.ts';
 import {
   CHANNEL_META,
@@ -17,6 +19,7 @@ import {
   canVisit,
   channelLabel,
   invalidate,
+  isUplift,
   load,
   newProject,
   save,
@@ -24,29 +27,49 @@ import {
   type FTab,
   type Project,
   type Route,
+  type UpRoute,
+  UP_ROUTES,
 } from './state.ts';
 
 const state: AppState = load();
-const ui: S.UIState & { drawer: boolean; ball: boolean } = { previewMode: 'light', drawer: false, ball: false, goldenChannel: null, goldenTab: 'matrix', docPage: 'component-button', docChannel: 'all', notify: 'batch', addKind: 'brandbook', openSrc: [] };
+const ui: S.UIState & U.UpUI & { drawer: boolean; ball: boolean; dashFilter: S.DashFilter } = {
+  previewMode: 'light',
+  drawer: false,
+  ball: false,
+  goldenChannel: null,
+  goldenTab: 'matrix',
+  docPage: 'component-button',
+  docChannel: 'all',
+  notify: 'batch',
+  addKind: 'brandbook',
+  openSrc: [],
+  newMode: 'build',
+  scanPct: null,
+  planFilter: 'all',
+  dashFilter: 'all',
+};
 const root = document.getElementById('root') as HTMLElement;
 
 // ---------------------------------------------------------------- routing
-const ROUTES = new Set<Route>(['projects', 'details', 'channels', 'intake', 'dna', 'color', 'type', 'space', 'shape', 'motion', 'components', 'golden', 'docs', 'handoff']);
+const ROUTES = new Set<Route>(['projects', 'details', 'channels', 'intake', 'dna', 'color', 'type', 'space', 'shape', 'motion', 'components', 'golden', 'docs', 'handoff', ...UP_ROUTES]);
+const isUpRoute = (r: Route): r is UpRoute => (UP_ROUTES as Route[]).includes(r);
 function parse(): { p: Project | null; route: Route } {
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  if (parts[0] === 'new') return { p: null, route: 'new' };
   const p = state.projects.find((x) => x.id === parts[0]) ?? null;
   const r = (parts[1] ?? 'details') as Route;
   if (!p) return { p: null, route: 'projects' };
   return { p, route: ROUTES.has(r) && r !== 'projects' ? r : 'details' };
 }
 function go(route: Route, p: Project | null = parse().p): void {
-  const h = route === 'projects' || !p ? '#/projects' : `#/${p.id}/${route}`;
+  const h = route === 'new' ? '#/new' : route === 'projects' || !p ? '#/projects' : `#/${p.id}/${route}`;
   if (location.hash !== h) history.pushState(null, '', h);
   render();
   window.scrollTo(0, 0);
 }
 /** Where a project should open: the first stage still waiting for the designer. */
 function resumeRoute(p: Project): Route {
+  if (isUplift(p)) return upliftResume(p.uplift);
   if (p.published || p.approved.includes('docs')) return 'handoff';
   if (p.approved.includes('components')) return 'docs';
   if (p.approved.includes('foundations')) return p.planApproved ? 'golden' : 'components';
@@ -76,17 +99,32 @@ function sidebar(onProjects: boolean): string {
 }
 
 function topbar(p: Project | null, route: Route): string {
-  const here = p ? (F_TABS.find((t) => t.id === route) ? `Foundations · ${F_TABS.find((t) => t.id === route)?.label}` : STAGES.find((s) => s.id === ROUTE_STAGE[route])?.label ?? '') : '';
-  return `<header class="topbar"><div class="crumb"><span>Studio Nord</span><span>/</span>${p ? `<button type="button" data-action="home">Clients</button><span>/</span><span>${esc(p.client)}</span><span>/</span><b>${esc(here)}</b>` : '<b>Clients</b>'}</div>
+  const here = p && isUpRoute(route) ? `Uplift · ${UP_STEPS.find((x) => x.id === route)?.label ?? ''}` : p ? (F_TABS.find((t) => t.id === route) ? `Foundations · ${F_TABS.find((t) => t.id === route)?.label}` : STAGES.find((s) => s.id === ROUTE_STAGE[route])?.label ?? '') : '';
+  return `<header class="topbar"><div class="crumb"><span>Studio Nord</span><span>/</span>${p ? `<button type="button" data-action="home">Clients</button><span>/</span><span>${esc(p.client)}</span><span>/</span><b>${esc(here)}</b>` : route === 'new' ? '<button type="button" data-action="home">Clients</button><span>/</span><b>New client project</b>' : '<b>Clients</b>'}</div>
     <div class="tright"><span class="search">${icon('search', 16)}Search clients, tokens… <kbd style="font:11px Inter;padding:0 4px;border:1px solid var(--line2);border-radius:4px">⌘K</kbd></span><button type="button" class="btn ghost" style="padding:0 6px" aria-label="Notifications" data-action="soon">${icon('bell', 18)}</button><span class="av">AS</span></div></header>`;
 }
 
 function mobilenav(p: Project | null, route: Route): string {
+  if (p && isUplift(p)) return `<nav class="mobilenav" aria-label="Steps"><button type="button" class="btn" style="height:32px" data-route="projects">Clients</button>${UP_STEPS.map((x) => `<button type="button" class="btn ${x.id === route ? 'pri' : ''}" style="height:32px" data-route="${x.id}" ${canOpen(p.uplift, x.id) ? '' : 'disabled'}>${esc(x.label)}</button>`).join('')}</nav>`;
   const links: [string, string][] = p ? [['projects', 'Clients'], ...STAGES.map((s) => [s.route, s.label] as [string, string])] : [['projects', 'Clients']];
   return `<nav class="mobilenav" aria-label="Steps">${links.map(([r, l]) => `<button type="button" class="btn ${ROUTE_STAGE[r as Route] === ROUTE_STAGE[route] ? 'pri' : ''}" style="height:32px" data-route="${r}">${esc(l)}</button>`).join('')}</nav>`;
 }
 
+function upliftHeader(p: Project & { uplift: NonNullable<Project['uplift']> }, route: Route): string {
+  const u = p.uplift;
+  const steps = UP_STEPS.map((x, i) => {
+    const done = stepDone(u, x.id);
+    const ok = canOpen(u, x.id);
+    const cls = x.id === route ? 'cur' : done ? 'done' : '';
+    return `${i ? `<span class="sline ${done ? 'done' : ''}"></span>` : ''}<button type="button" class="step ${cls}" data-route="${x.id}" ${ok ? '' : 'disabled title="Finish the previous step first"'}><span class="c">${done ? icon('check', 12, 'stroke-width="3"') : i + 1}</span>${x.label}</button>`;
+  }).join('');
+  return `<section class="ph"><div class="phr"><div class="pht"><span class="cl" style="background:${esc(p.colors.primary)}">${esc(p.client.slice(0, 1))}</span><div><h1>${esc(p.client)} — ${esc(p.project)}</h1><small>${esc(u.file)} · updated ${esc(p.updated)}</small></div>${badge('info', 'Uplift')}</div>
+    <div class="btns">${btn('ghost', 'Activity', { 'data-action': 'activity' }, 'refresh')}${btn('sec', 'Share', { 'data-action': 'soon' }, 'share')}</div></div>
+    <nav class="stepper" aria-label="Uplift steps">${steps}</nav></section>`;
+}
+
 function projectHeader(p: Project, route: Route): string {
+  if (isUplift(p)) return upliftHeader(p, route);
   const cur = ROUTE_STAGE[route];
   const steps = STAGES.map((s, i) => {
     const done = p.approved.includes(s.id) || (s.id === 'handoff' && p.published);
@@ -101,6 +139,15 @@ function projectHeader(p: Project, route: Route): string {
 
 // ---------------------------------------------------------------- render
 function view(p: Project, route: Route): S.View {
+  if (isUplift(p)) {
+    switch (route) {
+      case 'report': return U.report(p);
+      case 'plan': return U.plan(p, ui);
+      case 'apply': return U.apply(p);
+      case 'verify': return U.verify(p);
+      default: return U.connect(p, ui);
+    }
+  }
   const out = runProject(p);
   switch (route) {
     case 'details': return S.details(p);
@@ -112,7 +159,7 @@ function view(p: Project, route: Route): S.View {
     case 'space': return S.space(p, out);
     case 'shape': return S.shape(p, out);
     case 'motion': return S.motion(p, out);
-    case 'components': return S.components(p, out);
+    case 'components': return S.components(p, out, ui);
     case 'golden': return S.golden(p, out, ui);
     case 'docs': return S.docs(p, out, ui);
     case 'handoff': return S.handoff(p, out);
@@ -122,7 +169,14 @@ function view(p: Project, route: Route): S.View {
 
 function render(): void {
   let { p, route } = parse();
-  if (p) {
+  if (p && isUplift(p)) {
+    if (!isUpRoute(route) || !canOpen(p.uplift, route)) {
+      route = upliftResume(p.uplift);
+      history.replaceState(null, '', `#/${p.id}/${route}`);
+    }
+    state.currentId = p.id;
+  } else if (p) {
+    if (isUpRoute(route)) route = resumeRoute(p);
     const st = ROUTE_STAGE[route];
     if (route === 'golden' && !p.planApproved && !p.approved.includes('components')) route = 'components';
     if (st && !canVisit(p, st)) {
@@ -131,13 +185,13 @@ function render(): void {
     }
     state.currentId = p.id;
   }
-  const v = p ? view(p, route) : S.dashboard(state);
+  const v = p ? view(p, route) : route === 'new' ? U.chooseMode(ui) : S.dashboard(state, ui.dashFilter);
   const isF = F_TABS.some((t) => t.id === route);
   const sub = isF && p ? S.subnav(p, route as FTab) : v.sub;
   const body = p
     ? `<div class="body ${sub ? 'sub' : ''} ${v.panel ? '' : 'wide'}">${sub ? `<nav class="subnav" aria-label="${isF ? 'Foundations' : 'Section'}">${sub}</nav>` : ''}<main class="canvas">${v.main}</main>${v.panel ? `<aside class="panel">${v.panel}</aside>` : ''}</div>`
     : `<div class="body wide"><main class="canvas">${v.main}</main></div>`;
-  root.innerHTML = `<div class="app">${sidebar(!p)}<div class="mainc">${topbar(p, route)}${mobilenav(p, route)}${p ? projectHeader(p, route) : ''}${body}</div></div>${ui.drawer && p ? S.activity(p, runProject(p)) : ''}`;
+  root.innerHTML = `<div class="app">${sidebar(!p)}<div class="mainc">${topbar(p, route)}${mobilenav(p, route)}${p ? projectHeader(p, route) : ''}${body}</div></div>${ui.drawer && p ? (isUplift(p) ? U.activity(p) : S.activity(p, runProject(p))) : ''}`;
   save(state);
 }
 
@@ -359,7 +413,7 @@ root.addEventListener('click', (e) => {
     if (k === 'previewMode') {
       ui.previewMode = v === 'dark' ? 'dark' : 'light';
       render();
-    } else if (k === 'goldenChannel' || k === 'goldenTab' || k === 'docChannel' || k === 'notify') {
+    } else if (k === 'goldenChannel' || k === 'goldenTab' || k === 'docChannel' || k === 'notify' || k === 'planFilter' || k === 'dashFilter') {
       (ui as unknown as Record<string, string>)[k] = v;
       render();
     } else if (p && SEG_KEYS.has(k) && setPath(p, k, v)) edited(p, k);
@@ -379,12 +433,16 @@ root.addEventListener('click', (e) => {
       if (q) go(resumeRoute(q), q);
       break;
     }
-    case 'new': {
-      const q = newProject(state);
-      go('details', q);
-      toast('New project created from the DS Studio base');
+    case 'new':
+      go('new', null);
       break;
-    }
+    case 'new-mode':
+      ui.newMode = arg === 'uplift' ? 'uplift' : 'build';
+      keepClientName(render);
+      break;
+    case 'create':
+      create();
+      break;
     case 'soon':
       toast('Not in this prototype yet — coming in Phase 1');
       break;
@@ -494,14 +552,40 @@ root.addEventListener('click', (e) => {
       break;
     }
     case 'copy':
-      void copy(S.exportText[arg] ?? '', arg === 'ops' ? 'Figma ops' : arg === 'css' ? 'CSS' : arg === 'tokens' ? 'Tokens JSON' : 'Report');
+      void copy(S.exportText[arg] ?? U.upExport[arg] ?? '', arg === 'ops' ? 'Figma ops' : arg === 'css' ? 'CSS' : arg === 'tokens' ? 'Tokens JSON' : arg === 'migration' ? 'Migration log' : 'Report');
       break;
-    case 'start-golden':
-      p.planApproved = true;
-      p.updated = 'just now';
-      toast('Plan accepted — building the golden Button first');
-      go('golden', p);
+    case 'start-golden': {
+      if (ui.working) break;
+      ui.working = true;
+      render();
+      const id = p.id;
+      window.setTimeout(() => {
+        ui.working = false;
+        const q = state.projects.find((x) => x.id === id);
+        if (!q) return;
+        q.planApproved = true;
+        q.updated = 'just now';
+        toast('Golden Button built — review it before the rest');
+        if (parse().p?.id === id) go('golden', q);
+        else save(state);
+      }, 1300);
       break;
+    }
+    case 'reopen-components':
+      ui.confirmReopen = true;
+      render();
+      break;
+    case 'reopen-cancel':
+      ui.confirmReopen = false;
+      render();
+      break;
+    case 'reopen-confirm': {
+      ui.confirmReopen = false;
+      const what = invalidate(p, 'componentSet');
+      toast(what ? `Reopened ${what} — review and approve again` : 'Components reopened');
+      render();
+      break;
+    }
     case 'approve-golden':
       approveStage(p, 'components');
       toast(`Button approved — the remaining components build in batches`);
@@ -545,7 +629,132 @@ root.addEventListener('click', (e) => {
       break;
     }
   }
+  if (isUplift(p)) upliftAction(p, t.dataset.action ?? '', arg);
 });
+
+// ---------------------------------------------------------------- new project
+/** Re-render the choose-mode screen without losing the typed client name. */
+function keepClientName(fn: () => void): void {
+  const v = (document.getElementById('new-client') as HTMLInputElement | null)?.value ?? '';
+  fn();
+  const el = document.getElementById('new-client') as HTMLInputElement | null;
+  if (el) el.value = v;
+}
+function create(): void {
+  const name = (document.getElementById('new-client') as HTMLInputElement | null)?.value.trim() ?? '';
+  if (!name) {
+    toast('Enter the client’s name');
+    document.getElementById('new-client')?.focus();
+    return;
+  }
+  const q = newProject(state, name, ui.newMode);
+  if (ui.newMode === 'uplift') {
+    go('connect', q);
+    toast(`${q.client} uplift created — connect their library`);
+  } else {
+    go('details', q);
+    toast('New project created from the DS Studio base');
+  }
+}
+
+// ---------------------------------------------------------------- uplift
+type UP = Project & { uplift: NonNullable<Project['uplift']> };
+let scanTimer = 0;
+let applyTimer = 0;
+const BATCH_MS = 600;
+
+function upliftAction(p: UP, action: string, arg: string): void {
+  const u = p.uplift;
+  switch (action) {
+    case 'start-scan': {
+      if (ui.scanPct !== null) return;
+      const file = (document.getElementById('up-file') as HTMLInputElement | null)?.value.trim();
+      if (file) u.file = file;
+      u.connected = true;
+      ui.scanPct = 0;
+      render();
+      clearInterval(scanTimer);
+      scanTimer = window.setInterval(() => {
+        ui.scanPct = Math.min(100, (ui.scanPct ?? 0) + 10);
+        if (ui.scanPct >= 100) {
+          clearInterval(scanTimer);
+          ui.scanPct = null;
+          u.scanned = true;
+          p.updated = 'just now';
+          toast(`Scan complete — ${SAMPLE_SCAN.findings.length} findings in the gap report`);
+          if (parse().p?.id === p.id) go('report', p);
+          else save(state);
+          return;
+        }
+        if (parse().p?.id === p.id && parse().route === 'connect') render();
+      }, 140);
+      return;
+    }
+    case 'map-pick': {
+      const [id, to] = arg.split('|');
+      if (!id || !to || u.planApproved) return;
+      u.decisions = { ...u.decisions, [id]: to };
+      p.updated = 'just now';
+      return render();
+    }
+    case 'map-reset': {
+      if (u.planApproved) return;
+      const { [arg]: _, ...rest } = u.decisions;
+      u.decisions = rest;
+      return render();
+    }
+    case 'approve-plan': {
+      if (u.planApproved) return;
+      const c = planCounts(SAMPLE_SCAN, u.decisions);
+      u.planApproved = true;
+      u.paused = false;
+      p.updated = 'just now';
+      toast(c.needs ? `Plan approved — ${c.needs} undecided value${c.needs === 1 ? ' stays' : 's stay'} unchanged` : 'Plan approved — applying in batches');
+      go('apply', p);
+      tickApply();
+      return;
+    }
+    case 'apply-pause':
+      u.paused = !u.paused;
+      toast(u.paused ? 'Paused after the current batch' : 'Resumed');
+      render();
+      tickApply();
+      return;
+    case 'apply-undo':
+      if (!u.applied) return;
+      u.applied -= 1;
+      u.paused = true;
+      toast(`Batch ${u.applied + 1} rolled back — paused`);
+      return render();
+    case 'up-publish':
+      if (!progress(SAMPLE_SCAN, u.applied).finished) return;
+      u.published = true;
+      p.published = true;
+      p.updated = 'just now';
+      render();
+      toast(`${u.duplicate} published`);
+      return;
+  }
+}
+
+/** Advances every running uplift one verified batch at a time. */
+function tickApply(): void {
+  clearTimeout(applyTimer);
+  const running = state.projects.filter((q): q is UP => isUplift(q) && q.uplift.planApproved && !q.uplift.paused && !progress(SAMPLE_SCAN, q.uplift.applied).finished);
+  if (!running.length) return;
+  applyTimer = window.setTimeout(() => {
+    for (const q of running) {
+      if (q.uplift.paused) continue;
+      q.uplift.applied += 1;
+      q.updated = 'just now';
+      if (progress(SAMPLE_SCAN, q.uplift.applied).finished) toast(`${q.client}: all batches applied and verified`);
+    }
+    const here = parse();
+    if (!here.p ? here.route === 'projects' : running.some((q) => q.id === here.p?.id) && (here.route === 'apply' || ui.drawer)) render();
+    else save(state);
+    tickApply();
+  }, BATCH_MS);
+}
 // Drag a ranked source row onto another to change its trust.
 const ROW_TYPE = 'application/x-ds-source';
 let dragging: string | null = null;
@@ -605,6 +814,11 @@ root.addEventListener('drop', (e) => {
 });
 root.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement;
+  if (e.key === 'Enter' && t.dataset.enter === 'create') {
+    e.preventDefault();
+    create();
+    return;
+  }
   if (e.key === 'Enter' && t.dataset.enter === 'add-link') {
     e.preventDefault();
     const p = parse().p;
@@ -626,3 +840,4 @@ window.addEventListener('hashchange', render);
 window.addEventListener('popstate', render);
 if (!location.hash) history.replaceState(null, '', '#/projects');
 render();
+tickApply();

@@ -6,7 +6,7 @@
 
 import type { ChannelId, ComponentSpec, DSModel, ModeId } from '#model';
 import { applyTerminology, BUTTON_STATES, BUTTON_VARIANTS, VARIANT_LABEL, type CellStyle, type DocPage, type DocSet, type GoldenReview } from '#engines';
-import { badge, btn, esc, icon, seg, swatch, type Tone } from './ui.ts';
+import { badge, btn, esc, icon, seg, stageBanner, swatch, type Tone } from './ui.ts';
 import type { Outcome } from './engine.ts';
 import { CHANNEL_META, channelLabel, type Project } from './state.ts';
 import { fam, needsModel, type UIState, type View } from './screens.ts';
@@ -34,7 +34,7 @@ function variantCell(spec: ComponentSpec, ch: ChannelId): string {
   return badge(k === 'native' || k === 'material' ? 'brand' : 'info', VARIANT_LABEL[k]);
 }
 
-export function components(p: Project, out: Outcome): View {
+export function components(p: Project, out: Outcome, ui?: UIState): View {
   if (out.kind !== 'ok') return needsModel(out);
   const { plan, golden } = out.res;
   const chans = plan.channels;
@@ -49,8 +49,21 @@ export function components(p: Project, out: Outcome): View {
       .join('')}`;
   }).join('');
   const setLabel = plan.set[0]?.toUpperCase() + plan.set.slice(1);
+  const later = ['Components', 'Docs', ...(p.approved.includes('handoff') || p.published ? ['Handoff'] : [])];
+  const banner = ui?.working
+    ? stageBanner('working', 'Building the golden Button…', `Generating ${golden.spec.channels.length} channel variants and running the evaluator.`, '', 60)
+    : approved
+      ? stageBanner('approved', 'Components approved', `Button is locked; the other ${plan.counts.total - 1} build in batches. Reopening also reopens ${later.slice(1).join(' and ')}.`, btn('sec', 'Reopen', { 'data-action': 'reopen-components' }))
+      : p.planApproved
+        ? stageBanner('ready', 'Button is ready for review', 'Approve it to lock heights, padding, radius and focus for every control.', btn('pri', 'Open Button review', { 'data-route': 'golden' }))
+        : stageBanner('empty', 'No components built yet', `Check the plan, then start with Button — approving it sets the rules for the other ${plan.counts.total - 1}.`, btn('pri', 'Start with Button', { 'data-action': 'start-golden' }));
+  const confirm =
+    approved && ui?.confirmReopen
+      ? `<div class="card confirm" role="alertdialog" aria-label="Reopen components" style="display:grid;gap:10px;border-color:var(--warn)"><b>Reopen Components?</b><span class="faint">These steps go back to review: ${later.map(esc).join(' · ')}. Your choices stay as they are.</span><div class="btns">${btn('sec', 'Cancel', { 'data-action': 'reopen-cancel' })}${btn('pri', 'Reopen', { 'data-action': 'reopen-confirm' })}</div></div>`
+      : '';
   return {
     main: `<div class="hrow"><div><h2 class="t">Component plan</h2><p class="lead">Recommended “${esc(setLabel)}” set from your sources, extended for ${chans.length} channel${chans.length === 1 ? '' : 's'}.</p></div>${seg('componentSet', [['starter', 'Starter'], ['product', 'Product'], ['enterprise', 'Enterprise']], plan.set)}</div>
+      ${banner}${confirm}
       <div class="card pad0"><div class="scroll"><div style="min-width:${260 + chans.length * 90}px">
         ${row(`<span class="faint" style="font-weight:500">Component</span><span class="faint" style="font-weight:500">Core</span>${chans.map((ch) => `<span class="faint" style="font-weight:500;display:flex;gap:5px;align-items:center">${chIcon(ch)}${esc(shortCh(ch))}</span>`).join('')}`, 'background:var(--subtle);border-top:0')}
         ${rows}
@@ -67,7 +80,7 @@ export function components(p: Project, out: Outcome): View {
       <div class="card" style="padding:14px;display:grid;gap:8px"><b style="font-weight:500">Notify me</b>${seg('notify', [['batch', 'Each batch'], ['done', 'When all done']], 'batch')}<span class="faint">Email + Slack #${esc(p.client.toLowerCase().split(/\s+/)[0] ?? 'client')}-ds <span class="faint">(sample)</span></span></div>
       <div class="grow"></div>
       ${approved ? `<div class="note info">${icon('check', 16)}<span><b>Approved.</b> Changing the set reopens Components.</span></div>` : ''}
-      <div class="btns">${btn('sec', 'Edit set', { 'data-action': 'soon' })}${btn('pri', approved || p.planApproved ? 'Open Button review' : 'Start with Button', { 'data-action': approved || p.planApproved ? undefined : 'start-golden', 'data-route': approved || p.planApproved ? 'golden' : undefined })}</div>`,
+      <div class="btns">${btn('sec', 'Edit set', { 'data-action': 'soon' })}${btn('pri', approved || p.planApproved ? 'Open Button review' : 'Start with Button', { 'data-action': approved || p.planApproved ? undefined : 'start-golden', 'data-route': approved || p.planApproved ? 'golden' : undefined, disabled: ui?.working })}</div>`,
   };
 }
 
@@ -133,6 +146,13 @@ export function golden(p: Project, out: Outcome, ui: UIState): View {
       .join('')}<span class="faint" style="padding:6px 10px">+ ${Math.max(0, plan.counts.total - 12)} more</span>`,
     main: `<div class="hrow"><div class="btns"><h2 class="t">Button</h2>${badge('brand', 'Golden')}${fails.length ? badge('bad', `${fails.length} check${fails.length > 1 ? 's' : ''} failing`) : badge('ok', `Evaluator passed · ${Math.max(1, g.iterations.length - 1)} fixes`)}</div>
         <div class="btns">${seg('goldenChannel', chans.map((c) => [c, shortCh(c)] as [string, string]), ch)}${seg('previewMode', [['light', 'Light'], ['dark', 'Dark']], mode)}</div></div>
+      ${
+        approved
+          ? stageBanner('approved', 'Button approved', `Locked for ${g.propagates.controls} controls × ${g.propagates.channels} channel${g.propagates.channels === 1 ? '' : 's'}. The other ${plan.counts.total - 1} components build in the background.`, btn('sec', 'Open docs', { 'data-route': 'docs' }))
+          : fails.length
+            ? stageBanner('blocked', `${fails.length} check${fails.length > 1 ? 's' : ''} failing`, fails.map((c) => `${c.title}: ${c.detail}`).join(' · '), btn('pri', 'Edit in Foundations · Color', { 'data-route': 'color' }))
+            : stageBanner('ready', 'Button is ready to approve', g.propagates.summary)
+      }
       ${seg('goldenTab', [['matrix', 'Variants × states'], ['anatomy', 'Anatomy'], ['sizes', 'Sizes'], ['tokens', 'Tokens'], ['a11y', 'Accessibility']], ui.goldenTab)}
       ${body}
       <div class="card"><h3>How Button adapts per channel</h3>${chans.map((c) => `<div style="display:grid;grid-template-columns:20px 80px minmax(0,1fr);gap:10px;align-items:center;padding:6px 0;${c === ch ? 'font-weight:500' : ''}"><span class="muted">${chIcon(c, 16)}</span><b style="font-weight:500;font-size:13px">${esc(shortCh(c))}</b><span class="faint">${esc(g.adaptations[c] ?? '')}</span></div>`).join('')}</div>`,

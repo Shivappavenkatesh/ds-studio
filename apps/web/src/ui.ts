@@ -53,6 +53,7 @@ const ICONS: Record<string, string> = {
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   play: '<path d="m6 3 14 9-14 9V3z"/>',
   grip: '<circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/>',
+  'arrow-right': '<path d="M5 12h14M12 5l7 7-7 7"/>',
   'arrow-up': '<path d="m5 12 7-7 7 7M12 19V5"/>',
   'arrow-down': '<path d="M12 5v14M19 12l-7 7-7-7"/>',
   pencil: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
@@ -94,3 +95,11 @@ export function colorInput(key: string, value: string, label: string): string {
 }
 
 export const swatch = (hex: string, size = 24, r = 6): string => `<span class="sw" style="display:inline-block;width:${size}px;height:${size}px;border-radius:${r}px;background:${esc(hex)}"></span>`;
+
+/** The five states every stage shows above its content (DSS/StageBanner in Figma). */
+export type StageState = 'empty' | 'working' | 'ready' | 'blocked' | 'approved';
+const STATE_ICON: Record<StageState, string> = { empty: 'sparkles', working: 'refresh', ready: 'check', blocked: 'alert', approved: 'lock' };
+export function stageBanner(state: StageState, title: string, desc: string, actions = '', progress?: number): string {
+  const bar = progress === undefined ? '' : `<span class="sbar" role="progressbar" aria-valuenow="${Math.round(progress)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${Math.max(2, Math.min(100, progress))}%"></i></span>`;
+  return `<div class="stb ${state}" role="${state === 'blocked' ? 'alert' : 'status'}"><span class="ib">${icon(STATE_ICON[state], 18)}</span><span class="stt"><b>${esc(title)}</b><span>${esc(desc)}</span>${bar}</span>${actions ? `<span class="btns">${actions}</span>` : ''}</div>`;
+}

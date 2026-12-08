@@ -10,9 +10,10 @@ import type { ChannelId, DSModel, ModeId, SemanticToken } from '#model';
 import { MIN_RATIO } from '#engines';
 import { reportToMarkdown, type Finding } from '#knowledge';
 import { toCSS, toDTCG, type BuildResult } from '#pipeline';
-import { badge, btn, checkbox, colorInput, esc, field, icon, iconBox, seg, slider, swatch } from './ui.ts';
+import { badge, btn, checkbox, colorInput, esc, field, icon, iconBox, seg, slider, stageBanner, swatch } from './ui.ts';
 import { runProject, type Outcome } from './engine.ts';
-import { CHANNEL_META, F_TABS, channelLabel, stageProgress, type AppState, type FTab, type Project } from './state.ts';
+import { CHANNEL_META, F_TABS, channelLabel, isUplift, stageProgress, type AppState, type FTab, type Project } from './state.ts';
+import { upliftResume } from './uplift.ts';
 import { LIKES, rankedSources, shortUrl, sourceLabel, type ExtraKind, type ExtraSource } from '../../playground/src/presets.ts';
 
 export interface View {
@@ -31,6 +32,10 @@ export interface UIState {
   addKind: ExtraKind;
   /** Intake rows and inspiration cards whose "Edit values" is open. */
   openSrc: string[];
+  /** The golden Button is being built (the Working banner on Components). */
+  working?: boolean;
+  /** Components' "Reopen" confirm card is showing. */
+  confirmReopen?: boolean;
 }
 
 export const exportText: Record<string, string> = {};
@@ -63,21 +68,50 @@ function approveBlock(done: boolean, action: string, arg: string, label: string,
 }
 
 // ---------------------------------------------------------------- dashboard
-export function dashboard(s: AppState): View {
-  const rows = s.projects.map((p) => ({ p, out: runProject(p), prog: stageProgress(p) }));
-  const errs = rows.reduce((n, r) => n + (r.out.kind === 'ok' ? r.out.res.report.summary.errors : 0), 0);
-  const waiting = rows.filter((r) => !r.p.published).length;
+export type DashFilter = 'all' | 'build' | 'uplift' | 'needs';
+/** What the designer has to do next on a project, or null while it runs without them. */
+export function needsYou(p: Project): string | null {
+  if (isUplift(p)) {
+    const u = p.uplift;
+    if (u.published) return null;
+    const at = upliftResume(u);
+    if (at === 'connect') return 'Connect and scan the library';
+    if (at === 'report') return 'Review the gap report';
+    if (at === 'plan') return 'Decide the uplift plan';
+    if (at === 'verify') return 'Verify and publish';
+    return u.paused ? 'Applying is paused' : null;
+  }
+  if (p.published) return null;
+  const next = stageProgress(p).label;
+  return next === 'Ready to publish' ? 'Publish v1.0' : `Approve ${next}`;
+}
+
+export function dashboard(s: AppState, filter: DashFilter = 'all'): View {
+  const rows = s.projects.map((p) => ({ p, out: isUplift(p) ? null : runProject(p), prog: stageProgress(p), need: needsYou(p) }));
+  const errs = rows.reduce((n, r) => n + (r.out?.kind === 'ok' ? r.out.res.report.summary.errors : 0), 0);
+  const waiting = rows.filter((r) => r.need).length;
+  const shown = rows.filter((r) => (filter === 'build' ? !isUplift(r.p) : filter === 'uplift' ? isUplift(r.p) : filter === 'needs' ? !!r.need : true));
   const card = ({ p, out, prog }: (typeof rows)[number]) => {
-    const st = out.kind === 'ok' ? out.res.report.summary : null;
-    const status = out.kind === 'intake' ? badge('warn', 'Needs your decision') : p.published ? badge('ok', 'Published') : st && st.errors ? badge('bad', `${st.errors} errors`) : badge('ok', 'On track');
-    return `<button type="button" class="card" data-action="open" data-arg="${esc(p.id)}" style="text-align:left;cursor:pointer;display:grid;gap:12px">
-      <div class="hrow"><span style="display:flex;gap:10px;align-items:center"><span class="cl" style="background:${esc(p.colors.primary)}">${esc(p.client.slice(0, 1))}</span><b style="font-size:16px">${esc(p.client)}</b></span>${badge('brand', 'Build new')}</div>
+    const st = out?.kind === 'ok' ? out.res.report.summary : null;
+    const up = isUplift(p);
+    const status = p.published
+      ? badge('ok', 'Published')
+      : up
+        ? p.uplift.paused ? badge('warn', 'Paused') : prog.label.startsWith('Applying') ? badge('brand', 'Running') : badge('ok', 'On track')
+        : out?.kind === 'intake' ? badge('warn', 'Needs your decision') : st && st.errors ? badge('bad', `${st.errors} errors`) : badge('ok', 'On track');
+    const meta = up ? `${esc(p.uplift.file)} · updated ${esc(p.updated)}` : `${p.channels.length} channels · updated ${esc(p.updated)}`;
+    return `<button type="button" class="card" data-action="open" data-arg="${esc(p.id)}" data-mode="${up ? 'uplift' : 'build'}" style="text-align:left;cursor:pointer;display:grid;gap:12px">
+      <div class="hrow"><span style="display:flex;gap:10px;align-items:center"><span class="cl" style="background:${esc(p.colors.primary)}">${esc(p.client.slice(0, 1))}</span><b style="font-size:16px">${esc(p.client)}</b></span>${up ? badge('info', 'Uplift') : badge('brand', 'Build new')}</div>
       <span class="muted">Stage ${prog.done}/${prog.total} · ${esc(prog.label)}</span>
-      ${bar(prog.done, prog.total)}
-      <span class="hrow"><span class="faint">${p.channels.length} channels · updated ${esc(p.updated)}</span>${status}</span></button>`;
+      ${bar(prog.done, prog.total, up ? 'var(--info)' : 'var(--brand)')}
+      <span class="hrow"><span class="faint">${meta}</span>${status}</span></button>`;
   };
+  const chips = (['all', 'needs', 'build', 'uplift'] as DashFilter[])
+    .map((f) => `<button type="button" class="chip" data-seg="dashFilter" data-v="${f}" aria-pressed="${filter === f}">${{ all: `All ${rows.length}`, needs: `Needs you ${waiting}`, build: 'Build new', uplift: 'Uplift' }[f]}</button>`)
+    .join('');
+  const needs = rows.filter((r) => r.need);
   return {
-    main: `<div class="hrow"><div><h2 class="t">Clients</h2><p class="lead">${s.projects.length} design systems · Studio Nord · sample clients are fictional</p></div>${btn('pri', 'New client project', { 'data-action': 'new' }, 'plus')}</div>
+    main: `<div class="hrow"><div><h2 class="t">Clients</h2><p class="lead">${s.projects.length} design systems · Studio Nord · sample clients are fictional</p></div>${btn('pri', 'New client project', { 'data-route': 'new' }, 'plus')}</div>
     <div class="g4">${[
       ['Active projects', String(s.projects.length), ''],
       ['Awaiting your approval', String(waiting), 'warn'],
@@ -86,7 +120,13 @@ export function dashboard(s: AppState): View {
     ]
       .map(([l, v, c]) => `<div class="card"><span class="muted" style="font-size:13px">${l}</span><div class="${c}" style="font:600 32px/40px Inter">${v}</div></div>`)
       .join('')}</div>
-    <div class="g3">${rows.map(card).join('')}</div>`,
+    <div class="dash"><div style="display:grid;gap:12px;align-content:start"><div class="btns" role="group" aria-label="Filter projects">${chips}</div>
+      ${shown.length ? `<div class="g3">${shown.map(card).join('')}</div>` : '<div class="card"><span class="faint">No projects match this filter.</span></div>'}</div>
+      <aside class="card needs" aria-label="Needs you" style="display:grid;gap:10px;align-content:start"><div class="hrow"><h3 style="margin:0">Needs you</h3>${badge(needs.length ? 'warn' : 'ok', String(needs.length))}</div>${
+        needs.length
+          ? needs.map((r) => `<button type="button" class="opt" data-action="open" data-arg="${esc(r.p.id)}" style="align-items:center;padding:10px 12px"><span class="cl" style="width:28px;height:28px;font-size:13px;background:${esc(r.p.colors.primary)}">${esc(r.p.client.slice(0, 1))}</span><span style="flex:1"><b style="font-weight:500">${esc(r.need)}</b><br><span class="faint">${esc(r.p.client)} · ${esc(r.p.project)}</span></span>${icon('arrow-right', 16)}</button>`).join('')
+          : '<span class="faint">Nothing waiting on you.</span>'
+      }</aside></div>`,
   };
 }
 
@@ -535,7 +575,16 @@ export function motion(p: Project, out: Outcome): View {
   return {
     main: `<h2 class="t">Motion</h2>
       <div class="g3">${[['Fast', `${s.motion.fastMs}ms`], ['Base', `${s.motion.baseMs}ms`], ['Easing', s.motion.easing.includes('1.15') ? 'Slight overshoot' : 'Ease-out']].map(([a, b]) => `<div class="card"><span class="faint">${a}</span><div style="font:600 20px/28px Inter">${esc(b)}</div></div>`).join('')}</div>
-      <div class="card"><h3>Try it</h3><div class="btns" style="align-items:center">${btn('sec', 'Play', { 'data-action': 'play' }, 'play')}<span id="track" style="position:relative;flex:1;min-width:220px;height:40px;border-radius:999px;background:var(--subtle)"><i style="position:absolute;top:8px;left:8px;width:24px;height:24px;border-radius:50%;background:var(--brand);transition:left ${s.motion.baseMs}ms ${esc(s.motion.easing)}"></i></span></div><p class="faint">${esc(s.motion.easing)}</p></div>`,
+      <div class="card"><h3>Try it</h3><div class="btns" style="align-items:center">${btn('sec', 'Play', { 'data-action': 'play' }, 'play')}<span id="track" style="position:relative;flex:1;min-width:220px;height:40px;border-radius:999px;background:var(--subtle)"><i style="position:absolute;top:8px;left:8px;width:24px;height:24px;border-radius:50%;background:var(--brand);transition:left ${s.motion.baseMs}ms ${esc(s.motion.easing)}"></i></span></div><p class="faint">${esc(s.motion.easing)}</p></div>
+      <div class="card motion-use"><h3>Where it’s used</h3>${(
+        [
+          ['Fast', s.motion.fastMs, 'Button hover and press · focus ring · checkbox and switch'],
+          ['Base', s.motion.baseMs, 'Menus and popovers · dialog and sheet enter · toast'],
+          ['None', 0, 'With “reduce motion” on, everything switches instantly'],
+        ] as const
+      )
+        .map(([k, ms, where]) => `<div style="display:grid;grid-template-columns:70px 60px minmax(0,1fr);gap:12px;padding:8px 0;border-top:1px solid var(--line)"><b style="font-weight:500">${k}</b><span class="faint">${ms}ms</span><span class="faint">${where}</span></div>`)
+        .join('')}</div>`,
     panel: `<h3 style="font:600 16px/24px Inter;margin:0">Why these values</h3><div class="note">${icon('sparkles', 16)}<span>${esc(s.rationale[2] ?? '')}. Change Calm ↔ Energetic in Brand DNA to adjust.</span></div><div class="grow"></div>
       ${approveBlock(p.fApproved.includes('motion'), 'approve-tab', 'motion', 'Approve Motion', [])}
       ${p.approved.includes('foundations') ? btn('pri', 'Continue to handoff', { 'data-route': 'handoff' }) : ''}`,
@@ -558,6 +607,26 @@ export function handoff(p: Project, out: Outcome): View {
   const flags = r.report.findings.filter((f) => !f.passed && f.severity !== 'info');
   return {
     main: `<div class="hrow"><div><h2 class="t">${p.published ? 'Published v1.0' : 'Ready to publish v1.0'}</h2><p class="lead">Apply to your Figma library with the DS Studio plugin — it verifies by re-reading the file.</p></div>${p.published ? badge('ok', 'Published') : badge('brand', 'Ready')}</div>
+      ${
+        p.published
+          ? stageBanner('approved', `${p.client} v1.0 published`, 'The library, tokens and docs site are live for the client team. Editing anything starts v1.1.')
+          : r.report.summary.errors
+            ? stageBanner('blocked', `${r.report.summary.errors} standards error${r.report.summary.errors === 1 ? '' : 's'} block publishing`, r.report.findings.find((f) => !f.passed && f.severity === 'error')?.message ?? 'Fix the errors in the report first.')
+            : stageBanner('ready', 'Ready to publish', `${r.ops.summary.total} operations · ${r.docs.counts.pages} docs pages · ${flags.length} open flag${flags.length === 1 ? '' : 's'}.`, btn('pri', 'Publish v1.0', { 'data-action': 'publish' }))
+      }
+      ${
+        p.published
+          ? `<div class="card whats-next" style="display:grid;gap:10px"><h3 style="margin:0">What’s next</h3><div class="g3">${(
+              [
+                ['share', 'Share the docs site', `ds.${p.client.toLowerCase().replace(/\W+/g, '')}.com with the client team`, 'soon'],
+                ['refresh', 'Uplift another library', 'Scan an existing Figma file and fix it in verified batches', 'new'],
+                ['grid', 'Back to clients', 'See what else is waiting on you', 'home'],
+              ] as const
+            )
+              .map(([ic, t, d, a]) => `<button type="button" class="opt" style="flex-direction:column;gap:8px" ${a === 'new' ? 'data-route="new"' : `data-action="${a}"`}>${iconBox(ic)}<b>${t}</b><span class="faint">${esc(d)}</span></button>`)
+              .join('')}</div></div>`
+          : ''
+      }
       <div class="card" style="display:grid;gap:12px"><div class="hrow"><b>Figma library</b><span class="faint">${r.ops.batches.length} batch · ${r.ops.summary.total} operations · undo included</span></div>${bar(1, 1, 'var(--ok)')}
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px">${[[vars('Primitives'), 'primitive colors'], [vars('Color'), 'semantic colors · Light/Dark'], [vars('Type'), `type variables · ${m.project.channels.length} channel modes`], [count((o) => o.op === 'ensureTextStyle'), 'text styles'], [vars('Scales'), 'space, radius, height'], [vars('Component'), 'component tokens · Light/Dark'], [ops.reduce((n, o) => n + (o.op === 'ensureComponentSet' ? o.variants.length : 0), 0), `variants in ${count((o) => o.op === 'ensureComponentSet')} component sets`]].map(([a, b]) => `<div><div style="font:600 20px/28px Inter">${a}</div><span class="faint">${b}</span></div>`).join('')}</div></div>
       <div class="g4">

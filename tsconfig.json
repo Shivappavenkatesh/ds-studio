@@ -16,6 +16,6 @@
     "resolveJsonModule": true,
     "types": ["node"]
   },
-  "include": ["packages/**/*.ts", "apps/cli/**/*.ts", "apps/figma-plugin/test/*.ts"],
+  "include": ["packages/**/*.ts", "apps/cli/**/*.ts", "apps/figma-plugin/test/*.ts", "apps/web/test/*.ts", "apps/web/src/uplift.ts"],
   "exclude": ["node_modules", "out"]
 }

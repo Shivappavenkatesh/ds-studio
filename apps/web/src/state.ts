@@ -7,10 +7,14 @@
 
 import type { ChannelId, ComponentSetId } from '#model';
 import { PRESETS, type PlayState } from '../../playground/src/presets.ts';
+import { newUplift, progress, upliftResume, SAMPLE_SCAN, UP_STEPS, type UpliftState } from './uplift.ts';
 
 export type Stage = 'setup' | 'intake' | 'dna' | 'foundations' | 'components' | 'docs' | 'handoff';
 export type FTab = 'color' | 'type' | 'space' | 'shape' | 'motion';
-export type Route = 'projects' | 'details' | 'channels' | 'intake' | 'dna' | FTab | 'components' | 'golden' | 'docs' | 'handoff';
+export type UpRoute = 'connect' | 'report' | 'plan' | 'apply' | 'verify';
+export type Route = 'projects' | 'new' | 'details' | 'channels' | 'intake' | 'dna' | FTab | 'components' | 'golden' | 'docs' | 'handoff' | UpRoute;
+export type Mode = 'build' | 'uplift';
+export const UP_ROUTES: UpRoute[] = ['connect', 'report', 'plan', 'apply', 'verify'];
 export type Voice = 'friendly' | 'neutral' | 'technical';
 
 export const STAGES: { id: Stage; label: string; route: Route }[] = [
@@ -32,6 +36,12 @@ export const F_TABS: { id: FTab; label: string; icon: string }[] = [
 
 export const ROUTE_STAGE: Record<Route, Stage | null> = {
   projects: null,
+  new: null,
+  connect: null,
+  report: null,
+  plan: null,
+  apply: null,
+  verify: null,
   details: 'setup',
   channels: 'setup',
   intake: 'intake',
@@ -49,6 +59,10 @@ export const ROUTE_STAGE: Record<Route, Stage | null> = {
 
 export interface Project extends PlayState {
   id: string;
+  /** Build new (default) or Uplift an existing system. */
+  mode?: Mode;
+  /** Uplift progress; present when mode is 'uplift'. */
+  uplift?: UpliftState;
   base: 'ds' | 'house';
   approved: Stage[];
   fApproved: FTab[];
@@ -84,15 +98,31 @@ export function seed(): AppState {
   north.approved = ['setup'];
   const lumen = fromPreset('lumen', 'lumen');
   lumen.approved = ['setup'];
-  return { projects: [acme, north, lumen], currentId: null };
+  return { projects: [acme, north, lumen, upliftSample()], currentId: null };
 }
+
+/** The sample Uplift project: Northwind's App v4 library, scanned and waiting on the gap report. */
+export function upliftSample(): Project {
+  const p = fromPreset('northwind', 'northwind-uplift');
+  p.project = 'App v4 uplift';
+  p.mode = 'uplift';
+  p.uplift = { ...newUplift(SAMPLE_SCAN.file), connected: true, scanned: true };
+  p.updated = '4 min ago';
+  return p;
+}
+
+export const isUplift = (p: Project): p is Project & { uplift: UpliftState } => p.mode === 'uplift' && !!p.uplift;
 
 export function load(): AppState {
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) {
       const s = JSON.parse(raw) as AppState;
-      if (Array.isArray(s.projects) && s.projects.length) return s;
+      if (Array.isArray(s.projects) && s.projects.length) {
+        // Workspaces saved before Uplift existed get the sample Uplift project too.
+        if (!s.projects.some((p) => p.mode === 'uplift')) s.projects.push(upliftSample());
+        return s;
+      }
     }
   } catch {
     /* storage unavailable */
@@ -108,12 +138,15 @@ export function save(s: AppState): void {
   }
 }
 
-export function newProject(s: AppState): Project {
+export function newProject(s: AppState, client = 'New client', mode: Mode = 'build'): Project {
   const p = fromPreset('acme', `p${Date.now().toString(36)}`);
-  p.client = 'New client';
-  p.project = 'Design system 1.0';
+  p.client = client.trim() || 'New client';
+  p.project = mode === 'uplift' ? 'Library uplift' : 'Design system 1.0';
   p.summary = 'Describe the brand in one sentence.';
   p.base = 'ds';
+  p.mode = mode;
+  p.updated = 'just now';
+  if (mode === 'uplift') p.uplift = newUplift(`${p.client} — main library`);
   s.projects.unshift(p);
   return p;
 }
@@ -169,6 +202,14 @@ export function approveTab(p: Project, t: FTab): void {
 }
 
 export function stageProgress(p: Project): { done: number; total: number; label: string } {
+  if (isUplift(p)) {
+    const u = p.uplift;
+    const at = upliftResume(u);
+    const pr = progress(SAMPLE_SCAN, u.applied);
+    const done = [u.scanned, u.planApproved, u.planApproved, pr.finished, u.published].filter(Boolean).length;
+    const label = u.published ? 'Published' : at === 'apply' && u.applied ? `Applying · ${pr.pct}%` : (UP_STEPS.find((x) => x.id === at)?.label ?? at);
+    return { done, total: UP_STEPS.length, label };
+  }
   const live = STAGES;
   const done = live.filter((s) => p.approved.includes(s.id)).length + (p.published ? 1 : 0) - (p.approved.includes('handoff') ? 1 : 0);
   const next = live.find((s) => !p.approved.includes(s.id) && !(s.id === 'handoff' && p.published));
