@@ -1,0 +1,70 @@
+/**
+ * npm run capture -- --site https://hcp.brand.com,hcp,brand [--site ...] [--email emails/brand/,brand] [--out capture.json] [--max 40]
+ *   --site    url,type,brand   type: corporate | hcp | patient | support; brand: the project's brand id
+ *   --email   src,brand        a folder of .html emails, one .html file, or a view-in-browser link
+ *   --out     file to write (default capture.json)
+ *   --max     pages per site (default 40)
+ *   --thumbs  page thumbnails kept in total (default 30, 0 for none)
+ *   --no-robots   ignore robots.txt      --no-hcp-gate   do not click the HCP confirmation
+ * Chrome or Edge is found automatically; set CHROME_PATH to use another browser.
+ */
+
+import { writeFile } from 'node:fs/promises';
+import type { SiteInput, SiteType } from '../../web/src/discovery.ts';
+import { capture, type EmailInput } from './capture.ts';
+
+const TYPES: SiteType[] = ['corporate', 'hcp', 'patient', 'support'];
+const args = process.argv.slice(2);
+const sites: SiteInput[] = [];
+const emails: EmailInput[] = [];
+let out = 'capture.json';
+let max = 40;
+let thumbs = 30;
+let robots = true;
+let hcpGate = true;
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  const v = args[i + 1] ?? '';
+  if (a === '--site') {
+    const [url, type = 'corporate', brand = 'corporate'] = v.split(',').map((s) => s.trim());
+    if (!url || !TYPES.includes(type as SiteType)) {
+      console.error(`Bad --site "${v}". Use url,type,brand with type one of ${TYPES.join(', ')}.`);
+      process.exit(2);
+    }
+    sites.push({ url: url.includes('://') ? url : `https://${url}`, type: type as SiteType, brand });
+    i++;
+  } else if (a === '--email') {
+    const cut = v.lastIndexOf(',');
+    const src = (cut > 0 ? v.slice(0, cut) : v).trim();
+    const brand = (cut > 0 ? v.slice(cut + 1) : 'corporate').trim() || 'corporate';
+    if (!src) {
+      console.error(`Bad --email "${v}". Use src,brand: a folder, an .html file or a link.`);
+      process.exit(2);
+    }
+    emails.push({ src, brand });
+    i++;
+  } else if (a === '--out') (out = v), i++;
+  else if (a === '--max') (max = Math.max(1, Number(v) || 40)), i++;
+  else if (a === '--thumbs') (thumbs = Math.max(0, Number(v) || 0)), i++;
+  else if (a === '--no-robots') robots = false;
+  else if (a === '--no-hcp-gate') hcpGate = false;
+  else {
+    console.error(`Unknown argument ${a}`);
+    process.exit(2);
+  }
+}
+if (!sites.length && !emails.length) {
+  console.error('Give at least one --site url,type,brand or --email src,brand');
+  process.exit(2);
+}
+
+console.log(`Capturing ${sites.length} site(s), up to ${max} pages each${emails.length ? `, and ${emails.length} email source(s)` : ''}…`);
+try {
+  const file = await capture({ sites, emails, max, thumbs, robots, hcpGate, onPage: (url, n) => console.log(`  ${String(n).padStart(3)}  ${url}`) });
+  await writeFile(out, JSON.stringify(file));
+  const els = file.pages.reduce((s, p) => s + p.elements.length, 0);
+  console.log(`Wrote ${out}: ${file.pages.length} pages, ${els} components. Import it at the Discover step.`);
+} catch (e) {
+  console.error((e as Error).message);
+  process.exit(1);
+}

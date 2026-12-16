@@ -8,6 +8,7 @@
   "documentAccess": "dynamic-page",
   "networkAccess": {
     "allowedDomains": ["none"],
-    "reasoning": "Phase 0 loads ops from a local file. Phase 1 adds the DS Studio API domain for pairing."
+    "devAllowedDomains": ["http://localhost:5173"],
+    "reasoning": "Receives the approved library from DS Studio by pairing code, and reports the result back. Local DS Studio during development; the hosted DS Studio domain replaces it in production."
   }
 }

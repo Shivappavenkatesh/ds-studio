@@ -9,6 +9,8 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { loadStarterRules } from '#knowledge';
 import { buildNew, type BrandInput } from '#pipeline';
+import * as M from '../../web/src/mvp.ts';
+import { figmaLibrary } from '../../web/src/figma.ts';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -40,6 +42,10 @@ function mockFigma(fontFamilies = ['Inter', 'Arial']) {
       setBoundVariable(field: string, v: Any) { if (v) this.boundVariables[field] = { type: 'VARIABLE_ALIAS', id: v.id }; else delete this.boundVariables[field]; },
       explicitModes: {} as Any,
       setExplicitVariableModeForCollection(c: Any, modeId: string) { this.explicitModes[c.id] = modeId; },
+      createInstance() { const i = frame('INSTANCE'); i.mainComponent = this; i.width = this.width; i.height = this.height; return i; },
+      pluginData: {} as Record<string, string>,
+      getPluginData(k: string) { return this.pluginData[k] ?? ''; },
+      setPluginData(k: string, v: string) { this.pluginData[k] = v; },
       remove() { detach(this); },
     });
   const fonts = fontFamilies.flatMap((family) => ['Regular', 'Medium', 'Semi Bold', 'Bold'].map((style) => ({ fontName: { family, style } })));
@@ -250,4 +256,141 @@ test('foundations page: one frame per section, swatches bound to variables, Ligh
   assert.equal(page.children.length, sheetOp.sections.length);
   await send('undo');
   assert.equal(page.children.length, 0);
+});
+
+test('MVP library: brand modes, responsive components with a variant per layout, screens per layout and brand', async () => {
+  const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
+  const m = M.sampleState('acme');
+  const d = M.sampleDiscovery('acme')!;
+  m.discovery = d;
+  for (const g of M.groups(d).filter((x) => x.decide)) m.decisions[g.id] = 'merge';
+  m.consolidated = true;
+  const payload = JSON.parse(JSON.stringify(figmaLibrary('acme', m, d)));
+  const mock = mockFigma(['Inter', 'Arial']);
+  vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
+  const send = (type: string, p?: unknown) => mock.figma.ui.onmessage({ type, payload: p });
+  await send('load', payload);
+  await send('apply');
+  const result = mock.messages.find((x: Any) => x.type === 'result');
+  assert.equal(result.failed.length, 0, result.failed.map((f: Any) => f.error).join('; '));
+  assert.deepEqual(mock.collections.find((c: Any) => c.name === 'Color').modes.map((x: Any) => x.name), ['Acme Health', 'Zentavi', 'Orvessa', 'Calibrin']);
+  assert.deepEqual(mock.collections.find((c: Any) => c.name === 'Responsive').modes.map((x: Any) => x.name), ['Desktop', 'Tablet', 'Mobile', 'Email']);
+  const comps = mock.pages.find((p: Any) => p.name === 'Components');
+  for (const k of ['Header', 'Hero', 'Card', 'ISI', 'Footer']) {
+    const set = comps.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === `Responsive / ${k}`);
+    assert.ok(set, `${k} set`);
+    assert.deepEqual(set.children.map((c: Any) => c.name), ['Layout=Desktop', 'Layout=Tablet', 'Layout=Mobile', 'Layout=Email']);
+  }
+  const header = comps.children.find((n: Any) => n.name === 'Responsive / Header');
+  assert.deepEqual(header.children.map((c: Any) => c.width), [1440, 768, 375, 600]);
+  const all = (n: Any): Any[] => [n, ...(n.children ?? []).flatMap(all)];
+  const primary = mock.variables.find((v: Any) => v.name === 'action/primary');
+  assert.ok(all(header).some((n: Any) => n.type === 'TEXT' && n.fills[0]?.boundVariables?.color?.id === primary.id), 'logo bound to action/primary');
+  const radius = mock.variables.find((v: Any) => v.name === 'radius/card');
+  const card = comps.children.find((n: Any) => n.name === 'Responsive / Card').children[2];
+  assert.equal(card.boundVariables.topLeftRadius.id, radius.id, 'card radius follows the brand');
+  const mobileStyle = mock.styles.find((s: Any) => s.name === 'Mobile/Display');
+  assert.ok(all(comps.children.find((n: Any) => n.name === 'Responsive / Hero').children[2]).some((n: Any) => n.textStyleId === mobileStyle.id), 'mobile hero uses the mobile display style');
+  const screens = mock.pages.find((p: Any) => p.name === 'Responsive layouts');
+  assert.deepEqual(screens.children.map((f: Any) => f.name), [
+    'DS Studio · Screen · Desktop 1440', 'DS Studio · Screen · Tablet 768', 'DS Studio · Screen · Mobile 375', 'DS Studio · Screen · Email 600',
+    'DS Studio · Screen · Acme Health · Mobile', 'DS Studio · Screen · Zentavi · Mobile', 'DS Studio · Screen · Orvessa · Mobile', 'DS Studio · Screen · Calibrin · Mobile',
+  ]);
+  const tablet = screens.children[1];
+  assert.equal(tablet.layoutGrids[0].count, 8);
+  const resp = mock.collections.find((c: Any) => c.name === 'Responsive');
+  assert.equal(tablet.explicitModes[resp.id], resp.modes.find((x: Any) => x.name === 'Tablet').modeId);
+  const color = mock.collections.find((c: Any) => c.name === 'Color');
+  assert.equal(screens.children[5].explicitModes[color.id], color.modes.find((x: Any) => x.name === 'Zentavi').modeId, 'brand screen shows its brand mode');
+  assert.ok(all(screens.children[0]).filter((n: Any) => n.type === 'INSTANCE').length >= 7, 'screens are built from component instances');
+  // Every proposed component is a set: core on Components, pharma on Components / Pharma, bound to the variables.
+  const pharma = mock.pages.find((p: Any) => p.name === 'Components / Pharma');
+  const boxed = pharma.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Boxed warning');
+  assert.ok(boxed, 'boxed warning set');
+  const safety = mock.variables.find((v: Any) => v.name === 'border/safety');
+  assert.equal(boxed.children[0].strokes[0].boundVariables.color.id, safety.id, 'boxed warning border is border/safety');
+  const field = comps.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Text field');
+  assert.deepEqual(field.children.map((c: Any) => c.name), ['State=Default', 'State=Focus', 'State=Error', 'State=Disabled']);
+  const dialog = comps.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Dialog');
+  assert.ok(all(dialog).some((n: Any) => n.type === 'INSTANCE'), 'dialog buttons are Button instances');
+  const verify = mock.messages.find((x: Any) => x.type === 'verify');
+  assert.equal(verify.mismatches.length, 0, verify.mismatches.join('; '));
+  const summary = mock.messages.find((x: Any) => x.type === 'summary');
+  assert.equal(summary.screens, 8);
+  await mock.figma.ui.onmessage({ type: 'reveal', target: 'screens' });
+  assert.equal(mock.figma.currentPage.name, 'Responsive layouts');
+  // Re-apply a new version: redrawn, not duplicated. Undo removes the kit.
+  await send('load', JSON.parse(JSON.stringify(figmaLibrary('acme', m, d, 2))));
+  const setIds = new Map(comps.children.filter((n: Any) => n.type === 'COMPONENT_SET').map((n: Any) => [n.name, n.children.map((c: Any) => c.id).join()]));
+  await send('apply');
+  assert.equal(comps.children.filter((n: Any) => n.name === 'Responsive / Header').length, 1);
+  assert.equal(screens.children.length, 8);
+  // The project's component sets are updated in place: same sets, same variant ids, so placed instances stay linked.
+  const contentCard = comps.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Content card');
+  assert.equal(contentCard.children.map((c: Any) => c.id).join(), setIds.get('Content card'));
+  assert.equal(comps.children.filter((n: Any) => n.name === 'Content card').length, 1);
+  await send('undo');
+  assert.equal(screens.children.length, 0);
+  assert.equal(mock.variables.length, 0);
+});
+
+test('edits made by hand in Figma: reported against the baseline, kept by updates until decided, then overwritten', async () => {
+  const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
+  const m = M.sampleState('acme');
+  const d = M.sampleDiscovery('acme')!;
+  m.discovery = d;
+  for (const g of M.groups(d).filter((x) => x.decide)) m.decisions[g.id] = 'merge';
+  m.consolidated = true;
+  const lib = (v: number) => JSON.parse(JSON.stringify(figmaLibrary('acme', m, d, v)));
+  const mock = mockFigma(['Inter', 'Arial']);
+  vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
+  const send = (type: string, p?: unknown) => mock.figma.ui.onmessage({ type, payload: p });
+  const last = (type: string) => [...mock.messages].reverse().find((x: Any) => x.type === type);
+  await send('load', lib(1));
+  await send('apply');
+  assert.equal(last('changes').changes.length, 0, 'nothing changed right after an apply');
+
+  // A designer edits the file by hand.
+  const prim = mock.collections.find((c: Any) => c.name === 'Primitives');
+  const p600 = mock.variables.find((v: Any) => v.name === 'primary/600' && v.variableCollectionId === prim.id);
+  p600.valuesByMode[prim.modes[0].modeId] = { r: 0, g: 0.4, b: 0.8, a: 1 };
+  mock.styles.find((s: Any) => s.name === 'Mobile/Body').fontSize = 16;
+  const comps = mock.pages.find((p: Any) => p.name === 'Components');
+  const field = comps.children.find((n: Any) => n.name === 'Text field').children.find((c: Any) => c.name === 'State=Default');
+  const box = field.children[1];
+  const primary = mock.variables.find((v: Any) => v.name === 'action/primary');
+  box.strokes = [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 }, boundVariables: { color: { type: 'VARIABLE_ALIAS', id: primary.id } } }];
+  box.paddingLeft = 16;
+  const boxed = mock.pages.find((p: Any) => p.name === 'Components / Pharma').children.find((n: Any) => n.name === 'Boxed warning').children[0];
+  boxed.appendChild(mock.figma.createRectangle());
+
+  await send('check');
+  const changes = last('changes').changes as Any[];
+  const keys = changes.map((c) => `${c.key} ${c.from} → ${c.to}`);
+  assert.ok(keys.includes('var:Primitives/primary/600@Value #1F5FA8 → #0066CC'), keys.join('\n'));
+  assert.ok(keys.includes('style:Mobile/Body:size 15 → 16'));
+  assert.ok(keys.includes('comp:Text field|State=Default|1|stroke →Color/border/default → →Color/action/primary'));
+  assert.ok(keys.includes('comp:Text field|State=Default|1|padding 0 12 0 12 → 0 12 0 16'));
+  assert.ok(changes.some((c) => c.key === 'comp:Boxed warning|State=Default||structure'), 'an added layer is a structure change');
+  assert.equal(changes.length, 5, keys.join('\n'));
+
+  // An update from DS Studio that has not decided on them leaves all five alone.
+  await send('load', lib(2));
+  await send('apply');
+  assert.equal(last('protected').changes.length, 5);
+  assert.equal(p600.valuesByMode[prim.modes[0].modeId].b, 0.8, 'the edited color is kept');
+  assert.equal(mock.styles.find((s: Any) => s.name === 'Mobile/Body').fontSize, 16);
+  const fieldNow = comps.children.find((n: Any) => n.name === 'Text field').children.find((c: Any) => c.name === 'State=Default');
+  assert.equal(fieldNow.children[1].paddingLeft, 16, 'the edited component is not redrawn');
+  assert.equal(last('verify').mismatches.length, 0, last('verify').mismatches.join('; '));
+  assert.equal(last('changes').changes.length, 5, 'still reported after the update');
+
+  // DS Studio rejects the color edit: the next update restores it; the others are still kept.
+  const rejected = lib(3);
+  rejected.decided = ['var:Primitives/primary/600@Value=#0066CC'];
+  await send('load', rejected);
+  await send('apply');
+  assert.equal(last('protected').changes.length, 4);
+  assert.equal(Math.round(p600.valuesByMode[prim.modes[0].modeId].b * 255), 0xa8, 'rejected: back to the system value');
+  assert.equal(last('changes').changes.length, 4);
 });

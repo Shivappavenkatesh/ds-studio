@@ -1,90 +1,96 @@
 /**
  * DS Studio web app — shell, hash router and delegated events.
- * Routes: #/projects · #/<projectId>/<route>
+ * Routes: #/projects · #/new · #/<projectId>/<route>
  */
 
 import { badge, btn, esc, icon } from './ui.ts';
-import { runProject } from './engine.ts';
-import * as S from './screens.ts';
+import * as S from './mvpScreens.ts';
 import * as U from './upliftScreens.ts';
-import { SAMPLE_SCAN, UP_STEPS, canOpen, planCounts, progress, stepDone, upliftResume } from './uplift.ts';
-import { LIKES, normalizeUrl, shortUrl, type ExtraKind, type ExtraSource, type FileMeta } from '../../playground/src/presets.ts';
+import { SAMPLE_SCAN, UP_STEPS, canOpen as upCanOpen, planCounts, progress, stepDone as upStepDone, upliftResume } from './uplift.ts';
+import { emailSite, normHex, parseImport } from './discovery.ts';
+import { acceptEdit, mergeIncoming, openEdits, rejectEdit, type Incoming } from './figmaEdits.ts';
+import { figmaLibrary } from './figma.ts';
 import {
-  CHANNEL_META,
-  F_TABS,
-  ROUTE_STAGE,
-  STAGES,
-  approveStage,
-  approveTab,
-  canVisit,
-  channelLabel,
-  invalidate,
-  isUplift,
-  load,
-  newProject,
-  save,
-  type AppState,
-  type FTab,
-  type Project,
-  type Route,
-  type UpRoute,
-  UP_ROUTES,
-} from './state.ts';
+  MVP_ROUTES,
+  ROUTE_STEP,
+  STEPS,
+  STEP_ROUTE,
+  adoptDiscovery,
+  captureRequest,
+  architectureReport,
+  canOpen,
+  decide,
+  discoveryReport,
+  emailsOf,
+  hasEmail,
+  intakeReady,
+  inventoryCsv,
+  items,
+  log,
+  maturity,
+  pilotReport,
+  rationalizationReport,
+  resume,
+  revise,
+  sampleDiscovery,
+  SAMPLES,
+  sendForReview,
+  statusOf,
+  stepDone,
+  tokens,
+  undecided,
+  type Channel,
+  type FigmaSend,
+  type MvpRoute,
+} from './mvp.ts';
+import { UP_ROUTES, isMvp, isUplift, load, newProject, reset, save, type AppState, type MP, type Project, type UpRoute } from './state.ts';
 
-const state: AppState = load();
-const ui: S.UIState & U.UpUI & { drawer: boolean; ball: boolean; dashFilter: S.DashFilter } = {
-  previewMode: 'light',
+type Route = 'projects' | 'new' | MvpRoute | UpRoute;
+let state: AppState = load();
+const blankDraft = (): S.MvpUI['draft'] => ({ client: '', industry: 'Pharma & life sciences', channels: ['web'], brands: [{ id: 'corporate', name: '', area: 'Corporate', hex: '#1F5FA8' }], reviewers: [{ id: 'r1', name: '', role: 'UX Director', scope: ['all'] }] });
+const ui: S.MvpUI & U.UpUI & { drawer: boolean } = {
+  dashFilter: 'all',
+  comp: null,
+  approveFilter: 'all',
+  draft: blankDraft(),
+  importError: null,
   drawer: false,
-  ball: false,
-  goldenChannel: null,
-  goldenTab: 'matrix',
-  docPage: 'component-button',
-  docChannel: 'all',
-  notify: 'batch',
-  addKind: 'brandbook',
-  openSrc: [],
   newMode: 'build',
   scanPct: null,
   planFilter: 'all',
-  dashFilter: 'all',
 };
 const root = document.getElementById('root') as HTMLElement;
 
 // ---------------------------------------------------------------- routing
-const ROUTES = new Set<Route>(['projects', 'details', 'channels', 'intake', 'dna', 'color', 'type', 'space', 'shape', 'motion', 'components', 'golden', 'docs', 'handoff', ...UP_ROUTES]);
-const isUpRoute = (r: Route): r is UpRoute => (UP_ROUTES as Route[]).includes(r);
+const isUpRoute = (r: string): r is UpRoute => (UP_ROUTES as string[]).includes(r);
+const isMvpRoute = (r: string): r is MvpRoute => (MVP_ROUTES as string[]).includes(r);
 function parse(): { p: Project | null; route: Route } {
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   if (parts[0] === 'new') return { p: null, route: 'new' };
   const p = state.projects.find((x) => x.id === parts[0]) ?? null;
-  const r = (parts[1] ?? 'details') as Route;
   if (!p) return { p: null, route: 'projects' };
-  return { p, route: ROUTES.has(r) && r !== 'projects' ? r : 'details' };
+  const r = parts[1] ?? '';
+  if (parts[2] && r === 'component') ui.comp = decodeURIComponent(parts[2]);
+  return { p, route: isMvpRoute(r) || isUpRoute(r) ? r : 'overview' };
+}
+function hashFor(route: Route, p: Project | null): string {
+  if (route === 'new') return '#/new';
+  if (route === 'projects' || !p) return '#/projects';
+  return route === 'component' && ui.comp ? `#/${p.id}/component/${encodeURIComponent(ui.comp)}` : `#/${p.id}/${route}`;
 }
 function go(route: Route, p: Project | null = parse().p): void {
-  const h = route === 'new' ? '#/new' : route === 'projects' || !p ? '#/projects' : `#/${p.id}/${route}`;
+  const h = hashFor(route, p);
   if (location.hash !== h) history.pushState(null, '', h);
   render();
   window.scrollTo(0, 0);
 }
-/** Where a project should open: the first stage still waiting for the designer. */
-function resumeRoute(p: Project): Route {
-  if (isUplift(p)) return upliftResume(p.uplift);
-  if (p.published || p.approved.includes('docs')) return 'handoff';
-  if (p.approved.includes('components')) return 'docs';
-  if (p.approved.includes('foundations')) return p.planApproved ? 'golden' : 'components';
-  if (p.approved.includes('dna')) return F_TABS.find((t) => !p.fApproved.includes(t.id))?.id ?? 'color';
-  if (p.approved.includes('intake')) return 'dna';
-  if (p.approved.includes('setup')) return 'intake';
-  return 'details';
-}
+const resumeRoute = (p: Project): Route => (isUplift(p) ? upliftResume(p.uplift) : isMvp(p) ? resume(p.mvp) : 'overview');
 
 // ---------------------------------------------------------------- shell
 function sidebar(onProjects: boolean): string {
   const items: [string, string, string][] = [
-    ['grid', 'Dashboard', 'projects'],
-    ['users', 'Clients', 'projects'],
-    ['folder', 'Projects', 'projects'],
+    ['grid', 'Dashboard', 'home'],
+    ['users', 'Clients', 'home'],
     ['book', 'Library', 'soon'],
     ['file', 'Reports', 'soon'],
   ];
@@ -92,50 +98,56 @@ function sidebar(onProjects: boolean): string {
     <div class="logo"><i>◆</i>DS Studio</div>
     <button type="button" class="ws" data-action="soon" aria-label="Switch workspace"><b>SN</b><span style="flex:1;text-align:left">Studio Nord</span>${icon('chevron-down', 16)}</button>
     <span class="ov">WORKSPACE</span>
-    ${items.map(([ic, l, a], i) => `<button type="button" class="nav ${(i === 1 && onProjects) || (i === 2 && !onProjects) ? 'on' : ''}" ${a === 'soon' ? 'data-action="soon"' : 'data-action="home"'}>${icon(ic, 18)}<span>${l}</span></button>`).join('')}
+    ${items.map(([ic, l, a], i) => `<button type="button" class="nav ${(i === 0 && onProjects) || (i === 1 && !onProjects) ? 'on' : ''}" data-action="${a}">${icon(ic, 18)}<span>${l}</span></button>`).join('')}
     <div class="grow"></div>
     <button type="button" class="nav" data-action="soon">${icon('sliders', 18)}<span>Settings</span></button>
-    <div class="user"><span class="av">AS</span><span><b style="font-weight:500">Ananya Shah</b><small>Designer · Owner</small></span></div>
+    <div class="user"><span class="av">AS</span><span><b style="font-weight:500">Ananya Shah</b><small>Design lead · Owner</small></span></div>
   </nav>`;
 }
-
+function hereLabel(p: Project, route: Route): string {
+  if (isUpRoute(route)) return `Uplift · ${UP_STEPS.find((x) => x.id === route)?.label ?? ''}`;
+  if (route === 'overview') return 'Overview';
+  const st = isMvpRoute(route) ? ROUTE_STEP[route] : null;
+  return STEPS.find((s) => s.id === st)?.label ?? '';
+}
 function topbar(p: Project | null, route: Route): string {
-  const here = p && isUpRoute(route) ? `Uplift · ${UP_STEPS.find((x) => x.id === route)?.label ?? ''}` : p ? (F_TABS.find((t) => t.id === route) ? `Foundations · ${F_TABS.find((t) => t.id === route)?.label}` : STAGES.find((s) => s.id === ROUTE_STAGE[route])?.label ?? '') : '';
-  return `<header class="topbar"><div class="crumb"><span>Studio Nord</span><span class="sep">${icon('chevron-right', 14)}</span>${p ? `<button type="button" data-action="home">Clients</button><span class="sep">${icon('chevron-right', 14)}</span><span>${esc(p.client)}</span><span class="sep">${icon('chevron-right', 14)}</span><b>${esc(here)}</b>` : route === 'new' ? `<button type="button" data-action="home">Clients</button><span class="sep">${icon('chevron-right', 14)}</span><b>New client project</b>` : '<b>Clients</b>'}</div>
-    <div class="tright"><span class="search">${icon('search', 16)}Search <kbd style="font:11px Inter;padding:0 4px;border:1px solid var(--line2);border-radius:4px">⌘K</kbd></span><button type="button" class="btn ghost" style="padding:0 6px" aria-label="Notifications" data-action="soon">${icon('bell', 18)}</button><span class="av">AS</span></div></header>`;
+  const sep = `<span class="sep">${icon('chevron-right', 14)}</span>`;
+  const crumb = p ? `<button type="button" data-action="home">Clients</button>${sep}<button type="button" data-route="overview">${esc(p.client)}</button>${sep}<b>${esc(hereLabel(p, route))}</b>` : route === 'new' ? `<button type="button" data-action="home">Clients</button>${sep}<b>New client project</b>` : '<b>Clients</b>';
+  return `<header class="topbar"><div class="crumb"><span>Studio Nord</span>${sep}${crumb}</div>
+    <div class="tright"><span class="search">${icon('search', 16)}Search</span><button type="button" class="btn ghost" style="padding:0 6px" aria-label="Notifications" data-action="soon">${icon('bell', 18)}</button><span class="av">AS</span></div></header>`;
 }
-
 function mobilenav(p: Project | null, route: Route): string {
-  if (p && isUplift(p)) return `<nav class="mobilenav" aria-label="Steps"><button type="button" class="btn" style="height:32px" data-route="projects">Clients</button>${UP_STEPS.map((x) => `<button type="button" class="btn ${x.id === route ? 'pri' : ''}" style="height:32px" data-route="${x.id}" ${canOpen(p.uplift, x.id) ? '' : 'disabled'}>${esc(x.label)}</button>`).join('')}</nav>`;
-  const links: [string, string][] = p ? [['projects', 'Clients'], ...STAGES.map((s) => [s.route, s.label] as [string, string])] : [['projects', 'Clients']];
-  return `<nav class="mobilenav" aria-label="Steps">${links.map(([r, l]) => `<button type="button" class="btn ${ROUTE_STAGE[r as Route] === ROUTE_STAGE[route] ? 'pri' : ''}" style="height:32px" data-route="${r}">${esc(l)}</button>`).join('')}</nav>`;
+  if (!p) return `<nav class="mobilenav" aria-label="Steps"><button type="button" class="btn pri" style="height:32px" data-action="home">Clients</button></nav>`;
+  if (isUplift(p)) return `<nav class="mobilenav" aria-label="Steps"><button type="button" class="btn" style="height:32px" data-action="home">Clients</button>${UP_STEPS.map((x) => `<button type="button" class="btn ${x.id === route ? 'pri' : ''}" style="height:32px" data-route="${x.id}" ${upCanOpen(p.uplift, x.id) ? '' : 'disabled'}>${esc(x.label)}</button>`).join('')}</nav>`;
+  if (!isMvp(p)) return '';
+  const cur = isMvpRoute(route) ? ROUTE_STEP[route] : null;
+  return `<nav class="mobilenav" aria-label="Steps"><button type="button" class="btn" style="height:32px" data-action="home">Clients</button>${STEPS.map((s) => `<button type="button" class="btn ${s.id === cur ? 'pri' : ''}" style="height:32px" data-route="${STEP_ROUTE[s.id]}" ${canOpen(p.mvp, s.id) ? '' : 'disabled'}>${esc(s.label)}</button>`).join('')}</nav>`;
 }
-
 function upliftHeader(p: Project & { uplift: NonNullable<Project['uplift']> }, route: Route): string {
   const u = p.uplift;
   const steps = UP_STEPS.map((x, i) => {
-    const done = stepDone(u, x.id);
-    const ok = canOpen(u, x.id);
+    const done = upStepDone(u, x.id);
     const cls = x.id === route ? 'cur' : done ? 'done' : '';
-    return `${i ? `<span class="sline ${done ? 'done' : ''}"></span>` : ''}<button type="button" class="step ${cls}" data-route="${x.id}" ${ok ? '' : 'disabled title="Finish the previous step first"'}><span class="c">${done ? icon('check', 12, 'stroke-width="3"') : i + 1}</span>${x.label}</button>`;
+    return `${i ? `<span class="sline ${done ? 'done' : ''}"></span>` : ''}<button type="button" class="step ${cls}" data-route="${x.id}" ${upCanOpen(u, x.id) ? '' : 'disabled title="Finish the previous step first"'}><span class="c">${done ? icon('check', 12, 'stroke-width="3"') : i + 1}</span>${x.label}</button>`;
   }).join('');
-  return `<section class="ph"><div class="phr"><div class="pht"><span class="cl" style="background:${esc(p.colors.primary)}">${esc(p.client.slice(0, 1))}</span><div><h1>${esc(p.client)} — ${esc(p.project)}</h1><small>${esc(u.file)} · updated ${esc(p.updated)}</small></div>${badge('info', 'Uplift')}</div>
-    <div class="btns">${btn('ghost', 'Activity', { 'data-action': 'activity' }, 'refresh')}${btn('sec', 'Share', { 'data-action': 'soon' }, 'share')}</div></div>
+  return `<section class="ph"><div class="phr"><div class="pht"><span class="cl" style="background:${esc(p.colors.primary)}">${esc(p.client.slice(0, 1))}</span><div><h1>${esc(p.client)} — ${esc(p.project)}</h1><small>${esc(u.file)} · updated ${esc(p.updated)}</small></div>${badge('neutral', 'Phase 2 preview')}</div>
+    <div class="btns">${btn('ghost', 'Back to clients', { 'data-action': 'home' })}</div></div>
     <nav class="stepper" aria-label="Uplift steps">${steps}</nav></section>`;
 }
-
 function projectHeader(p: Project, route: Route): string {
   if (isUplift(p)) return upliftHeader(p, route);
-  const cur = ROUTE_STAGE[route];
-  const steps = STAGES.map((s, i) => {
-    const done = p.approved.includes(s.id) || (s.id === 'handoff' && p.published);
-    const ok = canVisit(p, s.id);
+  if (!isMvp(p)) return '';
+  const m = p.mvp;
+  const cur = isMvpRoute(route) ? ROUTE_STEP[route] : null;
+  const steps = STEPS.map((s, i) => {
+    const done = stepDone(m, s.id);
     const cls = s.id === cur ? 'cur' : done ? 'done' : '';
-    return `${i ? `<span class="sline ${done ? 'done' : ''}"></span>` : ''}<button type="button" class="step ${cls}" data-route="${s.route}" ${ok ? '' : 'disabled title="Approve the previous step first"'}><span class="c">${done ? icon('check', 12, 'stroke-width="3"') : i + 1}</span>${s.label}</button>`;
+    return `${i ? `<span class="sline ${done ? 'done' : ''}"></span>` : ''}<button type="button" class="step ${cls}" data-route="${STEP_ROUTE[s.id]}" ${canOpen(m, s.id) ? '' : 'disabled title="Finish the earlier steps first"'}><span class="c">${done ? icon('check', 12, 'stroke-width="3"') : i + 1}</span>${s.label}</button>`;
   }).join('');
-  return `<section class="ph"><div class="phr"><div class="pht"><span class="cl" style="background:${esc(p.colors.primary)}">${esc(p.client.slice(0, 1))}</span><div><h1>${esc(p.client)} — ${esc(p.project)}</h1><small>${p.base === 'house' ? 'Studio Nord house kit' : 'DS Studio base'} · updated ${esc(p.updated)}</small></div>${badge('brand', 'Build new')}</div>
-    <div class="btns"><span class="chs" title="${esc(p.channels.map(channelLabel).join(', '))}">${p.channels.map((c) => `<span>${icon(CHANNEL_META[c]?.icon ?? 'box', 14)}</span>`).join('')}</span>${btn('ghost', 'Activity', { 'data-action': 'activity' }, 'refresh')}${btn('sec', 'Share', { 'data-action': 'soon' }, 'share')}</div></div>
-    <nav class="stepper" aria-label="Build steps">${steps}</nav></section>`;
+  const mat = maturity(m);
+  return `<section class="ph"><div class="phr"><div class="pht"><span class="cl" style="background:${esc(p.colors.primary)}">${esc(p.client.slice(0, 1))}</span><div><h1>${esc(p.client)} — ${esc(p.project)}</h1><small>${esc(m.industry)} · ${m.brands.length} brand${m.brands.length === 1 ? "" : "s"} · updated ${esc(p.updated)}</small></div><button type="button" class="badge brand" style="border:0;cursor:pointer" data-route="overview" title="Maturity">${esc(mat.label)}${mat.next && !mat.label.includes('→') ? ` → ${mat.next}` : ''}</button></div>
+    <div class="btns">${btn('ghost', 'Activity', { 'data-action': 'activity' }, 'refresh')}${btn('sec', 'Share', { 'data-action': 'soon' }, 'share')}</div></div>
+    <nav class="stepper" aria-label="Journey steps">${steps}</nav></section>`;
 }
 
 // ---------------------------------------------------------------- render
@@ -149,54 +161,46 @@ function view(p: Project, route: Route): S.View {
       default: return U.connect(p, ui);
     }
   }
-  const out = runProject(p);
+  if (!isMvp(p)) return { main: '' };
   switch (route) {
-    case 'details': return S.details(p);
-    case 'channels': return S.channels(p, out);
-    case 'intake': return S.intake(p, out, ui);
-    case 'dna': return S.dna(p, out);
-    case 'color': return S.color(p, out, ui);
-    case 'type': return S.type(p, out);
-    case 'space': return S.space(p, out);
-    case 'shape': return S.shape(p, out);
-    case 'motion': return S.motion(p, out);
-    case 'components': return S.components(p, out, ui);
-    case 'golden': return S.golden(p, out, ui);
-    case 'docs': return S.docs(p, out, ui);
-    case 'handoff': return S.handoff(p, out);
-    default: return S.details(p);
+    case 'intake': return S.intake(p);
+    case 'discover': return S.discover(p, ui);
+    case 'consolidate': return S.consolidate(p);
+    case 'system': return S.system(p);
+    case 'color': return S.color(p);
+    case 'type': return S.typography(p);
+    case 'space': return S.spacing(p);
+    case 'components': return S.componentsList(p);
+    case 'component': return S.componentDetail(p, ui.comp ?? '');
+    case 'brands': return S.brands(p);
+    case 'approve': return S.approve(p, ui);
+    case 'pilot': return S.pilot(p);
+    case 'deliver': return S.deliver(p);
+    default: return S.overview(p);
   }
 }
-
 function render(): void {
   let { p, route } = parse();
   if (p && isUplift(p)) {
-    if (!isUpRoute(route) || !canOpen(p.uplift, route)) {
+    if (!isUpRoute(route) || !upCanOpen(p.uplift, route)) {
       route = upliftResume(p.uplift);
       history.replaceState(null, '', `#/${p.id}/${route}`);
     }
-    state.currentId = p.id;
-  } else if (p) {
-    if (isUpRoute(route)) route = resumeRoute(p);
-    const st = ROUTE_STAGE[route];
-    if (route === 'golden' && !p.planApproved && !p.approved.includes('components')) route = 'components';
-    if (st && !canVisit(p, st)) {
-      route = resumeRoute(p);
-      history.replaceState(null, '', `#/${p.id}/${route}`);
+  } else if (p && isMvp(p)) {
+    const st = isMvpRoute(route) ? ROUTE_STEP[route] : null;
+    if (isUpRoute(route) || (st && !canOpen(p.mvp, st))) {
+      route = resume(p.mvp);
+      history.replaceState(null, '', hashFor(route, p));
     }
-    state.currentId = p.id;
   }
-  const v = p ? view(p, route) : route === 'new' ? U.chooseMode(ui) : S.dashboard(state, ui.dashFilter);
-  const isF = F_TABS.some((t) => t.id === route);
-  const sub = isF && p ? S.subnav(p, route as FTab) : v.sub;
-  const body = p
-    ? `<div class="body ${sub ? 'sub' : ''} ${v.panel ? '' : 'wide'}">${sub ? `<nav class="subnav" aria-label="${isF ? 'Foundations' : 'Section'}">${sub}</nav>` : ''}<main class="canvas">${v.main}</main>${v.panel ? `<aside class="panel">${v.panel}</aside>` : ''}</div>`
-    : `<div class="body ${v.panel ? '' : 'wide'}"><main class="canvas">${v.main}</main>${v.panel ? `<aside class="panel">${v.panel}</aside>` : ''}</div>`;
-  root.innerHTML = `<div class="app">${sidebar(!p)}<div class="mainc">${topbar(p, route)}${mobilenav(p, route)}${p ? projectHeader(p, route) : ''}${body}</div></div>${ui.drawer && p ? (isUplift(p) ? U.activity(p) : S.activity(p, runProject(p))) : ''}`;
+  state.currentId = p?.id ?? null;
+  const v = p ? view(p, route) : route === 'new' ? S.setup(ui) : S.dashboard(state, ui.dashFilter);
+  const body = `<div class="body ${v.sub ? 'sub' : ''} ${v.panel ? '' : 'wide'}">${v.sub ? `<nav class="subnav" aria-label="Section">${v.sub}</nav>` : ''}<main class="canvas">${v.main}</main>${v.panel ? `<aside class="panel">${v.panel}</aside>` : ''}</div>`;
+  root.innerHTML = `<div class="app">${sidebar(!p)}<div class="mainc">${topbar(p, route)}${mobilenav(p, route)}${p ? projectHeader(p, route) : ''}${body}</div></div>${ui.drawer && p ? (isUplift(p) ? U.activity(p) : S.activity(p)) : ''}`;
   save(state);
 }
 
-// ---------------------------------------------------------------- toast & copy
+// ---------------------------------------------------------------- toast, copy, download
 let toastTimer = 0;
 function toast(msg: string): void {
   document.querySelector('.toast')?.remove();
@@ -213,468 +217,610 @@ async function copy(text: string, label: string): Promise<void> {
     await navigator.clipboard.writeText(text);
     toast(`${label} copied to clipboard`);
   } catch {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.cssText = 'position:fixed;opacity:0';
-    document.body.append(ta);
-    ta.select();
-    const ok = document.execCommand('copy');
-    ta.remove();
-    toast(ok ? `${label} copied to clipboard` : 'Copy was blocked by the browser');
+    toast('Copy was blocked by the browser');
   }
 }
+function download(name: string, text: string, type = 'text/plain'): void {
+  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+const fileSlug = (client: string) => client.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+function deliverable(p: MP, id: string): { file: string; text: string; type: string } | null {
+  const d = p.mvp.discovery;
+  if (id === 'figma' && d) return { file: `${fileSlug(p.client)}-figma-library.json`, text: JSON.stringify(figmaLibrary(p.id, p.mvp, d, (p.mvp.figma?.version ?? 0) + 1)), type: 'application/json' };
+  const x = S.DELIVERABLES.find((y) => y.id === id);
+  if (!d || !x) return null;
+  const text =
+    id === 'discovery' ? discoveryReport(p.client, p.mvp, d)
+    : id === 'inventory' ? inventoryCsv(d)
+    : id === 'rationalization' ? rationalizationReport(p.client, p.mvp, d)
+    : id === 'tokens' ? JSON.stringify(tokens(p.mvp, d), null, 2)
+    : id === 'architecture' ? architectureReport(p.client, p.mvp, d)
+    : pilotReport(p.client, p.mvp, d);
+  return { file: `${p.client.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${x.file}`, text, type: id === 'tokens' ? 'application/json' : id === 'inventory' ? 'text/csv' : 'text/markdown' };
+}
 
-// ---------------------------------------------------------------- edits
-const NUMERIC = /^(personality\.|fonts\.displayMin$|neutralTint$|typeRatio$|typeBase$)/;
-function setPath(p: Project, key: string, raw: string): boolean {
-  const parts = key.split('.');
-  let target = p as unknown as Record<string, unknown>;
-  for (const k of parts.slice(0, -1)) target = target[k] as Record<string, unknown>;
-  const last = parts[parts.length - 1] as string;
-  let value: unknown = raw;
-  if (NUMERIC.test(key)) {
-    const n = Number(raw);
-    if (!Number.isFinite(n)) return false;
-    value = n;
-  } else if (key.startsWith('colors.') || key === 'webPrimary') {
-    const hex = raw.trim().startsWith('#') ? raw.trim() : `#${raw.trim()}`;
-    if (!/^#[0-9a-f]{6}$/i.test(hex)) return false;
-    value = hex.toUpperCase();
-  } else if (key === 'siteUrl') {
-    if (!raw.trim()) value = undefined;
-    else {
-      const url = normalizeUrl(raw);
-      if (!url) {
-        toast('Enter a web address, like client.com');
-        return false;
+// ---------------------------------------------------------------- sample crawl
+let crawlTimer = 0;
+function tickCrawl(): void {
+  clearTimeout(crawlTimer);
+  const running = state.projects.filter((q): q is MP => isMvp(q) && !!q.mvp.sample && q.mvp.crawl !== undefined && !q.mvp.discovery);
+  if (!running.length) return;
+  crawlTimer = window.setTimeout(() => {
+    for (const q of running) {
+      q.mvp.crawl = Math.min(100, (q.mvp.crawl ?? 0) + 1);
+      if (q.mvp.crawl >= 100) {
+        q.mvp.discovery = sampleDiscovery(q.mvp.sample ?? '');
+        q.updated = 'just now';
+        log(q.mvp, `Discovery finished · ${q.mvp.discovery?.pages.length ?? 0} pages`);
+        toast(`${q.client}: discovery report ready`);
       }
-      value = url;
     }
-  } else if (typeof raw === 'string' && !raw.trim() && key !== 'summary') return false;
-  if (target[last] === value) return false;
-  target[last] = value;
-  return true;
-}
-function edited(p: Project, key: string): void {
-  const reopened = invalidate(p, key);
-  if (reopened) toast(`Reopened ${reopened} — review and approve again`);
-  render();
+    const here = parse();
+    if (!here.p ? here.route === 'projects' : running.some((q) => q.id === here.p?.id)) render();
+    else save(state);
+    tickCrawl();
+  }, 400);
 }
 
-// ---------------------------------------------------------------- brand sources
-const KINDS: ExtraKind[] = ['brandbook', 'website', 'uikit', 'inspiration'];
-const KIND_LABEL: Record<ExtraKind, string> = { brandbook: 'Brand book', website: 'Website', uikit: 'UI kit', inspiration: 'Inspiration' };
-const MAX_FILE = 200 * 1024 * 1024;
-let seq = 0;
-const newId = () => `x${Date.now().toString(36)}${(seq++).toString(36)}`;
-const meta = (f: File): FileMeta => ({ name: f.name, size: f.size, type: f.type });
-/** Design files are an old UI kit whatever type was picked. */
-const DESIGN_FILE = /\.(fig|sketch|xd)$/i;
-/** New sources open their values editor: the designer is about to describe them. */
-function openRows(xs: ExtraSource[]): void {
-  ui.openSrc = [...new Set([...ui.openSrc, ...xs.map((x) => x.id)])];
-}
-/** Moves brand source `id` to where `target` is (or one step with ±1), keeping inspirations last. */
-function moveSource(p: Project, id: string, to: string | 1 | -1): void {
-  const list = p.sources ?? [];
-  const ranked = list.filter((s) => s.kind !== 'inspiration');
-  const i = ranked.findIndex((s) => s.id === id);
-  const j = typeof to === 'number' ? i + to : ranked.findIndex((s) => s.id === to);
-  if (i < 0 || j < 0 || j >= ranked.length || i === j) return;
-  const [x] = ranked.splice(i, 1);
-  ranked.splice(j, 0, x as ExtraSource);
-  p.sources = [...ranked, ...list.filter((s) => s.kind === 'inspiration')];
-  sourcesChanged(p, x);
-}
-function focusAdd(): void {
-  const el = document.getElementById('add-url');
-  el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  el?.focus({ preventScroll: true });
-}
-
-/** Brand sources feed the engine, so changing them reopens Intake; inspirations only inform DNA. */
-function sourcesChanged(p: Project, x: ExtraSource | undefined): void {
-  if (x && x.kind !== 'inspiration') edited(p, 'sources');
-  else {
+// ---------------------------------------------------------------- capture on the local server
+const isServed = () => location.protocol.startsWith('http');
+let captureTimer = 0;
+async function startCapture(p: MP): Promise<void> {
+  const m = p.mvp;
+  const req = captureRequest(m);
+  try {
+    const res = await fetch('/api/capture/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project: p.id, ...req }) });
+    const data = (await res.json()) as { job?: string; error?: string };
+    if (!res.ok || !data.job) throw new Error(data.error ?? String(res.status));
+    m.capture = { job: data.job, state: 'running', pages: 0, perSite: {}, last: '', startedAt: new Date().toISOString(), max: req.max };
+    m.crawl = 0;
+    log(m, `Capture started · ${req.sites.length} site${req.sites.length === 1 ? '' : 's'}${req.emails.length ? ` and ${req.emails.length} email source${req.emails.length === 1 ? '' : 's'}` : ''}`);
     p.updated = 'just now';
+    render();
+    pollCapture(p.id);
+  } catch (e) {
+    m.capture = { job: '', state: 'failed', pages: 0, perSite: {}, last: '', startedAt: new Date().toISOString(), max: req.max, error: `could not start it (${(e as Error).message}). Is npm run web:serve running?` };
     render();
   }
 }
-
-/** Downscaled JPEG preview, small enough to keep in local storage. */
-async function thumbOf(f: File): Promise<string | undefined> {
-  if (!f.type.startsWith('image/')) return undefined;
-  try {
-    const bmp = await createImageBitmap(f);
-    const k = Math.min(1, 320 / Math.max(bmp.width, bmp.height));
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(bmp.width * k));
-    c.height = Math.max(1, Math.round(bmp.height * k));
-    c.getContext('2d')?.drawImage(bmp, 0, 0, c.width, c.height);
-    bmp.close();
-    return c.toDataURL('image/jpeg', 0.72);
-  } catch {
-    return undefined; // e.g. an SVG the browser will not rasterize: listed without a preview
-  }
-}
-
-async function addFiles(p: Project, kind: ExtraKind | 'book', files: File[]): Promise<void> {
-  const ok = files.filter((f) => f.size <= MAX_FILE);
-  if (ok.length < files.length) toast(`Skipped ${files.length - ok.length} file(s) over 200 MB`);
-  if (!ok.length) return render();
-  if (kind === 'book') {
-    p.bookFile = meta(ok[0] as File);
-    toast(`${p.bookFile.name} attached as the brand guidelines`);
-    return edited(p, 'bookFile');
-  }
-  if (kind === 'website' && !ok.some((f) => DESIGN_FILE.test(f.name))) return toast('Websites are added by link: pick another type for files');
-  if (kind === 'website') return addFiles(p, 'uikit', ok.filter((f) => DESIGN_FILE.test(f.name)));
-  const added: ExtraSource[] = [];
-  for (const f of ok) added.push({ id: newId(), kind: DESIGN_FILE.test(f.name) ? 'uikit' : kind, name: f.name, file: meta(f), thumb: await thumbOf(f), signals: {}, likes: [] });
-  p.sources = [...(p.sources ?? []), ...added];
-  openRows(added);
-  const kinds = new Set(added.map((x) => KIND_LABEL[x.kind].toLowerCase()));
-  toast(`Added ${added.length} ${[...kinds].join(' and ')}${added.length > 1 ? ' files' : ''}`);
-  // A mixed drop (say, a .fig onto Inspiration) holds a brand source: that reopens Intake.
-  sourcesChanged(p, added.find((x) => x.kind !== 'inspiration') ?? added[0]);
-}
-
-function addLink(p: Project): void {
-  const input = document.getElementById('add-url') as HTMLInputElement | null;
-  const url = normalizeUrl(input?.value ?? '');
-  if (!url) return toast('Enter a web address, like client.com or a Figma link');
-  if ((p.sources ?? []).some((x) => x.url === url && x.kind === ui.addKind) || (ui.addKind === 'website' && p.siteUrl === url)) return toast('That link is already a source');
-  const x: ExtraSource = { id: newId(), kind: ui.addKind, name: shortUrl(url), url, signals: {}, likes: [] };
-  p.sources = [...(p.sources ?? []), x];
-  openRows([x]);
-  toast(`${KIND_LABEL[x.kind]} added: ${x.name}`);
-  sourcesChanged(p, x);
-}
-
-/** Field edits on an added source: a rejected value toasts and re-renders the old one. */
-function setSourceField(p: Project, id: string, f: string, raw: string): void {
-  const x = (p.sources ?? []).find((s) => s.id === id);
-  if (!x) return;
-  const v = raw.trim();
-  if (f === 'note') {
-    if ((x.note ?? '') === v) return;
-    x.note = v || undefined;
-    p.updated = 'just now';
-    return render(); // notes are for people; the engine does not read them
-  }
-  const role = f.replace('signals.', '') as 'primary' | 'accent' | 'display' | 'ui';
-  if (!['primary', 'accent', 'display', 'ui'].includes(role)) return;
-  let value: string | undefined = v || undefined;
-  if (value && (role === 'primary' || role === 'accent')) {
-    const hex = (value.startsWith('#') ? value : `#${value}`).toUpperCase();
-    if (!/^#[0-9A-F]{6}$/.test(hex)) {
-      toast('Colors are 6-digit hex, like #2B59C3');
-      return render();
+function pollCapture(id: string): void {
+  clearTimeout(captureTimer);
+  const p = state.projects.find((x): x is MP => x.id === id && isMvp(x));
+  const c = p?.mvp.capture;
+  if (!p || !c || c.state !== 'running') return;
+  captureTimer = window.setTimeout(async () => {
+    const here = () => (parse().p?.id === p.id ? render() : save(state));
+    try {
+      const res = await fetch(`/api/capture/status?job=${encodeURIComponent(c.job)}`);
+      if (res.status === 404) {
+        c.state = 'failed';
+        c.error = 'the DS Studio server restarted while capturing';
+        return here();
+      }
+      const st = (await res.json()) as { state: 'running' | 'done' | 'failed'; pages: number; last: string; perSite: Record<string, number>; error: string };
+      c.pages = st.pages;
+      c.last = st.last;
+      c.perSite = st.perSite;
+      if (st.state === 'failed') {
+        c.state = 'failed';
+        c.error = st.error;
+        log(p.mvp, `Capture stopped: ${st.error}`);
+        return here();
+      }
+      if (st.state === 'done') {
+        const text = await (await fetch(`/api/capture/result?job=${encodeURIComponent(c.job)}`)).text();
+        const r = parseImport(text);
+        if (!r.ok) {
+          c.state = 'failed';
+          c.error = r.error;
+          return here();
+        }
+        const m = p.mvp;
+        m.discovery = adoptDiscovery(m, r.discovery);
+        m.crawl = 100;
+        delete m.capture;
+        p.updated = 'just now';
+        log(m, `Capture finished · ${r.discovery.pages.length} pages imported`);
+        toast(`${p.client}: discovery report ready · ${r.discovery.pages.length} pages`);
+        return here();
+      }
+      here();
+    } catch {
+      /* server not reachable right now: try again */
     }
-    value = hex;
-  }
-  x.signals = { ...x.signals };
-  if (x.signals[role] === value) return render();
-  if (value) x.signals[role] = value;
-  else delete x.signals[role];
-  sourcesChanged(p, x);
+    pollCapture(id);
+  }, 1500);
 }
 
-root.addEventListener('change', (e) => {
-  const el = e.target as HTMLInputElement | HTMLSelectElement;
-  const key = el.dataset.k;
-  const p = parse().p;
-  if (!p) return;
-  if (el instanceof HTMLInputElement && el.type === 'file' && el.dataset.upload) {
-    const kind = el.dataset.upload as ExtraKind | 'book';
-    void addFiles(p, kind, [...(el.files ?? [])]);
+// ---------------------------------------------------------------- send to Figma (pairing with the plugin)
+async function sendToFigma(p: MP): Promise<void> {
+  const m = p.mvp;
+  if (!m.discovery) return;
+  const prev = m.figma;
+  const version = (prev?.version ?? 0) + 1;
+  const payload = figmaLibrary(p.id, m, m.discovery, version);
+  try {
+    // Reusing the code turns this send into an update for the Figma file that is already paired.
+    const res = await fetch('/api/figma/push', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project: `${p.client} — ${p.project}`, payload, code: prev?.code }) });
+    if (!res.ok) throw new Error(String(res.status));
+    const { code, rev } = (await res.json()) as { code: string; rev: number };
+    const sent = Object.fromEntries(payload.components.map((c) => [c.id, c.fp]));
+    const update = !!prev && code === prev.code && !!prev.file;
+    m.figma = { code, rev, version, ops: payload.summary.total, sentAt: new Date().toISOString(), sent, ...(code === prev?.code && prev.applied ? { applied: prev.applied } : {}), ...(code === prev?.code && prev.file ? { file: prev.file } : {}) };
+    log(m, update ? `Sent update ${rev} to Figma (${prev.file})` : `Sent the Figma library (v${version}) · code ${code}`);
+    p.updated = 'just now';
+    toast(update ? `Update ${rev} sent: the plugin in ${prev.file} will pick it up` : `Library ready for Figma · code ${code}`);
+    render();
+    pollFigma(p.id);
+  } catch {
+    toast('Could not reach the DS Studio server. Download the library for the plugin instead.');
+  }
+}
+// While a project is linked to Figma, keep listening: for the plugin's apply report and for edits made in Figma.
+const figmaTimers = new Map<string, number>();
+function pollFigma(id: string): void {
+  clearTimeout(figmaTimers.get(id));
+  const p = state.projects.find((x): x is MP => x.id === id && isMvp(x));
+  const f = p?.mvp.figma;
+  if (!p || !f) return;
+  figmaTimers.set(
+    id,
+    window.setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/figma/status?code=${encodeURIComponent(f.code)}`);
+        if (res.status === 404) return; // the pairing expired: the next send makes a new one
+        if (res.ok) {
+          const st = (await res.json()) as { pulled: boolean; report: NonNullable<FigmaSend['report']> | null; changes: Incoming[] | null; changesAt: string | null };
+          let changed = st.pulled !== !!f.pulled;
+          f.pulled = st.pulled;
+          if (st.report && !f.report) {
+            f.report = st.report;
+            if (st.report.file) f.file = st.report.file;
+            // What this send drew is now what Figma has.
+            if (!st.report.failed) f.applied = { ...(f.applied ?? {}), ...(f.sent ?? {}) };
+            log(p.mvp, `Figma library applied to ${st.report.file || 'a Figma file'} · ${st.report.mismatches} mismatches`);
+            toast(`${p.client}: library applied in Figma`);
+            changed = true;
+          }
+          if (st.changes && st.changesAt && st.changesAt !== f.changesAt && p.mvp.discovery) {
+            f.changesAt = st.changesAt;
+            const added = mergeIncoming(p.mvp, p.mvp.discovery, st.changes, f.file ?? '', st.changesAt);
+            if (added) {
+              log(p.mvp, `${added} edit${added === 1 ? '' : 's'} made in Figma to review`);
+              toast(`${p.client}: ${added} edit${added === 1 ? '' : 's'} from Figma to review`);
+            }
+            changed = true;
+          }
+          if (changed) (parse().p?.id === p.id ? render() : save(state));
+        }
+      } catch {
+        /* server not reachable right now: try again */
+      }
+      pollFigma(id);
+    }, f.report ? 5000 : 2000),
+  );
+}
+
+// ---------------------------------------------------------------- new project form
+/** Reads the setup form back into the draft so a re-render keeps what was typed. */
+function readDraft(): void {
+  const d = ui.draft;
+  d.client = (document.getElementById('new-client') as HTMLInputElement | null)?.value ?? d.client;
+  d.industry = (document.getElementById('new-industry') as HTMLSelectElement | null)?.value ?? d.industry;
+  root.querySelectorAll<HTMLElement>('[data-brand-row]').forEach((row) => {
+    const b = d.brands[Number(row.dataset.brandRow)];
+    if (!b) return;
+    const v = (f: string) => row.querySelector<HTMLInputElement>(`[data-bf="${f}"]`)?.value ?? '';
+    b.name = v('name');
+    b.area = v('area');
+    b.hex = normHex(v('hex')) ?? b.hex;
+  });
+  root.querySelectorAll<HTMLElement>('[data-rev-row]').forEach((row) => {
+    const r = d.reviewers[Number(row.dataset.revRow)];
+    if (!r) return;
+    const v = (f: string) => row.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-rf="${f}"]`)?.value ?? '';
+    r.name = v('name');
+    r.role = v('role');
+    r.scope = [v('scope') || 'all'];
+  });
+}
+const slug = (s: string, taken: string[]) => {
+  const base = s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'brand';
+  let id = base;
+  for (let i = 2; taken.includes(id); i++) id = `${base}-${i}`;
+  return id;
+};
+function create(): void {
+  readDraft();
+  const d = ui.draft;
+  if (!d.client.trim()) {
+    toast('Enter the client’s name');
+    document.getElementById('new-client')?.focus();
     return;
   }
-  if (el.dataset.src && el.dataset.f) return setSourceField(p, el.dataset.src, el.dataset.f, el.value);
-  if (!key) return;
-  if (setPath(p, key, el.value)) edited(p, key);
-  else render();
-});
-// Keep the paired hex text field in sync while the native color picker is open.
-root.addEventListener('input', (e) => {
+  const brands = d.brands.filter((b) => b.name.trim());
+  if (!brands.length) return toast('Name at least the corporate brand');
+  // Brand ids come from names; reviewer scopes pointing at a draft id follow the rename.
+  const ids: string[] = [];
+  const idMap = new Map<string, string>();
+  const finalBrands = brands.map((b) => {
+    const id = slug(b.name, ids);
+    ids.push(id);
+    idMap.set(b.id, id);
+    return { ...b, name: b.name.trim(), id };
+  });
+  const reviewers = d.reviewers.filter((r) => r.name.trim()).map((r, i) => ({ ...r, id: `r${i + 1}`, name: r.name.trim(), scope: r.scope.map((s) => idMap.get(s) ?? s) }));
+  const q = newProject(state, d.client, d.industry, finalBrands, reviewers);
+  q.mvp.channels = [...d.channels];
+  ui.draft = blankDraft();
+  toast(`${q.client} created — add their brand books and sites`);
+  go('intake', q);
+}
+
+// ---------------------------------------------------------------- events
+/** `<item id>|<choice>`: ids themselves contain '|' (kind|role), so split at the last one. */
+const splitLast = (arg: string): [string, string] => {
+  const i = arg.lastIndexOf('|');
+  return i < 0 ? [arg, ''] : [arg.slice(0, i), arg.slice(i + 1)];
+};
+root.addEventListener('change', (e) => {
   const el = e.target as HTMLInputElement;
-  if (el.type !== 'color' || !el.dataset.k) return;
-  const twin = el.parentElement?.querySelector<HTMLInputElement>('input[type=text]');
-  if (twin) twin.value = el.value.toUpperCase();
+  const p = parse().p;
+  if (!p || !isMvp(p) || el.type !== 'file' || !el.dataset.upload) return;
+  const files = [...(el.files ?? [])];
+  const f = files[0];
+  if (!f) return;
+  const m = p.mvp;
+  if (el.dataset.upload === 'book') {
+    const brand = (document.getElementById('book-brand') as HTMLSelectElement | null)?.value ?? m.brands[0]?.id ?? '';
+    for (const x of files) m.books.push({ id: `bk${Date.now().toString(36)}${m.books.length}`, name: x.name, size: x.size, brand });
+    log(m, `Added ${files.length === 1 ? f.name : `${files.length} brand books`}`);
+    p.updated = 'just now';
+    toast(`${files.length === 1 ? f.name : `${files.length} files`} added as ${m.brands.find((b) => b.id === brand)?.name ?? ''} brand book`);
+    render();
+    return;
+  }
+  if (el.dataset.upload === 'capture') {
+    void f.text().then((text) => {
+      const r = parseImport(text);
+      if (!r.ok) {
+        ui.importError = r.error;
+        return render();
+      }
+      ui.importError = null;
+      m.discovery = adoptDiscovery(m, r.discovery);
+      m.crawl = 100;
+      p.updated = 'just now';
+      log(m, `Imported capture · ${r.discovery.pages.length} pages`);
+      toast(`Imported ${r.discovery.pages.length} pages from ${r.discovery.sites.length} sites`);
+      render();
+    });
+  }
 });
 
-const SEG_KEYS = new Set(['chroma', 'typeRatio', 'typeBase', 'componentSet', 'voice']);
+function addSite(p: MP): void {
+  const raw = (document.getElementById('site-url') as HTMLInputElement | null)?.value.trim() ?? '';
+  const type = ((document.getElementById('site-type') as HTMLSelectElement | null)?.value ?? 'corporate') as MP['mvp']['sites'][number]['type'];
+  const brand = (document.getElementById('site-brand') as HTMLSelectElement | null)?.value ?? '';
+  let url: URL;
+  try {
+    url = new URL(raw.includes('://') ? raw : `https://${raw}`);
+    if (!url.hostname.includes('.')) throw new Error('host');
+  } catch {
+    return toast('Enter a web address, like hcp.brand.com');
+  }
+  const clean = `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, '')}`;
+  if (p.mvp.sites.some((s) => s.url === clean)) return toast('That site is already listed');
+  p.mvp.sites.push({ url: clean, type, brand });
+  p.updated = 'just now';
+  render();
+  document.getElementById('site-url')?.focus();
+}
+function addEmail(p: MP): void {
+  const src = (document.getElementById('email-src') as HTMLInputElement | null)?.value.trim() ?? '';
+  const brand = (document.getElementById('email-brand') as HTMLSelectElement | null)?.value ?? p.mvp.brands[0]?.id ?? '';
+  if (!src) return toast('Enter a folder, an .html file or a view-in-browser link');
+  if (src.includes(',')) return toast('Paths with commas are not supported by the capture tool');
+  const list = emailsOf(p.mvp);
+  if (list.some((x) => x.src === src && x.brand === brand)) return toast('Already listed');
+  p.mvp.emails = [...list, { id: `em${Date.now().toString(36)}`, src, brand }];
+  p.updated = 'just now';
+  render();
+  document.getElementById('email-src')?.focus();
+}
+function addOpt(p: MP): void {
+  const name = (document.getElementById('opt-name') as HTMLInputElement | null)?.value.trim() ?? '';
+  const kind = ((document.getElementById('opt-kind') as HTMLSelectElement | null)?.value ?? 'uikit') as 'uikit' | 'docs' | 'library';
+  if (!name) return toast('Name the file or paste its link');
+  p.mvp.optional.push({ id: `o${Date.now().toString(36)}`, kind, name });
+  render();
+}
+
 root.addEventListener('click', (e) => {
   const t = (e.target as HTMLElement).closest<HTMLElement>('[data-route],[data-action],[data-seg]');
   if (!t || (t as HTMLButtonElement).disabled) return;
-  const p = parse().p;
+  const here = parse();
+  const p = here.p;
   if (t.dataset.seg) {
     const k = t.dataset.seg;
     const v = t.dataset.v ?? '';
-    if (k === 'previewMode') {
-      ui.previewMode = v === 'dark' ? 'dark' : 'light';
-      render();
-    } else if (k === 'goldenChannel' || k === 'goldenTab' || k === 'docChannel' || k === 'notify' || k === 'planFilter' || k === 'dashFilter') {
-      (ui as unknown as Record<string, string>)[k] = v;
-      render();
-    } else if (p && SEG_KEYS.has(k) && setPath(p, k, v)) edited(p, k);
+    if (k === 'dashFilter' || k === 'approveFilter' || k === 'planFilter') (ui as unknown as Record<string, string>)[k] = v;
+    render();
     return;
   }
   if (t.dataset.route) {
+    if (here.route === 'new') readDraft();
     go(t.dataset.route as Route, p);
     return;
   }
   const arg = t.dataset.arg ?? '';
   switch (t.dataset.action) {
     case 'home':
-      go('projects', null);
-      break;
+      ui.drawer = false;
+      return go('projects', null);
     case 'open': {
       const q = state.projects.find((x) => x.id === arg);
       if (q) go(resumeRoute(q), q);
-      break;
+      return;
     }
-    case 'new':
-      go('new', null);
-      break;
-    case 'import-library':
-      ui.newMode = 'uplift';
-      go('new', null);
-      break;
-    case 'new-mode':
-      ui.newMode = arg === 'uplift' ? 'uplift' : 'build';
-      keepClientName(render);
-      break;
     case 'create':
-      create();
-      break;
+      return create();
+    case 'draft-add-brand':
+      readDraft();
+      ui.draft.brands.push({ id: `b${Date.now().toString(36)}`, name: '', area: '', hex: '#6B2C91' });
+      return render();
+    case 'draft-remove-brand':
+      readDraft();
+      if (ui.draft.brands.length > 1) ui.draft.brands.splice(Number(arg), 1);
+      return render();
+    case 'draft-channel': {
+      readDraft();
+      const c = arg as Channel;
+      if (c === 'web') return render();
+      ui.draft.channels = ui.draft.channels.includes(c) ? ui.draft.channels.filter((x) => x !== c) : [...ui.draft.channels, c];
+      return render();
+    }
+    case 'draft-add-rev':
+      readDraft();
+      ui.draft.reviewers.push({ id: `r${Date.now().toString(36)}`, name: '', role: '', scope: ['all'] });
+      return render();
+    case 'draft-remove-rev':
+      readDraft();
+      ui.draft.reviewers.splice(Number(arg), 1);
+      return render();
+    case 'reset-samples':
+      state = reset();
+      toast('Sample clients restored');
+      tickCrawl();
+      return render();
     case 'soon':
-      toast('Not in this prototype yet — coming in Phase 1');
-      break;
+      return toast('Not in this prototype yet');
     case 'activity':
       ui.drawer = true;
-      render();
-      break;
+      return render();
     case 'activity-close':
       ui.drawer = false;
-      render();
-      break;
+      return render();
+    case 'open-uplift': {
+      const q = state.projects.find((x) => isUplift(x));
+      if (q) go(resumeRoute(q), q);
+      return;
+    }
   }
   if (!p) return;
+  if (isUplift(p)) return upliftAction(p, t.dataset.action ?? '', arg);
+  if (!isMvp(p)) return;
+  const m = p.mvp;
+  const touched = () => {
+    p.updated = 'just now';
+  };
   switch (t.dataset.action) {
-    case 'base':
-      if (p.base !== arg) {
-        p.base = arg === 'house' ? 'house' : 'ds';
-        edited(p, 'base');
-      }
-      break;
+    case 'resume':
+      return go(resume(m), p);
+    case 'book-remove':
+      m.books = m.books.filter((b) => b.id !== arg);
+      return render();
+    case 'site-remove':
+      m.sites.splice(Number(arg), 1);
+      return render();
+    case 'add-site':
+      return addSite(p);
+    case 'add-opt':
+      return addOpt(p);
     case 'channel': {
-      const id = arg as Project['channels'][number];
-      if (p.channels.includes(id)) {
-        if (p.channels.length === 1) return toast('Keep at least one channel');
-        p.channels = p.channels.filter((c) => c !== id);
-        if (p.primary === id) p.primary = p.channels[0] ?? 'web';
-      } else p.channels = [...p.channels, id];
-      edited(p, 'channels');
-      break;
+      if (m.crawl !== undefined || m.discovery || arg === 'web') return render();
+      const c = arg as Channel;
+      const on = m.channels ?? ['web'];
+      m.channels = on.includes(c) ? on.filter((x) => x !== c) : [...on, c];
+      touched();
+      return render();
     }
-    case 'primary':
-      e.stopPropagation();
-      p.primary = arg as Project['primary'];
-      edited(p, 'primary');
-      break;
-    case 'approve-setup':
-      approveStage(p, 'setup');
-      go('intake', p);
-      break;
-    case 'resolve': {
-      const [id, value] = arg.split('|');
-      if (id && value) {
-        p.resolutions = { ...p.resolutions, [id]: value };
-        edited(p, 'resolutions');
+    case 'add-email':
+      return addEmail(p);
+    case 'email-remove':
+      m.emails = emailsOf(m).filter((x) => x.id !== arg);
+      return render();
+    case 'figma-send':
+      return void sendToFigma(p);
+    case 'figma-accept':
+    case 'figma-reject': {
+      if (!m.discovery) return;
+      const msg = t.dataset.action === 'figma-accept' ? acceptEdit(m, m.discovery, arg) : rejectEdit(m, m.discovery, arg);
+      touched();
+      toast(msg);
+      return render();
+    }
+    case 'figma-accept-all': {
+      if (!m.discovery) return;
+      const ids = openEdits(m).filter((e) => e.item.startsWith(arg) && !e.locked && !e.structure).map((e) => e.id);
+      for (const eid of ids) acceptEdit(m, m.discovery, eid);
+      touched();
+      toast(`Accepted ${ids.length} edits from Figma: back to review`);
+      return render();
+    }
+    case 'opt-remove':
+      m.optional = m.optional.filter((o) => o.id !== arg);
+      return render();
+    case 'insp':
+      m.inspiration = m.inspiration.includes(arg) ? m.inspiration.filter((x) => x !== arg) : [...m.inspiration, arg];
+      return render();
+    case 'crawl-opt':
+      m.crawlOpts = m.crawlOpts.includes(arg) ? m.crawlOpts.filter((x) => x !== arg) : [...m.crawlOpts, arg];
+      return save(state);
+    case 'start-discovery':
+      if (!intakeReady(m)) return toast('Add a brand book and a site first');
+      if (m.sample) {
+        m.crawl = m.crawl ?? 0;
+        log(m, `Crawl started · ${m.sites.length} sites`);
+        tickCrawl();
+      } else if (isServed() && !m.capture) {
+        m.crawl = 0;
+        go('discover', p);
+        return void startCapture(p);
+      } else {
+        m.crawl = 0;
+        log(m, 'Waiting for the capture');
       }
-      break;
+      touched();
+      return go('discover', p);
+    case 'capture-start':
+      return void startCapture(p);
+    case 'capture-cancel':
+      if (m.capture?.job) void fetch(`/api/capture/cancel?job=${encodeURIComponent(m.capture.job)}`, { method: 'POST' });
+      delete m.capture;
+      log(m, 'Capture cancelled');
+      clearTimeout(captureTimer);
+      touched();
+      return render();
+    case 'copy-capture':
+      return void copy(S.captureCommand(p), 'Capture command');
+    case 'use-sample': {
+      // Sample sites built from this project's own brands and sites.
+      const hexOf = (brand: string) => m.brands.find((b) => b.id === brand)?.hex ?? '#1F5FA8';
+      const sites = m.sites.map((s) => ({ ...s, pages: s.type === 'hcp' ? 38 : s.type === 'patient' ? 50 : s.type === 'support' ? 35 : 22, hex: hexOf(s.brand), font: 'Inter', radius: 6, columns: 12 }));
+      if (hasEmail(m)) for (const brand of new Set(emailsOf(m).map((x) => x.brand))) sites.push({ url: emailSite(brand), type: 'email', brand, pages: 8, hex: hexOf(brand), font: 'Inter', radius: 4, columns: 2 });
+      SAMPLES[p.id] = { client: p.client, industry: m.industry, brands: m.brands, reviewers: m.reviewers, books: m.books, sites };
+      m.sample = p.id;
+      m.discovery = sampleDiscovery(p.id);
+      m.crawl = 100;
+      log(m, 'Filled with sample data (demo)');
+      touched();
+      toast('Sample data generated — labelled as such in every report');
+      return render();
     }
-    case 'add-kind':
-      if (KINDS.includes(arg as ExtraKind)) ui.addKind = arg as ExtraKind;
-      render();
-      document.getElementById('add-url')?.focus();
-      break;
-    case 'add-focus':
-      focusAdd();
-      break;
-    case 'add-inspiration':
-      ui.addKind = 'inspiration';
-      render();
-      focusAdd();
-      break;
-    case 'add-link':
-      addLink(p);
-      break;
-    case 'src-edit':
-      ui.openSrc = ui.openSrc.includes(arg) ? ui.openSrc.filter((x) => x !== arg) : [...ui.openSrc, arg];
-      render();
-      break;
-    case 'src-remove': {
-      const x = (p.sources ?? []).find((s) => s.id === arg);
-      if (!x) break;
-      p.sources = (p.sources ?? []).filter((s) => s.id !== arg);
-      ui.openSrc = ui.openSrc.filter((id) => id !== arg);
-      toast(`Removed ${x.name}`);
-      sourcesChanged(p, x);
-      break;
+    case 'download': {
+      const x = deliverable(p, arg);
+      if (x) download(x.file, x.text, x.type);
+      return;
     }
-    case 'src-up':
-    case 'src-down':
-      // Reorder among brand sources only; inspirations keep their place.
-      moveSource(p, arg, t.dataset.action === 'src-up' ? -1 : 1);
-      break;
-    case 'src-like': {
-      const [id, like] = arg.split('|');
-      const x = (p.sources ?? []).find((s) => s.id === id);
-      if (!x || !like || !(LIKES as readonly string[]).includes(like)) break;
-      const has = (x.likes ?? []).includes(like);
-      x.likes = has ? (x.likes ?? []).filter((l) => l !== like) : [...(x.likes ?? []), like];
-      sourcesChanged(p, x);
-      break;
+    case 'download-all':
+      for (const d of S.DELIVERABLES) {
+        const x = deliverable(p, d.id);
+        if (x) download(x.file, x.text, x.type);
+      }
+      return;
+    case 'decide-group': {
+      const [id, v] = splitLast(arg);
+      if (!id || (v !== 'keep' && v !== 'merge')) return;
+      m.decisions[id] = v;
+      touched();
+      return render();
     }
-    case 'approve-intake':
-      approveStage(p, 'intake');
-      toast('Intake approved — Brand DNA drafted from your sources');
-      go('dna', p);
-      break;
-    case 'approve-dna':
-      approveStage(p, 'dna');
-      toast('Brand DNA confirmed');
-      go('color', p);
-      break;
-    case 'approve-tab': {
-      const tab = arg as FTab;
-      approveTab(p, tab);
-      const next = F_TABS.find((x) => !p.fApproved.includes(x.id));
-      toast(next ? `${F_TABS.find((x) => x.id === tab)?.label} approved` : 'Foundations approved — on to the component plan');
-      go(next ? next.id : 'components', p);
-      break;
+    case 'confirm-consolidation': {
+      if (!m.discovery || undecided(m, m.discovery).length) return toast('Decide every rarely used variant first');
+      m.consolidated = true;
+      log(m, 'Consolidation confirmed');
+      touched();
+      toast('Consolidated — the proposed system is drafted');
+      return go('system', p);
     }
-    case 'copy':
-      void copy(S.exportText[arg] ?? U.upExport[arg] ?? '', arg === 'ops' ? 'Figma ops' : arg === 'css' ? 'CSS' : arg === 'tokens' ? 'Tokens JSON' : arg === 'migration' ? 'Migration log' : 'Report');
-      break;
-    case 'start-golden': {
-      if (ui.working) break;
-      ui.working = true;
-      render();
-      const id = p.id;
-      window.setTimeout(() => {
-        ui.working = false;
-        const q = state.projects.find((x) => x.id === id);
-        if (!q) return;
-        q.planApproved = true;
-        q.updated = 'just now';
-        toast('Golden Button built — review it before the rest');
-        if (parse().p?.id === id) go('golden', q);
-        else save(state);
-      }, 1300);
-      break;
+    case 'open-comp':
+      ui.comp = arg;
+      return go('component', p);
+    case 'send': {
+      const ids = arg.split(',').filter(Boolean);
+      const k = sendForReview(m, ids);
+      if (k) {
+        log(m, `Sent ${k} item${k === 1 ? '' : 's'} for review`);
+        touched();
+        toast(`${k} item${k === 1 ? '' : 's'} ready for review`);
+      }
+      return render();
     }
-    case 'reopen-components':
-      ui.confirmReopen = true;
-      render();
-      break;
-    case 'reopen-cancel':
-      ui.confirmReopen = false;
-      render();
-      break;
-    case 'reopen-confirm': {
-      ui.confirmReopen = false;
-      const what = invalidate(p, 'componentSet');
-      toast(what ? `Reopened ${what} — review and approve again` : 'Components reopened');
-      render();
-      break;
+    case 'decide': {
+      const [id, v] = splitLast(arg);
+      if (!id) return;
+      const it = items(m).find((i) => i.id === id);
+      const text = (document.getElementById(`cm-${id}`) as HTMLInputElement | null)?.value.trim() ?? '';
+      if (v === 'no' && !text) {
+        toast('Say what needs to change');
+        document.getElementById(`cm-${id}`)?.focus();
+        return;
+      }
+      decide(m, id, v === 'ok', it?.reviewer?.name ?? 'Reviewer', text || undefined);
+      log(m, `${it?.reviewer?.name ?? 'Reviewer'} ${v === 'ok' ? 'approved' : 'requested changes to'} ${it?.name ?? id}`);
+      touched();
+      if (v === 'ok' && items(m).every((i) => statusOf(m, i.id) === 'approved')) toast(`${p.client} reached M3 Defined`);
+      return render();
     }
-    case 'approve-golden':
-      approveStage(p, 'components');
-      toast(`Button approved — the remaining components build in batches`);
-      go('docs', p);
-      break;
-    case 'doc-page':
-      ui.docPage = arg;
-      render();
-      break;
-    case 'apply-term': {
-      const from = (document.getElementById('term-from') as HTMLInputElement | null)?.value.trim() ?? '';
-      const to = (document.getElementById('term-to') as HTMLInputElement | null)?.value.trim() ?? '';
-      if (!from || !to || from.toLowerCase() === to.toLowerCase()) return toast('Enter the word to replace and its replacement');
-      const n = S.termCount(p, from);
-      p.terms = [...(p.terms ?? []), { from, to }];
-      p.approved = p.approved.filter((x) => x !== 'docs' && x !== 'handoff');
-      p.published = false;
-      render();
-      toast(n ? `“${from}” → “${to}” applied to all docs (${n} change${n === 1 ? '' : 's'})` : `No “${from}” in the docs yet — the rule applies to future pages`);
-      break;
+    case 'approve-all':
+      for (const it of items(m)) if (statusOf(m, it.id) === 'review') decide(m, it.id, true, it.reviewer?.name ?? 'Reviewer');
+      log(m, 'Recorded all pending approvals');
+      touched();
+      return render();
+    case 'revise': {
+      revise(m, arg);
+      sendForReview(m, [arg]);
+      log(m, `Revised and resent ${items(m).find((i) => i.id === arg)?.name ?? arg}`);
+      touched();
+      toast('Revised and sent back for review');
+      return render();
     }
-    case 'undo-term':
-      p.terms = (p.terms ?? []).filter((_, i) => String(i) !== arg);
-      render();
-      break;
-    case 'approve-docs':
-      approveStage(p, 'docs');
-      toast('Docs approved — ready for handoff');
-      go('handoff', p);
-      break;
-    case 'publish':
+    case 'pilot-pick':
+      m.pilot = { page: arg, built: true, checks: [], signed: false };
+      log(m, `Pilot page chosen · ${arg}`);
+      touched();
+      return render();
+    case 'pilot-reset':
+      m.pilot = undefined;
+      return render();
+    case 'pilot-check':
+      if (!m.pilot) return;
+      m.pilot.checks = m.pilot.checks.includes(arg) ? m.pilot.checks.filter((x) => x !== arg) : [...m.pilot.checks, arg];
+      return render();
+    case 'pilot-sign':
+      if (!m.pilot) return;
+      m.pilot.signed = true;
+      log(m, 'Pilot signed off');
+      touched();
+      toast('Pilot signed off');
+      return render();
+    case 'deliver':
+      m.delivered = true;
       p.published = true;
-      approveStage(p, 'handoff');
-      render();
-      toast(`${p.client} v1.0 published`);
-      break;
-    case 'play': {
-      ui.ball = !ui.ball;
-      const ball = document.querySelector<HTMLElement>('#track i');
-      if (ball) ball.style.left = ui.ball ? 'calc(100% - 32px)' : '8px';
-      break;
-    }
+      log(m, 'Deliverables handed over');
+      touched();
+      toast(`${p.client} delivered at M3 Defined`);
+      return render();
   }
-  if (isUplift(p)) upliftAction(p, t.dataset.action ?? '', arg);
 });
 
-// ---------------------------------------------------------------- new project
-/** Re-render the choose-mode screen without losing the typed client name. */
-function keepClientName(fn: () => void): void {
-  const v = (document.getElementById('new-client') as HTMLInputElement | null)?.value ?? '';
-  fn();
-  const el = document.getElementById('new-client') as HTMLInputElement | null;
-  if (el) el.value = v;
-}
-function create(): void {
-  const name = (document.getElementById('new-client') as HTMLInputElement | null)?.value.trim() ?? '';
-  if (!name) {
-    toast('Enter the client’s name');
-    document.getElementById('new-client')?.focus();
-    return;
-  }
-  const q = newProject(state, name, ui.newMode);
-  if (ui.newMode === 'uplift') {
-    go('connect', q);
-    toast(`${q.client} uplift created — connect their library`);
-  } else {
-    go('details', q);
-    toast('New project created from the DS Studio base');
-  }
-}
-
-// ---------------------------------------------------------------- uplift
+// ---------------------------------------------------------------- uplift (Phase 2 preview)
 type UP = Project & { uplift: NonNullable<Project['uplift']> };
 let scanTimer = 0;
 let applyTimer = 0;
-const BATCH_MS = 600;
-
 function upliftAction(p: UP, action: string, arg: string): void {
   const u = p.uplift;
   switch (action) {
     case 'start-scan': {
       if (ui.scanPct !== null) return;
-      const file = (document.getElementById('up-file') as HTMLInputElement | null)?.value.trim();
-      if (file) u.file = file;
       u.connected = true;
       ui.scanPct = 0;
       render();
@@ -685,13 +831,10 @@ function upliftAction(p: UP, action: string, arg: string): void {
           clearInterval(scanTimer);
           ui.scanPct = null;
           u.scanned = true;
-          p.updated = 'just now';
-          toast(`Scan complete — ${SAMPLE_SCAN.findings.length} findings in the gap report`);
           if (parse().p?.id === p.id) go('report', p);
-          else save(state);
           return;
         }
-        if (parse().p?.id === p.id && parse().route === 'connect') render();
+        if (parse().p?.id === p.id) render();
       }, 140);
       return;
     }
@@ -699,7 +842,6 @@ function upliftAction(p: UP, action: string, arg: string): void {
       const [id, to] = arg.split('|');
       if (!id || !to || u.planApproved) return;
       u.decisions = { ...u.decisions, [id]: to };
-      p.updated = 'just now';
       return render();
     }
     case 'map-reset': {
@@ -713,15 +855,13 @@ function upliftAction(p: UP, action: string, arg: string): void {
       const c = planCounts(SAMPLE_SCAN, u.decisions);
       u.planApproved = true;
       u.paused = false;
-      p.updated = 'just now';
-      toast(c.needs ? `Plan approved — ${c.needs} undecided value${c.needs === 1 ? ' stays' : 's stay'} unchanged` : 'Plan approved — applying in batches');
+      toast(c.needs ? `Plan approved — ${c.needs} undecided values stay unchanged` : 'Plan approved — applying in batches');
       go('apply', p);
       tickApply();
       return;
     }
     case 'apply-pause':
       u.paused = !u.paused;
-      toast(u.paused ? 'Paused after the current batch' : 'Resumed');
       render();
       tickApply();
       return;
@@ -729,110 +869,39 @@ function upliftAction(p: UP, action: string, arg: string): void {
       if (!u.applied) return;
       u.applied -= 1;
       u.paused = true;
-      toast(`Batch ${u.applied + 1} rolled back — paused`);
       return render();
     case 'up-publish':
       if (!progress(SAMPLE_SCAN, u.applied).finished) return;
       u.published = true;
-      p.published = true;
-      p.updated = 'just now';
       render();
       toast(`${u.duplicate} published`);
       return;
+    case 'copy':
+      void copy(U.upExport[arg] ?? '', 'Migration log');
+      return;
   }
 }
-
-/** Advances every running uplift one verified batch at a time. */
 function tickApply(): void {
   clearTimeout(applyTimer);
   const running = state.projects.filter((q): q is UP => isUplift(q) && q.uplift.planApproved && !q.uplift.paused && !progress(SAMPLE_SCAN, q.uplift.applied).finished);
   if (!running.length) return;
   applyTimer = window.setTimeout(() => {
-    for (const q of running) {
-      if (q.uplift.paused) continue;
-      q.uplift.applied += 1;
-      q.updated = 'just now';
-      if (progress(SAMPLE_SCAN, q.uplift.applied).finished) toast(`${q.client}: all batches applied and verified`);
-    }
-    const here = parse();
-    if (!here.p ? here.route === 'projects' : running.some((q) => q.id === here.p?.id) && (here.route === 'apply' || ui.drawer)) render();
+    for (const q of running) if (!q.uplift.paused) q.uplift.applied += 1;
+    if (running.some((q) => q.id === parse().p?.id)) render();
     else save(state);
     tickApply();
-  }, BATCH_MS);
+  }, 600);
 }
-// Drag a ranked source row onto another to change its trust.
-const ROW_TYPE = 'application/x-ds-source';
-let dragging: string | null = null;
-const rowAt = (e: Event) => (e.target as HTMLElement).closest<HTMLElement>('[data-drag]');
-const clearDropMarks = () => root.querySelectorAll('.dropto').forEach((el) => el.classList.remove('dropto'));
-root.addEventListener('dragstart', (e) => {
-  const row = rowAt(e);
-  if (!row || !e.dataTransfer || (e.target as HTMLElement).closest('input,button,a,label')) return;
-  dragging = row.dataset.drag ?? null;
-  e.dataTransfer.effectAllowed = 'move';
-  e.dataTransfer.setData(ROW_TYPE, dragging ?? '');
-  row.classList.add('dragging');
-});
-root.addEventListener('dragend', () => {
-  dragging = null;
-  clearDropMarks();
-  root.querySelectorAll('.dragging').forEach((el) => el.classList.remove('dragging'));
-});
-root.addEventListener('dragover', (e) => {
-  if (!dragging) return;
-  const row = rowAt(e);
-  if (!row || row.dataset.drag === dragging) return;
-  e.preventDefault();
-  clearDropMarks();
-  row.classList.add('dropto');
-});
-root.addEventListener('drop', (e) => {
-  if (!dragging) return;
-  const row = rowAt(e);
-  const p = parse().p;
-  const id = dragging;
-  dragging = null;
-  clearDropMarks();
-  if (!row || !p || !row.dataset.drag) return;
-  e.preventDefault();
-  e.stopImmediatePropagation();
-  moveSource(p, id, row.dataset.drag);
-});
-// Drop files on the "Add a source" card.
-root.addEventListener('dragover', (e) => {
-  const zone = (e.target as HTMLElement).closest<HTMLElement>('[data-drop]');
-  if (!zone || !e.dataTransfer?.types.includes('Files')) return;
-  e.preventDefault();
-  zone.classList.add('over');
-});
-root.addEventListener('dragleave', (e) => {
-  const zone = (e.target as HTMLElement).closest<HTMLElement>('[data-drop]');
-  if (zone && !zone.contains(e.relatedTarget as Node | null)) zone.classList.remove('over');
-});
-root.addEventListener('drop', (e) => {
-  const zone = (e.target as HTMLElement).closest<HTMLElement>('[data-drop]');
-  const p = parse().p;
-  if (!zone || !p) return;
-  e.preventDefault();
-  zone.classList.remove('over');
-  void addFiles(p, ui.addKind, [...(e.dataTransfer?.files ?? [])]);
-});
+
 root.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement;
-  if (e.key === 'Enter' && t.dataset.enter === 'create') {
+  const p = parse().p;
+  if (e.key === 'Enter' && t.dataset.enter) {
     e.preventDefault();
-    create();
-    return;
-  }
-  if (e.key === 'Enter' && t.dataset.enter === 'add-link') {
-    e.preventDefault();
-    const p = parse().p;
-    if (p) addLink(p);
-    return;
-  }
-  if ((e.key === 'Enter' || e.key === ' ') && t.getAttribute('role') === 'button') {
-    e.preventDefault();
-    t.click();
+    if (t.dataset.enter === 'create') return create();
+    if (p && isMvp(p) && t.dataset.enter === 'add-site') return addSite(p);
+    if (p && isMvp(p) && t.dataset.enter === 'add-opt') return addOpt(p);
+    if (p && isMvp(p) && t.dataset.enter === 'add-email') return addEmail(p);
   }
 });
 document.addEventListener('keydown', (e) => {
@@ -841,8 +910,11 @@ document.addEventListener('keydown', (e) => {
     render();
   }
 });
-window.addEventListener('hashchange', render);
 window.addEventListener('popstate', render);
+window.addEventListener('hashchange', render);
 if (!location.hash) history.replaceState(null, '', '#/projects');
 render();
+tickCrawl();
 tickApply();
+for (const q of state.projects) if (isMvp(q) && q.mvp.figma) pollFigma(q.id);
+for (const q of state.projects) if (isMvp(q) && q.mvp.capture?.state === 'running') pollCapture(q.id);

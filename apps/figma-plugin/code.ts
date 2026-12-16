@@ -23,7 +23,75 @@ type PluginOp =
   | { op: 'removeFoundationsSheet'; key: string; page: string }
   | { op: 'removeVariable'; key: string; collection: string; name: string }
   | { op: 'removeTextStyle'; key: string; name: string }
-  | { op: 'removeComponentSet'; key: string; page: string; name: string };
+  | { op: 'removeComponentSet'; key: string; page: string; name: string }
+  | ({ op: 'ensureResponsiveKit'; key: string } & KitSpec)
+  | { op: 'removeResponsiveKit'; key: string; componentsPage: string; screensPage: string }
+  | { op: 'ensureComponentTree'; key: string; page: string; name: string; description?: string; props: { name: string; values: string[] }[]; variants: TreeVariant[] };
+/**
+ * A component drawn as a small tree of auto-layout frames, text and rectangles, every color bound to a Color variable,
+ * radii to Shape and text to the text styles. Mirrors NodeSpec in apps/web/src/figma.ts.
+ */
+type Align = 'MIN' | 'CENTER' | 'MAX' | 'SPACE_BETWEEN';
+interface RadiusRef { collection: string; name: string; value: number }
+type NodeSpec =
+  | {
+      t: 'frame';
+      name?: string;
+      dir?: 'H' | 'V';
+      w?: number;
+      h?: number;
+      /** Stretch to the parent's width (auto-layout parents only). */
+      fillW?: boolean;
+      pad?: number | [number, number, number, number];
+      gap?: number;
+      main?: Align;
+      cross?: 'MIN' | 'CENTER' | 'MAX';
+      fill?: ColorRef;
+      stroke?: ColorRef & { weight: number; side?: 'bottom' | 'top' | 'left' };
+      radius?: RadiusRef;
+      children?: NodeSpec[];
+    }
+  | { t: 'text'; name?: string; text: string; style: string; fill: ColorRef; w?: number; fillW?: boolean }
+  | { t: 'rect'; name?: string; w: number; h: number; fill: ColorRef; radius?: RadiusRef; fillW?: boolean }
+  | { t: 'instance'; name?: string; page: string; set: string; variant: string; text?: string };
+type FrameSpec = Extract<NodeSpec, { t: 'frame' }>;
+interface TreeVariant { name: string; root: FrameSpec }
+/** Responsive components (one variant per layout) and the screens composed from them. Mirrors apps/web/src/figma.ts. */
+interface KitLayout {
+  name: string;
+  mode: string;
+  width: number;
+  columns: number;
+  gutter: number;
+  margin: number;
+  section: number;
+  cardsPerRow: number;
+  nav: 'full' | 'menu' | 'logo';
+  isi: 'pinned' | 'collapsed' | 'inline';
+  buttonHeight: number;
+  styles: { display: string; heading: string; body: string; legal: string };
+}
+interface KitSpec {
+  componentsPage: string;
+  screensPage: string;
+  collections: { color: string; shape: string; responsive: string };
+  hex: Record<string, string>;
+  layouts: KitLayout[];
+  brands: { name: string; mode: string }[];
+  content: { brand: string; nav: string[]; headline: string; body: string; cta: string; cards: { title: string; text: string }[]; isiTitle: string; isiText: string; footer: string };
+}
+const KIT_SETS = ['Header', 'Hero', 'Card', 'ISI', 'Footer'];
+/** Kit sets are named "Responsive / Header" etc., so they never collide with the project's own components (a "Footer", say). */
+const KIT_PREFIX = 'Responsive / ';
+const isKitSet = (n: SceneNode) => n.type === 'COMPONENT_SET' && (KIT_SETS.some((k) => n.name === KIT_PREFIX + k) || (KIT_SETS.indexOf(n.name) >= 0 && n.description === KIT_NOTES[n.name]));
+const KIT_NOTES: Record<string, string> = {
+  Header: 'Full menu on desktop, menu button on tablet and mobile, logo bar in email.',
+  Hero: 'Display type and section spacing step down by layout; the button is full width on mobile.',
+  Card: '3 across on desktop, 2 on tablet and email, 1 on mobile.',
+  ISI: 'Locked structure. Pinned tray on desktop and tablet, collapsed tray on mobile, full text in the email body.',
+  Footer: 'Legal links; email keeps unsubscribe and legal text.',
+};
+const SCREEN_PREFIX = 'DS Studio · Screen · ';
 interface VarRef { collection: string; name: string }
 type SheetSection =
   | { kind: 'ramps'; title: string; ramps: { name: string; swatches: { label: string; hex: string; variable: VarRef; pinned: boolean }[] }[] }
@@ -43,7 +111,17 @@ interface PluginVariant {
   label: { text: string; family: string; fallbackFamily: string; weight: number; size: number; lineHeight: number; fill: ColorRef };
 }
 interface PluginBatch { id: string; index: number; ops: PluginOp[] }
-interface PluginPayload { format: string; projectId: string; toVersion: number; batches: PluginBatch[]; inverse: PluginBatch[] }
+interface PluginPayload {
+  format: string;
+  projectId: string;
+  toVersion: number;
+  batches: PluginBatch[];
+  inverse: PluginBatch[];
+  /** Figma edits DS Studio has already accepted or rejected (`key=value`): an update may overwrite these. */
+  decided?: string[];
+}
+/** A difference between the file and what DS Studio last applied, made by hand in Figma. */
+interface FigmaChange { key: string; kind: 'variable' | 'textStyle' | 'component'; label: string; from: string; to: string; set?: string; variant?: string }
 
 const APPLIED_KEY = 'ds-studio:applied';
 const MAX_REMEMBERED = 20000;
@@ -101,10 +179,14 @@ class Writer {
   }
 
   resolveFont(family: string, fallback: string, weight: number): { font: FontName; substituted: boolean } {
-    const styles = WEIGHT_STYLES[weight] ?? ['Regular'];
+    // Exact weight first, then the nearest weights in the same family (Arial has no Semi Bold: use Bold).
+    const weights = [weight, ...[100, 200, 300].flatMap((d) => [weight + d, weight - d])].filter((w) => WEIGHT_STYLES[w]);
+    if (!weights.length) weights.push(400);
     for (const fam of [family, fallback, 'Inter']) {
-      for (const st of styles) {
-        if (this.fonts.some((f) => f.family === fam && f.style === st)) return { font: { family: fam, style: st }, substituted: fam !== family };
+      for (const w of weights) {
+        for (const st of WEIGHT_STYLES[w] ?? []) {
+          if (this.fonts.some((f) => f.family === fam && f.style === st)) return { font: { family: fam, style: st }, substituted: fam !== family };
+        }
       }
     }
     return { font: { family: 'Inter', style: 'Regular' }, substituted: true };
@@ -128,6 +210,7 @@ class Writer {
   /** Solid paint bound to a variable; falls back to the raw colour if the variable is missing. */
   paint(ref: ColorRef): SolidPaint {
     const base: SolidPaint = { type: 'SOLID', color: hexToRgb(ref.hex) };
+    if (!ref.name) return base; // a plain color (an accepted Figma edit that unlinked the token)
     const v = this.findVar(ref.collection, ref.name);
     if (!v) {
       this.warnings.push(`Variable ${ref.collection}/${ref.name} not found — used ${ref.hex} unbound`);
@@ -343,8 +426,389 @@ class Writer {
     set.resizeWithoutConstraints(24 + nCols * colW, 24 + nRows * rowH);
   }
 
+  // ---------------------------------------------------------------- responsive kit
+  async styledText(chars: string, style: string, fill: SolidPaint, width?: number, name?: string): Promise<TextNode> {
+    const s = this.textStyles.get(style);
+    const font = s && s.fontName ? s.fontName : this.resolveFont('Inter', 'Inter', 400).font;
+    await figma.loadFontAsync(font);
+    const t = figma.createText();
+    t.fontName = font;
+    t.characters = chars;
+    if (s) await t.setTextStyleIdAsync(s.id);
+    else this.warnings.push(`Text style ${style} not found: used ${font.family} ${font.style}`);
+    t.fills = [fill];
+    if (name) t.name = name;
+    if (width) {
+      t.textAutoResize = 'HEIGHT';
+      t.resize(width, t.height);
+    }
+    return t;
+  }
+
+  bindRadius(node: FrameLikeNode | RectangleNode, collection: string, name: string): void {
+    const v = this.findVar(collection, name);
+    for (const corner of ['topLeftRadius', 'topRightRadius', 'bottomLeftRadius', 'bottomRightRadius'] as const) node.setBoundVariable(corner, v ?? null);
+  }
+
+  async buildPiece(kind: string, c: ComponentNode, l: KitLayout, op: KitSpec): Promise<void> {
+    const P = (name: string) => this.paint({ collection: op.collections.color, name, hex: op.hex[name] ?? '#FF00FF' });
+    const inner = l.width - l.margin * 2;
+    c.name = `Layout=${l.name}`;
+    c.fills = [];
+    c.strokes = [];
+    c.itemSpacing = 0;
+    c.paddingTop = c.paddingBottom = c.paddingLeft = c.paddingRight = 0;
+    if (kind === 'Header') {
+      c.layoutMode = 'HORIZONTAL';
+      c.resize(l.width, l.nav === 'menu' ? 56 : 64);
+      c.primaryAxisSizingMode = 'FIXED';
+      c.counterAxisSizingMode = 'FIXED';
+      c.primaryAxisAlignItems = l.nav === 'logo' ? 'CENTER' : 'SPACE_BETWEEN';
+      c.counterAxisAlignItems = 'CENTER';
+      c.paddingLeft = c.paddingRight = l.margin;
+      c.fills = [P('surface/page')];
+      c.strokes = [P('border/default')];
+      c.strokeWeight = 1;
+      c.strokeAlign = 'INSIDE';
+      c.appendChild(await this.styledText(op.content.brand, l.styles.heading, P('action/primary'), undefined, 'Logo'));
+      if (l.nav === 'full') {
+        const nav = this.stack('HORIZONTAL', 24);
+        nav.name = 'Menu';
+        for (const x of op.content.nav) nav.appendChild(await this.styledText(x, l.styles.body, P('text/primary')));
+        c.appendChild(nav);
+      } else if (l.nav === 'menu') c.appendChild(await this.styledText('Menu ☰', l.styles.body, P('text/primary'), undefined, 'Menu button'));
+    } else if (kind === 'Hero') {
+      c.layoutMode = 'VERTICAL';
+      c.resize(l.width, 100);
+      c.counterAxisSizingMode = 'FIXED';
+      c.primaryAxisSizingMode = 'AUTO';
+      c.counterAxisAlignItems = 'MIN';
+      c.paddingLeft = c.paddingRight = l.margin;
+      c.paddingTop = c.paddingBottom = l.section;
+      c.itemSpacing = 16;
+      c.fills = [P('fill/accent')];
+      c.appendChild(await this.styledText(op.content.headline, l.styles.display, P('text/primary'), Math.min(inner, 720), 'Headline'));
+      c.appendChild(await this.styledText(op.content.body, l.styles.body, P('text/muted'), Math.min(inner, 560), 'Body'));
+      const b = this.stack('HORIZONTAL', 8);
+      b.name = 'Button';
+      b.primaryAxisAlignItems = 'CENTER';
+      b.paddingLeft = b.paddingRight = 20;
+      b.fills = [P('action/primary')];
+      b.appendChild(await this.styledText(op.content.cta, l.styles.heading, P('action/on-primary'), undefined, 'Label'));
+      b.resize(l.nav === 'menu' && l.width < 600 ? inner : Math.max(b.width, 120), l.buttonHeight);
+      b.primaryAxisSizingMode = l.nav === 'menu' && l.width < 600 ? 'FIXED' : 'AUTO';
+      b.counterAxisSizingMode = 'FIXED';
+      this.bindRadius(b, op.collections.shape, 'radius/control');
+      c.appendChild(b);
+    } else if (kind === 'Card') {
+      const w = Math.floor((inner - l.gutter * (l.cardsPerRow - 1)) / l.cardsPerRow);
+      c.layoutMode = 'VERTICAL';
+      c.resize(w, 100);
+      c.counterAxisSizingMode = 'FIXED';
+      c.primaryAxisSizingMode = 'AUTO';
+      c.counterAxisAlignItems = 'MIN';
+      c.paddingLeft = c.paddingRight = c.paddingTop = c.paddingBottom = 16;
+      c.itemSpacing = 8;
+      c.fills = [P('surface/page')];
+      c.strokes = [P('border/default')];
+      c.strokeWeight = 1;
+      c.strokeAlign = 'INSIDE';
+      this.bindRadius(c, op.collections.shape, 'radius/card');
+      const img = this.swatch(w - 32, l.width < 600 ? 140 : 120, P('surface/subtle'), 4);
+      img.name = 'Image';
+      c.appendChild(img);
+      const card = op.content.cards[0] ?? { title: 'Card', text: '' };
+      c.appendChild(await this.styledText(card.title, l.styles.heading, P('text/primary'), w - 32, 'Title'));
+      c.appendChild(await this.styledText(card.text, l.styles.body, P('text/muted'), w - 32, 'Text'));
+    } else if (kind === 'ISI') {
+      c.layoutMode = 'VERTICAL';
+      c.resize(l.width, 100);
+      c.counterAxisSizingMode = 'FIXED';
+      c.primaryAxisSizingMode = 'AUTO';
+      c.counterAxisAlignItems = 'MIN';
+      c.paddingLeft = c.paddingRight = l.margin;
+      c.paddingTop = c.paddingBottom = 16;
+      c.itemSpacing = 6;
+      c.fills = [P('surface/page')];
+      this.bindRadius(c, op.collections.shape, 'radius/safety');
+      const rule = this.swatch(inner, 3, P('border/safety'), 0);
+      rule.name = 'Safety rule';
+      c.appendChild(rule);
+      const head = this.stack('HORIZONTAL', 8);
+      head.name = 'Title row';
+      head.primaryAxisAlignItems = 'SPACE_BETWEEN';
+      head.appendChild(await this.styledText(op.content.isiTitle, l.styles.legal, P('text/primary'), undefined, 'Title'));
+      if (l.isi !== 'inline') head.appendChild(await this.styledText('Expand ▴', l.styles.legal, P('action/primary'), undefined, 'Expand'));
+      head.resize(inner, head.height);
+      head.primaryAxisSizingMode = 'FIXED';
+      c.appendChild(head);
+      const text = l.isi === 'collapsed' ? `${op.content.isiText.slice(0, 80)}…` : op.content.isiText;
+      c.appendChild(await this.styledText(text, l.styles.legal, P('text/primary'), inner, 'Text'));
+    } else {
+      c.layoutMode = 'VERTICAL';
+      c.resize(l.width, 100);
+      c.counterAxisSizingMode = 'FIXED';
+      c.primaryAxisSizingMode = 'AUTO';
+      c.paddingLeft = c.paddingRight = l.margin;
+      c.paddingTop = c.paddingBottom = 24;
+      c.fills = [P('surface/inverse')];
+      c.appendChild(await this.styledText(l.isi === 'inline' ? `${op.content.footer} · Unsubscribe` : op.content.footer, l.styles.legal, P('text/inverse'), inner, 'Legal'));
+    }
+  }
+
+  async ensureKit(op: KitSpec): Promise<void> {
+    const page = (await this.page(op.componentsPage)) as PageNode;
+    const screens = (await this.page(op.screensPage)) as PageNode;
+    // A projection, like the foundations sheet: redrawn on every apply.
+    for (const n of page.children.slice()) if (isKitSet(n)) n.remove(); // also unprefixed sets from older versions
+    for (const n of screens.children.slice()) if (n.name.indexOf(SCREEN_PREFIX) === 0) n.remove();
+    const sets = new Map<string, ComponentSetNode>();
+    let y = page.children.reduce((m, n) => Math.max(m, n.y + n.height), -120) + 120;
+    for (const kind of KIT_SETS) {
+      this.onDetail(`${op.componentsPage} / ${kind}: ${op.layouts.length} layouts`);
+      await tick();
+      const comps: ComponentNode[] = [];
+      for (const l of op.layouts) {
+        const c = figma.createComponent();
+        page.appendChild(c);
+        await this.buildPiece(kind, c, l, op);
+        comps.push(c);
+      }
+      const set = figma.combineAsVariants(comps, page);
+      set.name = KIT_PREFIX + kind;
+      set.description = KIT_NOTES[kind] ?? '';
+      let x = 40;
+      let h = 0;
+      for (const c of comps) {
+        c.x = x;
+        c.y = 40;
+        x += c.width + 40;
+        h = Math.max(h, c.height);
+      }
+      set.resizeWithoutConstraints(x, h + 80);
+      set.x = 0;
+      set.y = y;
+      y += set.height + 80;
+      sets.set(kind, set);
+    }
+    const variant = (kind: string, l: KitLayout) => sets.get(kind)?.children.find((n): n is ComponentNode => n.type === 'COMPONENT' && n.name === `Layout=${l.name}`);
+    const coll = (name: string) => this.collections.get(name);
+    const setMode = (f: FrameNode, collection: string, mode: string) => {
+      const c = coll(collection);
+      const m = c?.modes.find((x) => x.name === mode);
+      if (c && m) f.setExplicitVariableModeForCollection(c, m.modeId);
+    };
+    const screen = async (l: KitLayout, brand?: { name: string; mode: string }): Promise<FrameNode> => {
+      this.onDetail(`${op.screensPage}: ${brand ? brand.name : l.name}`);
+      await tick();
+      const f = figma.createFrame();
+      screens.appendChild(f);
+      f.name = SCREEN_PREFIX + (brand ? `${brand.name} · ${l.name}` : `${l.name} ${l.width}`);
+      f.layoutMode = 'VERTICAL';
+      f.resize(l.width, 100);
+      f.counterAxisSizingMode = 'FIXED';
+      f.primaryAxisSizingMode = 'AUTO';
+      f.itemSpacing = 0;
+      f.fills = [this.paint({ collection: op.collections.color, name: 'surface/page', hex: op.hex['surface/page'] ?? '#FFFFFF' })];
+      f.layoutGrids = [{ pattern: 'COLUMNS', alignment: 'STRETCH', gutterSize: l.gutter, count: l.columns, offset: l.margin, visible: true, color: { r: 0.91, g: 0.3, b: 0.24, a: 0.06 } }];
+      setMode(f, op.collections.responsive, l.mode);
+      if (brand) {
+        setMode(f, op.collections.color, brand.mode);
+        setMode(f, op.collections.shape, brand.mode);
+      }
+      const place = (kind: string, into: FrameNode | ComponentNode = f) => {
+        const v = variant(kind, l);
+        if (!v) return null;
+        const i = v.createInstance();
+        into.appendChild(i);
+        return i;
+      };
+      place('Header');
+      place('Hero');
+      const grid = this.stack('VERTICAL', l.gutter);
+      grid.name = 'Cards';
+      grid.paddingLeft = grid.paddingRight = l.margin;
+      grid.paddingTop = grid.paddingBottom = Math.round(l.section / 2);
+      let row: FrameNode | null = null;
+      for (let i = 0; i < op.content.cards.length; i++) {
+        if (i % l.cardsPerRow === 0) {
+          row = this.stack('HORIZONTAL', l.gutter);
+          row.counterAxisAlignItems = 'MIN';
+          grid.appendChild(row);
+        }
+        const inst = place('Card', row as FrameNode);
+        const card = op.content.cards[i];
+        if (inst && card && i > 0) {
+          for (const n of inst.children) {
+            if (n.type !== 'TEXT' || (n.name !== 'Title' && n.name !== 'Text')) continue;
+            await figma.loadFontAsync(n.fontName);
+            n.characters = n.name === 'Title' ? card.title : card.text;
+          }
+        }
+      }
+      f.appendChild(grid);
+      place('ISI');
+      place('Footer');
+      return f;
+    };
+    let x = 0;
+    let rowH = 0;
+    for (const l of op.layouts) {
+      const f = await screen(l);
+      f.x = x;
+      f.y = 0;
+      x += f.width + 120;
+      rowH = Math.max(rowH, f.height);
+    }
+    const small = op.layouts.find((l) => l.name === 'Mobile') ?? op.layouts[op.layouts.length - 1];
+    if (small && op.brands.length > 1) {
+      x = 0;
+      for (const b of op.brands) {
+        const f = await screen(small, b);
+        f.x = x;
+        f.y = rowH + 240;
+        x += f.width + 80;
+      }
+    }
+  }
+
+  /** Draws one tree node. Frames are auto-layout; colors, radii and text styles are bound wherever a variable exists. */
+  async buildNode(spec: NodeSpec, parent: FrameLikeNode): Promise<void> {
+    if (spec.t === 'text') {
+      const t = await this.styledText(spec.text, spec.style, this.paint(spec.fill), spec.w, spec.name);
+      parent.appendChild(t);
+      if (spec.fillW) {
+        t.textAutoResize = 'HEIGHT';
+        t.layoutSizingHorizontal = 'FILL';
+      }
+      return;
+    }
+    if (spec.t === 'rect') {
+      const r = figma.createRectangle();
+      r.name = spec.name ?? 'Shape';
+      r.resize(spec.w, spec.h);
+      r.fills = [this.paint(spec.fill)];
+      r.cornerRadius = spec.radius?.value ?? 0;
+      if (spec.radius?.name) this.bindRadius(r, spec.radius.collection, spec.radius.name);
+      parent.appendChild(r);
+      if (spec.fillW) r.layoutSizingHorizontal = 'FILL';
+      return;
+    }
+    if (spec.t === 'instance') {
+      const set = await this.findSet(spec.page, spec.set);
+      const main = set?.children.find((n): n is ComponentNode => n.type === 'COMPONENT' && n.name === spec.variant);
+      if (!main) {
+        this.warnings.push(`Component ${spec.set} / ${spec.variant} not found: drew a label instead`);
+        parent.appendChild(await this.label(spec.text ?? spec.variant, 14, 600, { type: 'SOLID', color: hexToRgb('#5C5F66') }));
+        return;
+      }
+      const inst = main.createInstance();
+      if (spec.name) inst.name = spec.name;
+      parent.appendChild(inst);
+      const label = spec.text ? inst.children.find((n): n is TextNode => n.type === 'TEXT') : undefined;
+      if (label && spec.text) {
+        await figma.loadFontAsync(label.fontName);
+        label.characters = spec.text;
+      }
+      return;
+    }
+    const f = figma.createFrame();
+    parent.appendChild(f);
+    await this.styleFrame(f, spec);
+  }
+
+  /** Applies a frame spec to a frame or a component (the variant itself), then draws its children. */
+  async styleFrame(f: FrameLikeNode, spec: FrameSpec): Promise<void> {
+    if (spec.name) f.name = spec.name;
+    f.layoutMode = spec.dir === 'H' ? 'HORIZONTAL' : 'VERTICAL';
+    const [pt, pr, pb, pl] = typeof spec.pad === 'number' ? [spec.pad, spec.pad, spec.pad, spec.pad] : (spec.pad ?? [0, 0, 0, 0]);
+    f.paddingTop = pt;
+    f.paddingRight = pr;
+    f.paddingBottom = pb;
+    f.paddingLeft = pl;
+    f.itemSpacing = spec.gap ?? 0;
+    f.primaryAxisAlignItems = spec.main ?? 'MIN';
+    f.counterAxisAlignItems = spec.cross ?? (spec.dir === 'H' ? 'CENTER' : 'MIN');
+    f.fills = spec.fill ? [this.paint(spec.fill)] : [];
+    if (spec.stroke) {
+      f.strokes = [this.paint(spec.stroke)];
+      f.strokeAlign = 'INSIDE';
+      if (spec.stroke.side) {
+        f.strokeTopWeight = spec.stroke.side === 'top' ? spec.stroke.weight : 0;
+        f.strokeBottomWeight = spec.stroke.side === 'bottom' ? spec.stroke.weight : 0;
+        f.strokeLeftWeight = spec.stroke.side === 'left' ? spec.stroke.weight : 0;
+        f.strokeRightWeight = 0;
+      } else f.strokeWeight = spec.stroke.weight;
+    } else f.strokes = [];
+    f.cornerRadius = spec.radius?.value ?? 0;
+    this.bindRadius(f, spec.radius?.collection ?? '', spec.radius?.name ?? '');
+    // Fixed size on an axis only when the spec gives one; otherwise hug the content.
+    f.resize(Math.max(1, spec.w ?? f.width), Math.max(1, spec.h ?? f.height));
+    const horizontal = spec.dir === 'H';
+    f.primaryAxisSizingMode = (horizontal ? spec.w : spec.h) !== undefined ? 'FIXED' : 'AUTO';
+    f.counterAxisSizingMode = (horizontal ? spec.h : spec.w) !== undefined ? 'FIXED' : 'AUTO';
+    for (const c of spec.children ?? []) await this.buildNode(c, f);
+    if (spec.fillW && f.type === 'FRAME') f.layoutSizingHorizontal = 'FILL';
+  }
+
+  /**
+   * Creates the set, or updates it in place: variants are matched by name and redrawn inside the same component,
+   * so instances designers have already placed stay linked. Variants no longer in the spec are removed.
+   */
+  async ensureTree(op: Extract<PluginOp, { op: 'ensureComponentTree' }>): Promise<void> {
+    const page = await this.page(op.page) as PageNode;
+    let set = page.children.find((n): n is ComponentSetNode => n.type === 'COMPONENT_SET' && n.name === op.name);
+    const wanted = new Set(op.variants.map((v) => v.name));
+    if (set) {
+      const existing = new Map<string, ComponentNode>();
+      for (const n of set.children) if (n.type === 'COMPONENT') existing.set(n.name, n);
+      for (const v of op.variants) {
+        let c = existing.get(v.name);
+        if (!c) {
+          c = figma.createComponent();
+          set.appendChild(c);
+        } else for (const ch of c.children.slice()) ch.remove();
+        await this.styleFrame(c, v.root);
+        c.name = v.name;
+      }
+      for (const [name, c] of existing) if (!wanted.has(name)) c.remove();
+    } else {
+      const made: ComponentNode[] = [];
+      for (const v of op.variants) {
+        const c = figma.createComponent();
+        page.appendChild(c);
+        await this.styleFrame(c, v.root);
+        c.name = v.name;
+        made.push(c);
+      }
+      const bottom = page.children.filter((n) => n.type === 'COMPONENT_SET').reduce((y, n) => Math.max(y, n.y + n.height), -80);
+      set = figma.combineAsVariants(made, page);
+      set.name = op.name;
+      set.x = 0;
+      set.y = bottom + 80;
+    }
+    set.description = op.description ?? '';
+    this.layoutSet(set, op.props);
+  }
+
   async apply(op: PluginOp): Promise<void> {
     switch (op.op) {
+      case 'ensureComponentTree': {
+        this.onDetail(`${op.page} / ${op.name}: ${op.variants.length} variants`);
+        await this.ensureTree(op);
+        return;
+      }
+      case 'ensureResponsiveKit': {
+        await this.ensureKit(op);
+        return;
+      }
+      case 'removeResponsiveKit': {
+        const page = await this.page(op.componentsPage, false);
+        if (page) for (const n of page.children.slice()) if (isKitSet(n)) n.remove();
+        const screens = await this.page(op.screensPage, false);
+        if (screens) for (const n of screens.children.slice()) if (n.name.indexOf(SCREEN_PREFIX) === 0) n.remove();
+        return;
+      }
       case 'ensureFoundationsSheet': {
         await this.ensureSheet(op);
         return;
@@ -487,6 +951,172 @@ class Writer {
   }
 }
 
+// ---------------------------------------------------------------- edits made by hand in Figma
+// After every apply the plugin records a baseline of what it drew: variable values and text styles on the file,
+// and for each component set the tokens, padding, gap and layer structure of every variant, on the set itself.
+// Comparing the file with that baseline later shows what designers changed by hand.
+const BASELINE_KEY = 'ds-studio:baseline';
+type Snap = Record<string, string>;
+const CORNERS = ['topLeftRadius', 'topRightRadius', 'bottomLeftRadius', 'bottomRightRadius'] as const;
+
+function varName(w: Writer, id: string): string {
+  for (const [k, v] of w.variables) {
+    if (v.id !== id) continue;
+    const coll = Array.from(w.collections.values()).find((c) => c.id === v.variableCollectionId);
+    return `${coll ? coll.name : k.split(':')[0]}/${v.name}`;
+  }
+  return '?';
+}
+function varValue(w: Writer, v: Variable, modeId: string): string {
+  const x = v.valuesByMode[modeId];
+  if (x && typeof x === 'object' && 'type' in x) return `→${varName(w, x.id)}`;
+  if (typeof x === 'number') return String(Math.round(x * 100) / 100);
+  if (x && typeof x === 'object' && 'r' in x) return rgbaToHex(x);
+  return String(x);
+}
+const paintRef = (w: Writer, p: SolidPaint | undefined): string => (!p ? 'none' : p.boundVariables?.color ? `→${varName(w, p.boundVariables.color.id)}` : rgbaToHex({ ...p.color, a: 1 }));
+function radiusRef(w: Writer, n: FrameLikeNode | RectangleNode): string {
+  const b = n.boundVariables?.[CORNERS[0]];
+  return b && !Array.isArray(b) ? `→${varName(w, b.id)}` : String(n.cornerRadius);
+}
+
+/** The current value behind a baseline key, or undefined when the variable or style is gone. */
+function currentValue(w: Writer, key: string): string | undefined {
+  if (key.startsWith('var:')) {
+    const at = key.lastIndexOf('@');
+    const path = key.slice(4, at);
+    const coll = path.slice(0, path.indexOf('/'));
+    const c = w.collections.get(coll);
+    const v = w.findVar(coll, path.slice(coll.length + 1));
+    const m = c?.modes.find((x) => x.name === key.slice(at + 1));
+    return v && m ? varValue(w, v, m.modeId) : undefined;
+  }
+  if (key.startsWith('style:')) {
+    const cut = key.lastIndexOf(':');
+    const st = w.textStyles.get(key.slice(6, cut));
+    if (!st) return undefined;
+    const field = key.slice(cut + 1);
+    return field === 'size' ? String(st.fontSize) : field === 'lineHeight' ? (st.lineHeight.unit === 'PIXELS' ? String(st.lineHeight.value) : 'auto') : `${st.fontName.family} ${st.fontName.style}`;
+  }
+  return undefined;
+}
+function foundationsSnap(w: Writer, payload: PluginPayload): Snap {
+  const snap: Snap = {};
+  for (const op of payload.batches.flatMap((b) => b.ops)) {
+    if (op.op === 'ensureVariable') for (const mode of Object.keys(op.valuesByMode)) snap[`var:${op.collection}/${op.name}@${mode}`] = '';
+    else if (op.op === 'ensureTextStyle') for (const f of ['size', 'lineHeight', 'font']) snap[`style:${op.name}:${f}`] = '';
+  }
+  for (const k of Object.keys(snap)) {
+    const v = currentValue(w, k);
+    if (v === undefined) delete snap[k];
+    else snap[k] = v;
+  }
+  return snap;
+}
+/** Every variant of a set: tokens, padding and gap per layer (by path), and the layer structure. Instances are not entered. */
+function setSnap(w: Writer, set: ComponentSetNode): { snap: Snap; names: Record<string, string> } {
+  const snap: Snap = {};
+  const names: Record<string, string> = {};
+  for (const variant of set.children) {
+    if (variant.type !== 'COMPONENT') continue;
+    const base = `comp:${set.name}|${variant.name}|`;
+    const walk = (n: SceneNode, path: string): string => {
+      names[base + path] = n.name || n.type.toLowerCase();
+      if (n.type === 'TEXT') {
+        snap[`${base}${path}|fill`] = paintRef(w, n.fills[0]);
+        return 'T';
+      }
+      if (n.type === 'RECTANGLE') {
+        snap[`${base}${path}|fill`] = paintRef(w, n.fills[0]);
+        snap[`${base}${path}|radius`] = radiusRef(w, n);
+        return 'R';
+      }
+      if (n.type === 'COMPONENT_SET') return 'S';
+      snap[`${base}${path}|fill`] = paintRef(w, n.fills[0]);
+      snap[`${base}${path}|stroke`] = n.strokes.length ? paintRef(w, n.strokes[0]) : 'none';
+      snap[`${base}${path}|radius`] = radiusRef(w, n);
+      if (n.type === 'INSTANCE') return 'I';
+      snap[`${base}${path}|padding`] = `${n.paddingTop} ${n.paddingRight} ${n.paddingBottom} ${n.paddingLeft}`;
+      snap[`${base}${path}|gap`] = String(n.itemSpacing);
+      return `F(${n.children.map((c, i) => walk(c, path ? `${path}/${i}` : String(i))).join(',')})`;
+    };
+    snap[`${base}|structure`] = walk(variant, '');
+  }
+  return { snap, names };
+}
+const setOps = (payload: PluginPayload) => payload.batches.flatMap((b) => b.ops).flatMap((op) => (op.op === 'ensureComponentTree' || op.op === 'ensureComponentSet' ? [op] : []));
+
+/** Records what is in the file now as the baseline. Keys in `keep` (undecided edits) keep their old baseline. */
+async function takeBaseline(w: Writer, payload: PluginPayload, keep: Set<string>, skippedSets: Set<string>): Promise<void> {
+  const old = JSON.parse(figma.root.getPluginData(BASELINE_KEY) || '{}') as Snap;
+  const snap = { ...old, ...foundationsSnap(w, payload) };
+  for (const k of keep) if (k in old) snap[k] = old[k] as string;
+  figma.root.setPluginData(BASELINE_KEY, JSON.stringify(snap));
+  for (const op of setOps(payload)) {
+    if (skippedSets.has(op.name)) continue;
+    const set = await w.findSet(op.page, op.name);
+    if (set) set.setPluginData(BASELINE_KEY, JSON.stringify(setSnap(w, set).snap));
+  }
+}
+
+/** Everything changed by hand since the last apply, in variables, text styles and the component sets DS Studio drew. */
+async function readChanges(w: Writer): Promise<FigmaChange[]> {
+  const out: FigmaChange[] = [];
+  const base = JSON.parse(figma.root.getPluginData(BASELINE_KEY) || '{}') as Snap;
+  for (const [key, from] of Object.entries(base)) {
+    const to = currentValue(w, key);
+    if (to === undefined || to === from) continue;
+    const isVar = key.startsWith('var:');
+    const label = isVar ? `${key.slice(4, key.lastIndexOf('@'))} · ${key.slice(key.lastIndexOf('@') + 1)}` : `${key.slice(6, key.lastIndexOf(':'))} · ${key.slice(key.lastIndexOf(':') + 1)}`;
+    out.push({ key, kind: isVar ? 'variable' : 'textStyle', label, from, to });
+  }
+  for (const page of figma.root.children) {
+    await page.loadAsync();
+    for (const set of page.children) {
+      if (set.type !== 'COMPONENT_SET') continue;
+      const raw = set.getPluginData(BASELINE_KEY);
+      if (!raw) continue;
+      const before = JSON.parse(raw) as Snap;
+      const { snap, names } = setSnap(w, set);
+      for (const [key, from] of Object.entries(before)) {
+        const to = snap[key] ?? 'removed';
+        if (to === from) continue;
+        const [, variant = '', path = '', field = ''] = key.slice(5).split('|');
+        if (field !== 'structure' && to === 'removed' && snap[`comp:${set.name}|${variant}||structure`] !== before[`comp:${set.name}|${variant}||structure`]) continue; // reported once, as a structure change
+        const layer = field === 'structure' ? 'layers' : `${path ? names[`comp:${set.name}|${variant}|${path}`] ?? path : 'frame'} ${field}`;
+        out.push({ key, kind: 'component', label: `${set.name} · ${variant} · ${layer}`, from, to, set: set.name, variant });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Before an update: edits made in Figma that DS Studio has not decided on are kept. Their variable modes,
+ * text styles and component sets are left out of the update, and stay in the change list.
+ */
+function protect(payload: PluginPayload, changes: FigmaChange[]): { batches: PluginBatch[]; open: FigmaChange[]; keep: Set<string>; skippedSets: Set<string> } {
+  const decided = new Set(payload.decided ?? []);
+  const open = changes.filter((c) => !decided.has(`${c.key}=${c.to}`));
+  const keep = new Set(open.map((c) => c.key));
+  const styles = new Set(open.filter((c) => c.kind === 'textStyle').map((c) => c.key.slice(6, c.key.lastIndexOf(':'))));
+  const skippedSets = new Set(open.flatMap((c) => (c.set ? [c.set] : [])));
+  const batches = payload.batches.map((b) => ({
+    ...b,
+    ops: b.ops.flatMap((op): PluginOp[] => {
+      if (op.op === 'ensureVariable') {
+        const modes = Object.keys(op.valuesByMode).filter((m) => !keep.has(`var:${op.collection}/${op.name}@${m}`));
+        if (modes.length === Object.keys(op.valuesByMode).length) return [op];
+        return modes.length ? [{ ...op, valuesByMode: Object.fromEntries(modes.map((m) => [m, op.valuesByMode[m] as OpValue])) }] : [];
+      }
+      if (op.op === 'ensureTextStyle' && styles.has(op.name)) return [];
+      if ((op.op === 'ensureComponentTree' || op.op === 'ensureComponentSet') && skippedSets.has(op.name)) return [];
+      return [op];
+    }),
+  }));
+  return { batches, open, keep, skippedSets };
+}
+
 function readApplied(): Set<string> {
   try {
     return new Set(JSON.parse(figma.root.getPluginData(APPLIED_KEY) || '[]') as string[]);
@@ -516,6 +1146,9 @@ function describe(op: PluginOp): string {
     case 'removeVariable': return `Remove variable ${op.collection} / ${op.name}`;
     case 'removeTextStyle': return `Remove text style ${op.name}`;
     case 'removeComponentSet': return `Remove component set ${op.page} / ${op.name}`;
+    case 'ensureResponsiveKit': return `Responsive components and screens (${op.layouts.map((l) => l.name).join(', ')})`;
+    case 'removeResponsiveKit': return `Remove responsive components and screens`;
+    case 'ensureComponentTree': return `Component set ${op.page} / ${op.name} (${op.variants.length} variants)`;
   }
 }
 
@@ -540,7 +1173,7 @@ async function runBatches(batches: PluginBatch[], label: string): Promise<void> 
       const what = describe(op);
       w.onDetail = (detail) => progress(done + skipped, batch.index + 1, detail);
       // Report before slow ops and every few fast ones, then yield so the UI repaints.
-      if (op.op === 'ensureComponentSet' || op.op === 'ensureFoundationsSheet' || op.op === 'ensureTextStyle' || (done + skipped) % 10 === 0) {
+      if (op.op === 'ensureComponentSet' || op.op === 'ensureComponentTree' || op.op === 'ensureFoundationsSheet' || op.op === 'ensureResponsiveKit' || op.op === 'ensureTextStyle' || (done + skipped) % 10 === 0) {
         progress(done + skipped, batch.index + 1, what);
         await tick();
       }
@@ -567,19 +1200,32 @@ function summarize(payload: PluginPayload): void {
   let styles = 0;
   const sets: { page: string; name: string; variants: number }[] = [];
   const sheet: string[] = [];
+  let screens = 0;
   for (const op of ops) {
     if (op.op === 'ensureFoundationsSheet') sheet.push(...op.sections.map((x) => x.title));
+    if (op.op === 'ensureResponsiveKit') {
+      for (const k of KIT_SETS) sets.push({ page: op.componentsPage, name: KIT_PREFIX + k, variants: op.layouts.length });
+      screens += op.layouts.length + (op.brands.length > 1 ? op.brands.length : 0);
+    }
     if (op.op === 'ensureVariable') vars[op.collection] = (vars[op.collection] ?? 0) + 1;
     else if (op.op === 'ensureTextStyle') styles++;
-    else if (op.op === 'ensureComponentSet') sets.push({ page: op.page, name: op.name, variants: op.variants.length });
+    else if (op.op === 'ensureComponentSet' || op.op === 'ensureComponentTree') sets.push({ page: op.page, name: op.name, variants: op.variants.length });
   }
-  figma.ui.postMessage({ type: 'summary', variables: vars, textStyles: styles, componentSets: sets, sheet });
+  figma.ui.postMessage({ type: 'summary', variables: vars, textStyles: styles, componentSets: sets, sheet, screens });
 }
 
 /** Opens the Foundations page, or the first page with a component set, and zooms to it. */
-async function reveal(payload: PluginPayload, target: 'foundations' | 'components'): Promise<boolean> {
+async function reveal(payload: PluginPayload, target: 'foundations' | 'components' | 'screens'): Promise<boolean> {
   const w = new Writer();
   for (const op of payload.batches.flatMap((b) => b.ops)) {
+    if (target === 'screens' && op.op === 'ensureResponsiveKit') {
+      const page = await w.page(op.screensPage, false);
+      const frames = page ? page.children.filter((n) => n.name.indexOf(SCREEN_PREFIX) === 0) : [];
+      if (!page || !frames.length) continue;
+      await figma.setCurrentPageAsync(page);
+      figma.viewport.scrollAndZoomIntoView(frames);
+      return true;
+    }
     if (target === 'foundations' && op.op === 'ensureFoundationsSheet') {
       const page = await w.page(op.page, false);
       const frames = page ? page.children.filter((n) => n.name.startsWith(SHEET_PREFIX)) : [];
@@ -588,7 +1234,7 @@ async function reveal(payload: PluginPayload, target: 'foundations' | 'component
       figma.viewport.scrollAndZoomIntoView(frames);
       return true;
     }
-    if (target !== 'components' || op.op !== 'ensureComponentSet') continue;
+    if (target !== 'components' || (op.op !== 'ensureComponentSet' && op.op !== 'ensureComponentTree')) continue;
     const page = await w.page(op.page, false);
     const set = await w.findSet(op.page, op.name);
     if (!page || !set) continue;
@@ -637,6 +1283,36 @@ async function verify(payload: PluginPayload): Promise<void> {
         checked++;
         if (!page || !page.children.some((n) => n.name === SHEET_PREFIX + sec.title)) mismatches.push(`missing frame “${SHEET_PREFIX + sec.title}” on ${op.page}`);
       }
+    } else if (op.op === 'ensureResponsiveKit') {
+      for (const k of KIT_SETS) {
+        const set = await w.findSet(op.componentsPage, KIT_PREFIX + k);
+        checked++;
+        if (!set) mismatches.push(`missing component set ${op.componentsPage} / ${KIT_PREFIX + k}`);
+        else if (set.children.length !== op.layouts.length) mismatches.push(`${k}: ${set.children.length} layouts ≠ ${op.layouts.length}`);
+      }
+      const page = await w.page(op.screensPage, false);
+      const want = op.layouts.length + (op.brands.length > 1 ? op.brands.length : 0);
+      const got = page ? page.children.filter((n) => n.name.indexOf(SCREEN_PREFIX) === 0).length : 0;
+      checked++;
+      if (got !== want) mismatches.push(`${op.screensPage}: ${got} screens ≠ ${want}`);
+    } else if (op.op === 'ensureComponentTree') {
+      const set = await w.findSet(op.page, op.name);
+      checked++;
+      if (!set) {
+        mismatches.push(`missing component set ${op.page} / ${op.name}`);
+        continue;
+      }
+      for (const v of op.variants) {
+        const c = set.children.find((n): n is ComponentNode => n.type === 'COMPONENT' && n.name === v.name);
+        checked++;
+        if (!c) mismatches.push(`${op.name}: missing variant ${v.name}`);
+        else if (v.root.fill) {
+          const target = w.findVar(v.root.fill.collection, v.root.fill.name);
+          const p = c.fills[0];
+          if (!p || (target && p.boundVariables?.color?.id !== target.id)) mismatches.push(`${op.name} ${v.name}: fill is not ${v.root.fill.name}`);
+        }
+      }
+      if (set.children.length !== op.variants.length) mismatches.push(`${op.name}: ${set.children.length} variants ≠ ${op.variants.length}`);
     } else if (op.op === 'ensureComponentSet') {
       const set = await w.findSet(op.page, op.name);
       checked++;
@@ -672,22 +1348,42 @@ async function verify(payload: PluginPayload): Promise<void> {
 }
 
 let lastPayload: PluginPayload | null = null;
+// The file remembers which DS Studio project it is paired with, so reopening the plugin picks up updates.
+const PAIR_KEY = 'ds-studio:pair';
+figma.ui.postMessage({ type: 'file', name: figma.root.name, pair: figma.root.getPluginData(PAIR_KEY) });
 
-figma.ui.onmessage = async (msg: { type: string; payload?: PluginPayload }) => {
+figma.ui.onmessage = async (msg: { type: string; payload?: PluginPayload; pair?: string }) => {
   try {
+    if (msg.type === 'pair') {
+      figma.root.setPluginData(PAIR_KEY, msg.pair ?? '');
+      return;
+    }
     if (msg.type === 'load' && msg.payload) {
       if (msg.payload.format !== 'ds-studio/ops@1') throw new Error(`Unsupported format ${msg.payload.format}`);
       lastPayload = msg.payload;
       figma.ui.postMessage({ type: 'loaded', projectId: msg.payload.projectId, version: msg.payload.toVersion, ops: msg.payload.batches.reduce((n, b) => n + b.ops.length, 0) });
     } else if (msg.type === 'apply' && lastPayload) {
-      await runBatches(lastPayload.batches, 'Apply');
-      await verify(lastPayload);
+      const w = new Writer();
+      await w.load();
+      const guard = protect(lastPayload, await readChanges(w));
+      if (guard.open.length) figma.ui.postMessage({ type: 'protected', changes: guard.open });
+      await runBatches(guard.batches, 'Apply');
+      const after = new Writer();
+      await after.load();
+      await takeBaseline(after, lastPayload, guard.keep, guard.skippedSets);
+      figma.ui.postMessage({ type: 'changes', changes: await readChanges(after) });
+      await verify({ ...lastPayload, batches: guard.batches });
       summarize(lastPayload);
       if (await reveal(lastPayload, 'foundations')) figma.ui.postMessage({ type: 'revealed', target: 'foundations' });
       else if (await reveal(lastPayload, 'components')) figma.ui.postMessage({ type: 'revealed', target: 'components' });
     } else if (msg.type === 'reveal' && lastPayload) {
-      const target = (msg as { target?: string }).target === 'foundations' ? 'foundations' : 'components';
+      const t = (msg as { target?: string }).target;
+      const target = t === 'foundations' ? 'foundations' : t === 'screens' ? 'screens' : 'components';
       if (!(await reveal(lastPayload, target))) figma.notify(`DS Studio: nothing to show on the ${target} page yet — Apply first`);
+    } else if (msg.type === 'check') {
+      const w = new Writer();
+      await w.load();
+      figma.ui.postMessage({ type: 'changes', changes: await readChanges(w) });
     } else if (msg.type === 'verify' && lastPayload) {
       await verify(lastPayload);
     } else if (msg.type === 'undo' && lastPayload) {

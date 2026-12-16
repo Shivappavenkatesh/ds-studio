@@ -1,117 +1,101 @@
 /**
- * App state: an agency workspace with several client projects. Each project carries its
- * brand inputs (the same shape the engine's intake takes) plus the designer's approvals.
- * Editing something owned by an approved stage reopens that stage and everything after it,
- * mirroring the model-level stage locks.
+ * App state: an agency workspace with several pharma client projects. Each project runs the
+ * Phase 1 MVP journey (mvp.ts). The Uplift flow stays as a Phase 2 preview on one hidden sample.
  */
 
-import type { ChannelId, ComponentSetId } from '#model';
-import { PRESETS, type PlayState } from '../../playground/src/presets.ts';
-import { newUplift, progress, upliftResume, SAMPLE_SCAN, UP_STEPS, type UpliftState } from './uplift.ts';
+import { newUplift, SAMPLE_SCAN, type UpliftState } from './uplift.ts';
+import { groups, log, newMvp, sampleDiscovery, sampleState, sendForReview, decide, items, candidates, PILOT_CHECKS, type Brand, type MvpState, type Reviewer } from './mvp.ts';
 
-export type Stage = 'setup' | 'intake' | 'dna' | 'foundations' | 'components' | 'docs' | 'handoff';
-export type FTab = 'color' | 'type' | 'space' | 'shape' | 'motion';
-export type UpRoute = 'connect' | 'report' | 'plan' | 'apply' | 'verify';
-export type Route = 'projects' | 'new' | 'details' | 'channels' | 'intake' | 'dna' | FTab | 'components' | 'golden' | 'docs' | 'handoff' | UpRoute;
+/** Kept for the Uplift screens: 'build' is the MVP journey. */
 export type Mode = 'build' | 'uplift';
+export type UpRoute = 'connect' | 'report' | 'plan' | 'apply' | 'verify';
 export const UP_ROUTES: UpRoute[] = ['connect', 'report', 'plan', 'apply', 'verify'];
-export type Voice = 'friendly' | 'neutral' | 'technical';
 
-export const STAGES: { id: Stage; label: string; route: Route }[] = [
-  { id: 'setup', label: 'Setup', route: 'details' },
-  { id: 'intake', label: 'Intake', route: 'intake' },
-  { id: 'dna', label: 'Brand DNA', route: 'dna' },
-  { id: 'foundations', label: 'Foundations', route: 'color' },
-  { id: 'components', label: 'Components', route: 'components' },
-  { id: 'docs', label: 'Docs', route: 'docs' },
-  { id: 'handoff', label: 'Handoff', route: 'handoff' },
-];
-export const F_TABS: { id: FTab; label: string; icon: string }[] = [
-  { id: 'color', label: 'Color', icon: 'droplet' },
-  { id: 'type', label: 'Type', icon: 'type' },
-  { id: 'space', label: 'Space', icon: 'grid' },
-  { id: 'shape', label: 'Shape', icon: 'box' },
-  { id: 'motion', label: 'Motion', icon: 'refresh' },
-];
-
-export const ROUTE_STAGE: Record<Route, Stage | null> = {
-  projects: null,
-  new: null,
-  connect: null,
-  report: null,
-  plan: null,
-  apply: null,
-  verify: null,
-  details: 'setup',
-  channels: 'setup',
-  intake: 'intake',
-  dna: 'dna',
-  color: 'foundations',
-  type: 'foundations',
-  space: 'foundations',
-  shape: 'foundations',
-  motion: 'foundations',
-  components: 'components',
-  golden: 'components',
-  docs: 'docs',
-  handoff: 'handoff',
-};
-
-export interface Project extends PlayState {
+export interface Project {
   id: string;
-  /** Build new (default) or Uplift an existing system. */
-  mode?: Mode;
-  /** Uplift progress; present when mode is 'uplift'. */
-  uplift?: UpliftState;
-  base: 'ds' | 'house';
-  approved: Stage[];
-  fApproved: FTab[];
-  published: boolean;
+  client: string;
+  project: string;
+  mode: Mode;
   updated: string;
-  /** Component set for the plan (Starter · Product · Enterprise). */
-  componentSet?: ComponentSetId;
-  /** Plan accepted → golden review unlocked. Golden approval approves the Components stage. */
-  planApproved?: boolean;
-  /** Docs voice; omitted = derived from the Brand DNA personality. */
-  voice?: Voice;
-  /** Terminology changes applied to every doc page, in order. */
-  terms?: { from: string; to: string }[];
+  /** Header color: the corporate brand. */
+  colors: { primary: string };
+  published?: boolean;
+  mvp?: MvpState;
+  uplift?: UpliftState;
+  /** Phase 2 previews are not listed on the dashboard. */
+  hidden?: boolean;
 }
-
 export interface AppState {
   projects: Project[];
   currentId: string | null;
 }
 
-const STORE_KEY = 'ds-studio-web-v1';
-const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
+const STORE_KEY = 'ds-studio-web-v2';
 
-function fromPreset(key: string, id: string): Project {
-  return { ...clone(PRESETS[key] as PlayState), id, base: key === 'acme' ? 'house' : 'ds', approved: [], fApproved: [], published: false, updated: 'today' };
+export type MP = Project & { mvp: MvpState };
+export const isUplift = (p: Project): p is Project & { uplift: UpliftState } => p.mode === 'uplift' && !!p.uplift;
+export const isMvp = (p: Project): p is MP => p.mode === 'build' && !!p.mvp;
+
+function sampleProject(key: string, id: string, client: string): MP {
+  const m = sampleState(key);
+  return { id, client, project: 'Enterprise design system', mode: 'build', updated: 'today', colors: { primary: m.brands[0]?.hex ?? '#5B4BDB' }, mvp: m };
+}
+
+/** Moves a sample along the journey, the way its team would have. */
+function advance(p: MP, to: 'discover' | 'consolidate' | 'approve' | 'delivered'): void {
+  const m = p.mvp;
+  const key = m.sample ?? '';
+  if (to === 'discover') {
+    m.crawl = 65;
+    log(m, `Crawl started · ${m.sites.length} sites`, '09:12');
+    return;
+  }
+  m.discovery = sampleDiscovery(key);
+  log(m, `Discovery finished · ${m.discovery?.pages.length ?? 0} pages`, '09:40');
+  if (to === 'consolidate' || !m.discovery) return;
+  m.consolidated = true;
+  for (const g of groups(m.discovery)) if (g.decide) m.decisions[g.id] = g.kind === 'button' ? 'keep' : 'merge';
+  log(m, 'Consolidation confirmed', '10:05');
+  const all = items(m);
+  sendForReview(m, all.map((i) => i.id));
+  log(m, `Sent ${all.length} items for review`, '10:30');
+  if (to === 'approve') {
+    // Most reviewers have answered; a few items still wait, one came back with changes.
+    all.forEach((it, i) => {
+      if (i % 4 !== 1) decide(m, it.id, true, it.reviewer?.name ?? 'Reviewer');
+    });
+    const rej = all.find((it) => it.area === 'brands' && m.status[it.id] === 'review');
+    if (rej) decide(m, rej.id, false, rej.reviewer?.name ?? 'Brand lead', 'Primary reads too dark next to the brand book’s web palette. Use the lighter tint for buttons.');
+    return;
+  }
+  for (const it of all) decide(m, it.id, true, it.reviewer?.name ?? 'Reviewer');
+  const pick = candidates(m.discovery)[0];
+  m.pilot = { page: pick?.page.url ?? '', built: true, checks: PILOT_CHECKS.map((c) => c.id), signed: true };
+  m.delivered = true;
+  p.published = true;
+  log(m, 'Pilot signed off · deliverables handed over', '16:20');
 }
 
 export function seed(): AppState {
-  const acme = fromPreset('acme', 'acme');
-  acme.approved = ['setup', 'intake', 'dna'];
-  acme.fApproved = ['type', 'space'];
-  const north = fromPreset('northwind', 'northwind');
-  north.approved = ['setup'];
-  const lumen = fromPreset('lumen', 'lumen');
-  lumen.approved = ['setup'];
-  return { projects: [acme, north, lumen, upliftSample()], currentId: null };
+  const acme = sampleProject('acme', 'acme', 'Acme Health');
+  advance(acme, 'discover');
+  acme.updated = '2 min ago';
+  const north = sampleProject('northwind', 'northwind', 'Northwind Therapeutics');
+  advance(north, 'consolidate');
+  north.updated = '1 h ago';
+  const lumen = sampleProject('lumen', 'lumen', 'Lumen Biosciences');
+  advance(lumen, 'approve');
+  lumen.updated = 'yesterday';
+  const kestrel = sampleProject('kestrel', 'kestrel', 'Kestrel Labs');
+  advance(kestrel, 'delivered');
+  kestrel.updated = 'last week';
+  return { projects: [acme, north, lumen, kestrel, upliftSample()], currentId: null };
 }
 
-/** The sample Uplift project: Northwind's App v4 library, scanned and waiting on the gap report. */
+/** Phase 2 preview: Northwind's existing Figma library, scanned and waiting on the gap report. */
 export function upliftSample(): Project {
-  const p = fromPreset('northwind', 'northwind-uplift');
-  p.project = 'App v4 uplift';
-  p.mode = 'uplift';
-  p.uplift = { ...newUplift(SAMPLE_SCAN.file), connected: true, scanned: true };
-  p.updated = '4 min ago';
-  return p;
+  return { id: 'northwind-uplift', client: 'Northwind Therapeutics', project: 'Library uplift (Phase 2 preview)', mode: 'uplift', updated: '4 min ago', colors: { primary: '#0E5A8A' }, uplift: { ...newUplift(SAMPLE_SCAN.file), connected: true, scanned: true }, hidden: true };
 }
-
-export const isUplift = (p: Project): p is Project & { uplift: UpliftState } => p.mode === 'uplift' && !!p.uplift;
 
 export function load(): AppState {
   try {
@@ -119,7 +103,6 @@ export function load(): AppState {
     if (raw) {
       const s = JSON.parse(raw) as AppState;
       if (Array.isArray(s.projects) && s.projects.length) {
-        // Workspaces saved before Uplift existed get the sample Uplift project too.
         if (!s.projects.some((p) => p.mode === 'uplift')) s.projects.push(upliftSample());
         return s;
       }
@@ -134,100 +117,23 @@ export function save(s: AppState): void {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(s));
   } catch {
-    /* ignore */
+    /* ignore: a large capture can exceed the storage quota; the session keeps working */
   }
 }
 
-export function newProject(s: AppState, client = 'New client', mode: Mode = 'build'): Project {
-  const p = fromPreset('acme', `p${Date.now().toString(36)}`);
-  p.client = client.trim() || 'New client';
-  p.project = mode === 'uplift' ? 'Library uplift' : 'Design system 1.0';
-  p.summary = 'Describe the brand in one sentence.';
-  p.base = 'ds';
-  p.mode = mode;
-  p.updated = 'just now';
-  if (mode === 'uplift') p.uplift = newUplift(`${p.client} — main library`);
+export function reset(): AppState {
+  try {
+    localStorage.removeItem(STORE_KEY);
+  } catch {
+    /* ignore */
+  }
+  return seed();
+}
+
+export function newProject(s: AppState, client: string, industry: string, brands: Brand[], reviewers: Reviewer[]): MP {
+  const m = newMvp(brands, reviewers, industry);
+  const p: MP = { id: `p${Date.now().toString(36)}`, client: client.trim() || 'New client', project: 'Enterprise design system', mode: 'build', updated: 'just now', colors: { primary: brands[0]?.hex ?? '#5B4BDB' }, mvp: m };
+  log(m, 'Project created');
   s.projects.unshift(p);
   return p;
 }
-
-const idx = (st: Stage) => STAGES.findIndex((x) => x.id === st);
-
-export function canVisit(p: Project, st: Stage): boolean {
-  if (st === 'setup') return true;
-  const prev = STAGES[idx(st) - 1];
-  return prev ? p.approved.includes(prev.id) : true;
-}
-
-/** Which stage (and foundations tab) owns an input key. */
-export function ownerOf(key: string): { stage: Stage; tab?: FTab } {
-  if (key === 'channels' || key === 'primary' || key === 'client' || key === 'project' || key === 'base') return { stage: 'setup' };
-  if (key.startsWith('colors.') || key === 'webPrimary' || key === 'sources' || key === 'siteUrl' || key === 'bookFile' || key === 'fonts.display' || key === 'fonts.ui' || key.startsWith('resolutions')) return { stage: 'intake' };
-  if (key === 'summary' || key.startsWith('personality.') || key === 'fonts.displayLicense' || key === 'fonts.displayMin' || key === 'fonts.email') return { stage: 'dna' };
-  if (key === 'typeRatio' || key === 'typeBase') return { stage: 'foundations', tab: 'type' };
-  if (key === 'componentSet') return { stage: 'components' };
-  if (key === 'voice' || key === 'terms') return { stage: 'docs' };
-  return { stage: 'foundations', tab: 'color' };
-}
-
-/** Reopens the owning stage and everything after it. Returns the label of what was reopened, if anything. */
-export function invalidate(p: Project, key: string): string | null {
-  const { stage, tab } = ownerOf(key);
-  const before = p.approved.length + p.fApproved.length + (p.planApproved ? 1 : 0) + (p.published ? 1 : 0);
-  if (stage === 'foundations' && tab) {
-    p.fApproved = p.fApproved.filter((t) => t !== tab);
-    p.approved = p.approved.filter((s) => idx(s) < idx('foundations'));
-  } else {
-    // Setup edits keep setup itself approved (it is a form, not a review), later stages reopen.
-    const from = stage === 'setup' ? idx('intake') : idx(stage);
-    p.approved = p.approved.filter((s) => idx(s) < from);
-    if (from <= idx('foundations')) p.fApproved = [];
-  }
-  if (idx(stage) <= idx('components')) p.planApproved = false;
-  p.published = false;
-  p.updated = 'just now';
-  const after = p.approved.length + p.fApproved.length + (p.planApproved ? 1 : 0);
-  if (after === before) return null;
-  return stage === 'foundations' ? `Foundations · ${tab}` : (STAGES.find((s) => s.id === stage)?.label ?? stage);
-}
-
-export function approveStage(p: Project, st: Stage): void {
-  if (!p.approved.includes(st)) p.approved.push(st);
-  p.updated = 'just now';
-}
-
-export function approveTab(p: Project, t: FTab): void {
-  if (!p.fApproved.includes(t)) p.fApproved.push(t);
-  if (F_TABS.every((x) => p.fApproved.includes(x.id))) approveStage(p, 'foundations');
-}
-
-export function stageProgress(p: Project): { done: number; total: number; label: string } {
-  if (isUplift(p)) {
-    const u = p.uplift;
-    const at = upliftResume(u);
-    const pr = progress(SAMPLE_SCAN, u.applied);
-    const done = [u.scanned, u.planApproved, u.planApproved, pr.finished, u.published].filter(Boolean).length;
-    const label = u.published ? 'Published' : at === 'apply' && u.applied ? `Applying · ${pr.pct}%` : (UP_STEPS.find((x) => x.id === at)?.label ?? at);
-    return { done, total: UP_STEPS.length, label };
-  }
-  const live = STAGES;
-  const done = live.filter((s) => p.approved.includes(s.id)).length + (p.published ? 1 : 0) - (p.approved.includes('handoff') ? 1 : 0);
-  const next = live.find((s) => !p.approved.includes(s.id) && !(s.id === 'handoff' && p.published));
-  return { done: Math.min(done, live.length), total: live.length, label: p.published ? 'Published v1.0' : next ? `${next.label}` : 'Ready to publish' };
-}
-
-export const CHANNEL_META: Record<string, { label: string; icon: string; desc: string; group: 'PRODUCT UI' | 'MARKETING' | 'PHYSICAL'; ready: boolean }> = {
-  web: { label: 'Web app', icon: 'monitor', desc: 'rem units · breakpoints · density modes', group: 'PRODUCT UI', ready: true },
-  ios: { label: 'iOS app', icon: 'smartphone', desc: 'Dynamic Type · 44pt targets', group: 'PRODUCT UI', ready: true },
-  android: { label: 'Android app', icon: 'tablet', desc: 'sp/dp units · 48dp targets', group: 'PRODUCT UI', ready: true },
-  desktop: { label: 'Desktop app', icon: 'monitor', desc: 'Pointer-first · dense tables', group: 'PRODUCT UI', ready: true },
-  website: { label: 'Marketing website', icon: 'globe', desc: 'Larger display type · hero/CTA', group: 'MARKETING', ready: true },
-  email: { label: 'Email', icon: 'mail', desc: 'Email-safe fonts · capped headlines', group: 'MARKETING', ready: true },
-  icva: { label: 'iCVA', icon: 'tablet', desc: 'Interactive visual aids on iPad', group: 'MARKETING', ready: false },
-  social: { label: 'Social & ads', icon: 'megaphone', desc: 'Social/ad size templates', group: 'MARKETING', ready: false },
-  presentations: { label: 'Presentations', icon: 'presentation', desc: 'Slide masters · chart palette', group: 'MARKETING', ready: false },
-  print: { label: 'Print', icon: 'printer', desc: 'CMYK equivalents · pt scale', group: 'PHYSICAL', ready: false },
-  signage: { label: 'Signage & kiosk', icon: 'frame', desc: 'Large-type scale · high contrast', group: 'PHYSICAL', ready: false },
-};
-
-export const channelLabel = (c: ChannelId | string): string => CHANNEL_META[c]?.label ?? c;

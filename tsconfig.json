@@ -16,6 +16,6 @@
     "resolveJsonModule": true,
     "types": ["node"]
   },
-  "include": ["packages/**/*.ts", "apps/cli/**/*.ts", "apps/figma-plugin/test/*.ts", "apps/web/test/*.ts", "apps/web/src/uplift.ts"],
+  "include": ["packages/**/*.ts", "apps/cli/**/*.ts", "apps/figma-plugin/test/*.ts", "apps/web/test/*.ts", "apps/web/src/uplift.ts", "apps/web/src/discovery.ts", "apps/web/src/mvp.ts", "apps/web/src/figma.ts", "apps/web/src/figmaComponents.ts", "apps/web/src/figmaEdits.ts"],
   "exclude": ["node_modules", "out"]
 }

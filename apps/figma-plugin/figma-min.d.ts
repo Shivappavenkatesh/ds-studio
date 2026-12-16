@@ -68,6 +68,7 @@ interface TextNode extends BaseSceneNode {
   lineHeight: { unit: 'PIXELS' | 'PERCENT'; value: number } | { unit: 'AUTO' };
   fills: SolidPaint[];
   textAutoResize: 'NONE' | 'WIDTH_AND_HEIGHT' | 'HEIGHT' | 'TRUNCATE';
+  layoutSizingHorizontal: 'FIXED' | 'HUG' | 'FILL';
   resize(width: number, height: number): void;
   setTextStyleIdAsync(styleId: string): Promise<void>;
 }
@@ -88,14 +89,22 @@ interface FrameLikeNode extends BaseSceneNode {
   strokes: SolidPaint[];
   strokeWeight: number;
   strokeAlign: 'INSIDE' | 'OUTSIDE' | 'CENTER';
+  strokeTopWeight: number;
+  strokeBottomWeight: number;
+  strokeLeftWeight: number;
+  strokeRightWeight: number;
+  layoutSizingHorizontal: 'FIXED' | 'HUG' | 'FILL';
   cornerRadius: number;
   readonly children: ReadonlyArray<SceneNode>;
   readonly boundVariables?: Record<string, VariableAlias | VariableAlias[] | undefined>;
+  layoutGrids: { pattern: 'COLUMNS'; alignment: 'STRETCH'; gutterSize: number; count: number; offset: number; visible: boolean; color: RGBA }[];
   appendChild(child: SceneNode): void;
   resize(width: number, height: number): void;
   resizeWithoutConstraints(width: number, height: number): void;
   setBoundVariable(field: 'topLeftRadius' | 'topRightRadius' | 'bottomLeftRadius' | 'bottomRightRadius' | 'width' | 'height', variable: Variable | null): void;
   setExplicitVariableModeForCollection(collection: VariableCollection, modeId: string): void;
+  getPluginData(key: string): string;
+  setPluginData(key: string, value: string): void;
 }
 
 interface FrameNode extends FrameLikeNode {
@@ -108,16 +117,22 @@ interface RectangleNode extends BaseSceneNode {
   strokeWeight: number;
   strokeAlign: 'INSIDE' | 'OUTSIDE' | 'CENTER';
   cornerRadius: number;
+  layoutSizingHorizontal: 'FIXED' | 'HUG' | 'FILL';
+  readonly boundVariables?: Record<string, VariableAlias | VariableAlias[] | undefined>;
   resize(width: number, height: number): void;
   setBoundVariable(field: 'topLeftRadius' | 'topRightRadius' | 'bottomLeftRadius' | 'bottomRightRadius' | 'width' | 'height', variable: Variable | null): void;
 }
 interface ComponentNode extends FrameLikeNode {
   readonly type: 'COMPONENT';
+  createInstance(): InstanceNode;
+}
+interface InstanceNode extends FrameLikeNode {
+  readonly type: 'INSTANCE';
 }
 interface ComponentSetNode extends FrameLikeNode {
   readonly type: 'COMPONENT_SET';
 }
-type SceneNode = ComponentNode | ComponentSetNode | TextNode | FrameNode | RectangleNode;
+type SceneNode = ComponentNode | ComponentSetNode | InstanceNode | TextNode | FrameNode | RectangleNode;
 
 interface PageNode {
   readonly id: string;
@@ -129,7 +144,7 @@ interface PageNode {
 }
 
 interface PluginAPI {
-  readonly root: { readonly children: ReadonlyArray<PageNode>; getPluginData(key: string): string; setPluginData(key: string, value: string): void };
+  readonly root: { readonly name: string; readonly children: ReadonlyArray<PageNode>; getPluginData(key: string): string; setPluginData(key: string, value: string): void };
   readonly ui: { postMessage(msg: unknown): void; onmessage: ((msg: any) => void) | undefined };
   readonly variables: {
     getLocalVariableCollectionsAsync(): Promise<VariableCollection[]>;

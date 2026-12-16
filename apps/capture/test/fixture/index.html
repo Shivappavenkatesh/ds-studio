@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Fixture HCP · Home</title>
+<style>
+body{margin:0;font:14px/22px Arial,sans-serif;color:#1C2430}
+header{display:flex;justify-content:space-between;padding:16px 24px;background:#FFFFFF;border-bottom:1px solid #DDDDDD}
+.wrap{display:grid;grid-template-columns:repeat(12,1fr);gap:24px;padding:24px;width:1100px}
+h1{font-size:32px;line-height:40px;grid-column:span 12}
+.btn{display:inline-block;padding:10px 18px;border-radius:6px;background:#6B2C91;color:#fff;text-decoration:none}
+.btn.ghost{background:transparent;border:2px solid #6B2C91;color:#6B2C91}
+.btn.ae{background:#C8102E}
+.card{grid-column:span 4;border:1px solid #DDDDDD;border-radius:8px;padding:16px}
+.isi{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:3px solid #1C2430;font-size:11px;padding:8px 24px}
+.gate{position:fixed;inset:0;background:rgba(0,0,0,.6);display:grid;place-items:center}
+.gate div{background:#fff;padding:24px;border-radius:8px}
+footer{background:#1C2430;color:#fff;padding:24px;margin-bottom:80px}
+</style></head><body>
+<div class="gate" id="gate"><div><p>This site is intended for US healthcare professionals.</p><button id="yes" onclick="sessionStorage.hcp=1;document.getElementById('gate').remove()">I am a healthcare professional</button></div></div>
+<script>if(sessionStorage.hcp)document.getElementById('gate').remove()</script>
+<header><b>Fixture</b><nav><a href="/efficacy">Efficacy</a> <a href="/safety">Safety</a> <a href="/brochure.pdf">PI (PDF)</a> <a href="https://example.org/">Elsewhere</a></nav></header>
+<main class="wrap"><h1>Treatment for adults</h1>
+<div class="card"><h3>Proven efficacy</h3><img alt="" width="40" height="40" style="background:#eee"><a class="btn" href="/efficacy">See the data</a></div>
+<div class="card"><h3>Dosing</h3><a class="btn ghost" href="/safety">Download PI</a></div>
+<div class="card"><h3>Report</h3><a class="btn ae" href="/safety">Report an adverse event</a></div>
+<input type="email" placeholder="Email" style="grid-column:span 4;padding:8px;border:1px solid #8A96A8;border-radius:4px">
+</main>
+<footer>Footer links</footer>
+<section class="isi" id="isi"><b>IMPORTANT SAFETY INFORMATION</b><p>Sample safety text for the fixture.</p></section>
+</body></html>

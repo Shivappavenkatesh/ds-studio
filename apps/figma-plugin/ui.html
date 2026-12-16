@@ -21,13 +21,28 @@
   #log { height:180px; overflow:auto; font:12px/17px ui-monospace, Menlo, monospace; white-space:pre-wrap; }
   .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
   input[type=file] { width:100%; }
+  input[type=text] { flex:1; min-width:0; border:1px solid var(--figma-color-border,#D4D5DA); border-radius:8px; padding:8px; font:13px Inter, system-ui; background:transparent; color:inherit; }
+  #code { font:600 15px ui-monospace, Menlo, monospace; letter-spacing:2px; text-transform:uppercase; }
 </style>
 </head>
 <body>
   <h1><span class="mark">◆</span> DS Studio</h1>
-  <p class="sub">Applies an approved design system version to this file. Load the <code>ops.json</code> from the CLI, or paste ops copied from DS Studio → Handoff (or the Playground). Creates variables, text styles and component sets.</p>
+  <p class="sub">Builds an approved design system in this file: variables with brand and layout modes, text styles, components and responsive screens.</p>
 
   <div class="card">
+    <b style="font-size:12px">Get it from DS Studio</b>
+    <div class="sub" style="margin:4px 0 8px">In DS Studio, click <i>Send to Figma</i> (on the Components or Deliver step) and enter the code it shows. You only do this once per file: later sends arrive here as updates.</div>
+    <div class="row"><input id="code" type="text" maxlength="6" placeholder="CODE" autocomplete="off" /><button id="pull" class="primary" style="flex:0 0 auto">Get library</button></div>
+    <div id="link" class="sub" style="margin-top:8px" hidden></div>
+    <div id="update" hidden style="margin-top:8px;padding:10px;border-radius:8px;background:var(--figma-color-bg-brand-tertiary,#EEF0FF)">
+      <div id="updateText" style="font-weight:600"></div>
+      <div class="row" style="margin-top:6px"><button id="applyUpdate" class="primary" style="flex:0 0 auto">Apply update</button><label class="sub" style="display:flex;gap:6px;align-items:center"><input id="auto" type="checkbox" /> Apply updates automatically</label></div>
+    </div>
+    <details style="margin-top:8px"><summary class="sub" style="cursor:pointer">DS Studio address</summary><input id="server" type="text" value="http://localhost:5173" style="width:100%;margin-top:6px" /></details>
+  </div>
+
+  <div class="card">
+    <b style="font-size:12px">Or load a file</b>
     <input id="file" type="file" accept="application/json" />
     <textarea id="paste" rows="3" placeholder="…or paste ops copied from DS Studio → Handoff" style="width:100%;margin-top:8px;font:12px ui-monospace,Menlo,monospace;border:1px solid var(--figma-color-border,#D4D5DA);border-radius:8px;padding:8px;background:transparent;color:inherit"></textarea>
     <button id="loadPaste" class="secondary" style="width:100%;margin-top:6px">Load pasted ops</button>
@@ -48,15 +63,86 @@
   <div class="card" id="summary" hidden>
     <b style="font-size:12px">What’s in this file now</b>
     <div id="summaryBody" class="sub" style="margin-top:6px"></div>
-    <div class="row" style="margin-top:8px"><button id="revealF" class="secondary" style="flex:1" hidden>Show foundations</button><button id="reveal" class="secondary" style="flex:1" hidden>Show components</button></div>
+    <div class="row" style="margin-top:8px"><button id="revealF" class="secondary" style="flex:1" hidden>Foundations</button><button id="reveal" class="secondary" style="flex:1" hidden>Components</button><button id="revealS" class="secondary" style="flex:1" hidden>Responsive</button></div>
   </div>
 
+  <div class="card" id="edits">
+    <div class="row" style="justify-content:space-between;align-items:center"><b>Edits made in Figma</b><button id="check" class="secondary" style="flex:0 0 auto">Check for changes</button></div>
+    <div id="editsBody" class="sub" style="margin-top:6px">Edit variables, text styles or DS Studio's components here, then check: changes go to DS Studio for review. Until they are accepted or rejected there, updates leave them alone.</div>
+  </div>
   <div class="card"><div id="log"></div></div>
 
 <script>
   const $ = (id) => document.getElementById(id);
   const log = (msg, cls) => { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = msg; $('log').prepend(d); };
   const post = (type, payload) => parent.postMessage({ pluginMessage: { type, payload } }, '*');
+  // Pairing: the library comes from DS Studio by code; the result goes back so the app can show it.
+  let paired = null, fileName = '', lastResult = null;
+  const server = () => $('server').value.replace(/\/+$/, '');
+  // Pulls the latest library for the code. With apply, applies it straight away (an update to a paired file).
+  let applyAfterLoad = false, watchTimer = 0;
+  const pull = async (code, apply) => {
+    $('pull').disabled = true; $('applyUpdate').disabled = true;
+    try {
+      const res = await fetch(`${server()}/api/figma/pull?code=${encodeURIComponent(code)}`);
+      if (!res.ok) throw new Error(res.status === 404 ? 'No library for that code. Send it again from DS Studio.' : `DS Studio answered ${res.status}`);
+      const data = await res.json();
+      paired = { code, project: data.project, rev: data.rev || 1 };
+      parent.postMessage({ pluginMessage: { type: 'pair', pair: JSON.stringify({ code, server: server(), project: data.project }) } }, '*');
+      log(`Received ${data.project} (update ${paired.rev}) from DS Studio`, 'ok');
+      $('update').hidden = true;
+      showLink();
+      applyAfterLoad = apply;
+      post('load', data.payload);
+      watch();
+    } catch (err) {
+      log(String(err.message || err).includes('fetch') ? `Could not reach DS Studio at ${server()}. Is it running (npm run web:serve)?` : String(err.message || err), 'bad');
+    } finally { $('pull').disabled = false; $('applyUpdate').disabled = false; }
+  };
+  $('pull').onclick = () => {
+    const code = $('code').value.trim().toUpperCase();
+    if (code.length < 4) { log('Enter the code DS Studio shows', 'bad'); return; }
+    pull(code, false);
+  };
+  const showLink = () => {
+    if (!paired) return;
+    $('link').hidden = false;
+    $('link').innerHTML = `Linked to <b>${esc(paired.project || 'DS Studio')}</b> · code ${esc(paired.code)}${paired.rev ? ` · update ${paired.rev}` : ''}`;
+  };
+  // While the plugin is open, check for a newer send from DS Studio every few seconds.
+  const watch = () => {
+    clearTimeout(watchTimer);
+    if (!paired) return;
+    watchTimer = setTimeout(async () => {
+      try {
+        const res = await fetch(`${server()}/api/figma/status?code=${encodeURIComponent(paired.code)}`);
+        if (res.ok) {
+          const st = await res.json();
+          if (paired.rev && st.rev > paired.rev) {
+            if ($('auto').checked) { log(`Update ${st.rev} from DS Studio: applying`, 'ok'); return pull(paired.code, true); }
+            $('updateText').textContent = `Update ${st.rev} from DS Studio is ready`;
+            $('update').hidden = false;
+          }
+        }
+      } catch { /* DS Studio not running right now */ }
+      watch();
+    }, 4000);
+  };
+  $('applyUpdate').onclick = () => paired && pull(paired.code, true);
+  $('check').onclick = () => post('check');
+  // Edits found in the file go to DS Studio, where they are accepted or rejected.
+  const sendChanges = async (changes) => {
+    if (!paired) return;
+    try {
+      await fetch(`${server()}/api/figma/changes?code=${encodeURIComponent(paired.code)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ file: fileName, changes }) });
+      if (changes.length) log(`Sent ${changes.length} edit${changes.length === 1 ? '' : 's'} to DS Studio for review`, 'ok');
+    } catch { log('Could not send the edits to DS Studio', 'warn'); }
+  };
+  const report = async (body) => {
+    if (!paired) return;
+    try { await fetch(`${server()}/api/figma/report?code=${encodeURIComponent(paired.code)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ file: fileName, rev: paired.rev, ...body }) }); }
+    catch { log('Could not report the result back to DS Studio', 'warn'); }
+  };
 
   $('file').addEventListener('change', async (e) => {
     const f = e.target.files[0]; if (!f) return;
@@ -72,15 +158,40 @@
   $('undo').onclick = () => { $('status').textContent = 'Reverting…'; $('summary').hidden = true; post('undo'); };
   $('reveal').onclick = () => parent.postMessage({ pluginMessage: { type: 'reveal', target: 'components' } }, '*');
   $('revealF').onclick = () => parent.postMessage({ pluginMessage: { type: 'reveal', target: 'foundations' } }, '*');
+  $('revealS').onclick = () => parent.postMessage({ pluginMessage: { type: 'reveal', target: 'screens' } }, '*');
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
   onmessage = ({ data }) => {
     const m = data.pluginMessage; if (!m) return;
+    if (m.type === 'file') {
+      fileName = m.name;
+      // Reopened in a paired file: show the link and look for updates sent while the plugin was closed.
+      try {
+        const pr = m.pair ? JSON.parse(m.pair) : null;
+        if (pr && pr.code) {
+          if (pr.server) $('server').value = pr.server;
+          $('code').value = pr.code;
+          paired = { code: pr.code, project: pr.project, rev: 0 };
+          showLink();
+          fetch(`${server()}/api/figma/status?code=${encodeURIComponent(pr.code)}`).then((r) => r.ok ? r.json() : null).then((st) => {
+            if (!st) return;
+            const applied = st.report ? st.report.rev || 0 : 0;
+            paired.rev = applied || st.rev;
+            showLink();
+            if (st.rev > applied) { $('updateText').textContent = `Update ${st.rev} from DS Studio is ready`; $('update').hidden = false; }
+            post('check');
+            watch();
+          }).catch(() => {});
+        }
+      } catch { /* not paired */ }
+      return;
+    }
     if (m.type === 'loaded') {
       $('meta').textContent = `${m.projectId} · version ${m.version} · ${m.ops} operations`;
       ['apply','verify','undo'].forEach((id) => $(id).disabled = false);
       $('summary').hidden = true;
       log(`Loaded ${m.ops} ops for ${m.projectId} v${m.version}`);
+      if (applyAfterLoad) { applyAfterLoad = false; $('status').textContent = 'Applying…'; post('apply'); }
     } else if (m.type === 'progress') {
       $('bar').style.width = Math.round((m.done / Math.max(1, m.total)) * 100) + '%';
       $('status').textContent = `${m.label}: ${m.done} of ${m.total} operations · batch ${m.batch} of ${m.batches}`;
@@ -92,9 +203,11 @@
       log(`${m.label} done — ${m.done} applied, ${m.skipped} skipped`, m.failed.length ? 'bad' : 'ok');
       m.failed.forEach((f) => log(`✕ ${f.key}: ${f.error}`, 'bad'));
       m.warnings.forEach((w) => log(`! ${w}`, 'warn'));
+      lastResult = m;
     } else if (m.type === 'verify') {
       log(m.mismatches.length ? `Verify: ${m.mismatches.length} mismatches of ${m.checked} checks` : `Verify: ${m.checked} checks · 0 mismatches`, m.mismatches.length ? 'bad' : 'ok');
       m.mismatches.slice(0, 50).forEach((x) => log('  ' + x, 'bad'));
+      if (lastResult && lastResult.label === 'Apply') { report({ done: lastResult.done, skipped: lastResult.skipped, failed: lastResult.failed.length, warnings: lastResult.warnings.length, checked: m.checked, mismatches: m.mismatches.length }); lastResult = null; }
     } else if (m.type === 'summary') {
       const cols = Object.entries(m.variables).map(([c, n]) => `${esc(c)} ${n}`).join(' · ');
       const total = Object.values(m.variables).reduce((a, b) => a + b, 0);
@@ -106,10 +219,20 @@
           ? `<div style="margin-top:4px"><b>${m.componentSets.length} component sets</b> on their own pages (see the Pages list):` + m.componentSets.map((x) => `<br>· ${esc(x.page)} → ${esc(x.name)} (${x.variants} variants)`).join('') + `</div>`
           : `<div style="margin-top:4px">No component sets in these ops. Variables and styles don’t appear on the canvas — that’s expected. Copy ops again from DS Studio → Handoff after approving Components to get them.</div>`,
       ];
+      if (m.screens) lines.push(`<div style="margin-top:4px"><b>${m.screens} responsive screens</b> on <i>Responsive layouts</i>: one per layout, then one per brand.</div>`);
       $('summaryBody').innerHTML = lines.join('');
+      $('revealS').hidden = !m.screens;
       $('reveal').hidden = !m.componentSets.length;
       $('revealF').hidden = !(m.sheet && m.sheet.length);
       $('summary').hidden = false;
+    } else if (m.type === 'changes') {
+      const show = (v) => esc(String(v).replace(/^→/, '→ '));
+      $('editsBody').innerHTML = m.changes.length
+        ? `<div>${m.changes.length} edit${m.changes.length === 1 ? '' : 's'} since DS Studio last applied${paired ? ', sent for review' : ' (pair with DS Studio to send them for review)'}:</div>` + m.changes.slice(0, 40).map((c) => `<div style="margin-top:4px">· ${esc(c.label)}: <s>${show(c.from)}</s> → <b>${show(c.to)}</b></div>`).join('') + (m.changes.length > 40 ? `<div>…and ${m.changes.length - 40} more</div>` : '')
+        : 'No edits since DS Studio last applied.';
+      sendChanges(m.changes);
+    } else if (m.type === 'protected') {
+      log(`Kept ${m.changes.length} edit${m.changes.length === 1 ? '' : 's'} made in Figma: DS Studio has not decided on ${m.changes.length === 1 ? 'it' : 'them'} yet, so this update leaves ${m.changes.length === 1 ? 'it' : 'them'} alone`, 'warn');
     } else if (m.type === 'revealed') {
       log(m.target === 'foundations' ? 'Opened the Foundations page' : 'Opened the Components page and zoomed to the Button set', 'ok');
     } else if (m.type === 'error') {

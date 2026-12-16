@@ -1,0 +1,448 @@
+/**
+ * The client's approved system as a Figma library, in the DS Studio plugin's op format
+ * ("ds-studio/ops@1", see apps/figma-plugin/code.ts). Pure, no DOM.
+ *
+ * Library layout:
+ *   Primitives   1 mode        core ramps + a short ramp per brand (hidden from pickers)
+ *   Color        brand modes   semantic colors; each brand mode aliases its own primitives
+ *   Shape        brand modes   control and card radius
+ *   Scales       1 mode        space and motion
+ *   Responsive   layout modes  Desktop / Tablet / Mobile (+ Email): type sizes, grid, section spacing
+ *   Text styles  "<Layout>/<Step>", e.g. Mobile/Heading 1 (email styles use Arial)
+ *   Foundations page   specimen bound to the variables and styles
+ *   Components page    Button set (+ Email button), a set per proposed core component (figmaComponents.ts),
+ *                      and Header, Hero, Card, ISI, Footer with a Layout variant each
+ *   Components / Pharma  a set per proposed pharma component (ISI, safety, references, HCP gate, clinical data)
+ *   Responsive layouts page   one screen per layout built from those components, and one per brand
+ */
+
+import { RAMP_STEPS, colorPlan, components, coreTheme, layoutsOf, motionPlan, ramp, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState } from './mvp.ts';
+import { BUTTON_VARIANT, componentTree, fingerprint, type FrameSpec, type NodeSpec, type TreeVariantList } from './figmaComponents.ts';
+import type { Discovery } from './discovery.ts';
+
+type Val = { hex: string } | { number: number } | { alias: { collection: string; name: string } };
+interface Ref {
+  collection: string;
+  name: string;
+  hex: string;
+}
+interface VariantSpec {
+  name: string;
+  height: number;
+  paddingX: number;
+  gap: number;
+  radius: { collection: string; name: string; value: number };
+  fill: Ref | null;
+  stroke: (Ref & { weight: number }) | null;
+  label: { text: string; family: string; fallbackFamily: string; weight: number; size: number; lineHeight: number; fill: Ref };
+}
+type SheetSection =
+  | { kind: 'ramps'; title: string; ramps: { name: string; swatches: { label: string; hex: string; variable: { collection: string; name: string }; pinned: boolean }[] }[] }
+  | { kind: 'semantic'; title: string; collection: string; modes: string[]; tokens: { name: string; variable: { collection: string; name: string }; hex: Record<string, string> }[] }
+  | { kind: 'type'; title: string; styles: { style: string; sample: string; meta: string }[] }
+  | { kind: 'scale'; title: string; shape: 'bar' | 'radius'; items: { label: string; value: number; variable: { collection: string; name: string } }[] };
+export interface KitLayout {
+  name: string;
+  mode: string;
+  width: number;
+  columns: number;
+  gutter: number;
+  margin: number;
+  section: number;
+  cardsPerRow: number;
+  nav: 'full' | 'menu' | 'logo';
+  isi: 'pinned' | 'collapsed' | 'inline';
+  buttonHeight: number;
+  styles: { display: string; heading: string; body: string; legal: string };
+}
+export type FigmaOp =
+  | { op: 'ensureCollection'; key: string; name: string; modes: string[] }
+  | { op: 'ensureVariable'; key: string; collection: string; name: string; type: 'COLOR' | 'FLOAT'; valuesByMode: Record<string, Val>; scopes: string[]; description?: string }
+  | { op: 'ensureTextStyle'; key: string; name: string; family: string; fallbackFamily: string; weight: number; size: number; lineHeight: number; tracking: number; description?: string }
+  | { op: 'ensurePage'; key: string; name: string }
+  | { op: 'ensureComponentSet'; key: string; page: string; name: string; description?: string; props: { name: string; values: string[] }[]; variants: VariantSpec[] }
+  | { op: 'ensureFoundationsSheet'; key: string; page: string; sections: SheetSection[] }
+  | {
+      op: 'ensureResponsiveKit';
+      key: string;
+      componentsPage: string;
+      screensPage: string;
+      collections: { color: string; shape: string; responsive: string };
+      /** Corporate hex for every semantic color used, so the drawing still reads if a variable is missing. */
+      hex: Record<string, string>;
+      layouts: KitLayout[];
+      brands: { name: string; mode: string }[];
+      content: { brand: string; nav: string[]; headline: string; body: string; cta: string; cards: { title: string; text: string }[]; isiTitle: string; isiText: string; footer: string };
+    }
+  | { op: 'removeFoundationsSheet'; key: string; page: string }
+  | { op: 'removeResponsiveKit'; key: string; componentsPage: string; screensPage: string }
+  | { op: 'removeVariable'; key: string; collection: string; name: string }
+  | { op: 'removeTextStyle'; key: string; name: string }
+  | { op: 'removeComponentSet'; key: string; page: string; name: string }
+  | { op: 'ensureComponentTree'; key: string; page: string; name: string; description?: string; props: { name: string; values: string[] }[]; variants: TreeVariantList };
+type NoKey<T> = T extends unknown ? Omit<T, 'key'> : never;
+export interface FigmaPayload {
+  format: 'ds-studio/ops@1';
+  projectId: string;
+  fromVersion: number | null;
+  toVersion: number;
+  batches: { id: string; index: number; ops: FigmaOp[] }[];
+  inverse: { id: string; index: number; ops: FigmaOp[] }[];
+  summary: { creates: number; updates: number; removes: number; total: number };
+  /** Each proposed component, the Figma set that holds it, and a fingerprint of what was drawn. Ignored by the plugin. */
+  components: { id: string; set: string; fp: string }[];
+  /** Figma edits the team accepted or rejected (`key=value`): the plugin may overwrite them. Others it leaves alone. */
+  decided: string[];
+}
+
+export const COLL = { primitives: 'Primitives', color: 'Color', shape: 'Shape', scales: 'Scales', responsive: 'Responsive' } as const;
+export const PAGES = { foundations: 'Foundations', components: 'Components', pharma: 'Components / Pharma', email: 'Components / Email', screens: 'Responsive layouts' } as const;
+
+const styleName = (token: string) => token.split('.').map((w) => w[0]?.toUpperCase() + w.slice(1)).join(' '); // heading.1 → Heading 1
+const varSlug = (token: string) => token.replace(/\./g, '-'); // body.large → body-large
+const p = (collection: string, name: string) => ({ alias: { collection, name } });
+
+/** What the library will contain, for the Deliver screen. */
+export interface LibrarySummary {
+  variables: Record<string, number>;
+  modes: Record<string, string[]>;
+  textStyles: number;
+  componentSets: string[];
+  pages: string[];
+  ops: number;
+}
+
+export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, version = 1): FigmaPayload {
+  const cp = colorPlan(d, m.brands[0]?.hex, m.edits);
+  const TYPE_STEPS = typeSteps(m.edits);
+  const SPACE_STEPS = spaceSteps(m.edits);
+  const MOTION_PLAN = motionPlan(m.edits);
+  const core = coreTheme(d, m.brands[0]?.hex, m.edits);
+  const ts = themes(m, d);
+  const baseRadius = ts[0]?.radius ?? core.radius; // the first mode is what Figma shows by default
+  const layouts = layoutsOf(m);
+  const brandModes = ts.map((t) => t.brand.name);
+  const layoutModes = layouts.map((l) => l.label);
+  const font = core.heading;
+  const ops: NoKey<FigmaOp>[] = [];
+  const hexOf: Record<string, string> = {};
+
+  // ---- collections
+  ops.push({ op: 'ensureCollection', name: COLL.primitives, modes: ['Value'] });
+  ops.push({ op: 'ensureCollection', name: COLL.color, modes: brandModes });
+  ops.push({ op: 'ensureCollection', name: COLL.shape, modes: brandModes });
+  ops.push({ op: 'ensureCollection', name: COLL.scales, modes: ['Value'] });
+  ops.push({ op: 'ensureCollection', name: COLL.responsive, modes: layoutModes });
+
+  // ---- primitives: core ramps, then 50/600/700 for each brand
+  const prim = (name: string, hex: string, description: string) => {
+    hexOf[`P:${name}`] = hex;
+    ops.push({ op: 'ensureVariable', collection: COLL.primitives, name, type: 'COLOR', valuesByMode: { Value: { hex } }, scopes: [], description });
+  };
+  prim('base/white', '#FFFFFF', 'White');
+  for (const r of cp.ramps) r.steps.forEach((h, i) => prim(`${r.id}/${RAMP_STEPS[i]}`, h, h === r.base ? 'Brand color (pinned)' : 'Generated'));
+  const brandSteps = [50, 600, 700];
+  for (const t of ts) {
+    const steps = ramp(t.primary);
+    for (const s of brandSteps) prim(`brand/${t.brand.id}/${s}`, steps[RAMP_STEPS.indexOf(s)] as string, s === 600 ? `${t.brand.name} primary` : `${t.brand.name}`);
+  }
+
+  // ---- semantic colors, one mode per brand
+  const corp = ts[0]?.brand.id;
+  const brandAlias = (step: number, coreName: string) => Object.fromEntries(ts.map((t) => [t.brand.name, t.brand.id === corp ? p(COLL.primitives, `${coreName}`) : p(COLL.primitives, `brand/${t.brand.id}/${step}`)]));
+  const same = (name: string) => Object.fromEntries(brandModes.map((b) => [b, p(COLL.primitives, name)]));
+  const SEM: { name: string; values: Record<string, Val>; scopes: string[]; description?: string }[] = [
+    { name: 'action/primary', values: brandAlias(600, 'primary/600'), scopes: ['FRAME_FILL', 'SHAPE_FILL', 'STROKE_COLOR', 'TEXT_FILL'] },
+    { name: 'action/primary-hover', values: brandAlias(700, 'primary/700'), scopes: ['FRAME_FILL', 'SHAPE_FILL', 'STROKE_COLOR', 'TEXT_FILL'] },
+    { name: 'action/on-primary', values: same('base/white'), scopes: ['TEXT_FILL'] },
+    { name: 'action/secondary', values: same('secondary/600'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
+    { name: 'action/danger', values: same('danger/600'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
+    { name: 'action/danger-hover', values: same('danger/700'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
+    { name: 'text/primary', values: same('neutral/900'), scopes: ['TEXT_FILL'] },
+    { name: 'text/muted', values: same('neutral/600'), scopes: ['TEXT_FILL'] },
+    { name: 'text/inverse', values: same('base/white'), scopes: ['TEXT_FILL'] },
+    { name: 'text/disabled', values: same('neutral/400'), scopes: ['TEXT_FILL'] },
+    { name: 'surface/page', values: same('base/white'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
+    { name: 'surface/subtle', values: same('neutral/50'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
+    { name: 'surface/inverse', values: same('neutral/900'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
+    { name: 'fill/accent', values: brandAlias(50, 'primary/50'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
+    { name: 'control/disabled', values: same('neutral/100'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
+    { name: 'border/default', values: same('neutral/200'), scopes: ['STROKE_COLOR'] },
+    { name: 'border/safety', values: same('neutral/900'), scopes: ['STROKE_COLOR', 'FRAME_FILL', 'SHAPE_FILL'], description: 'ISI and boxed warnings. Locked: the same in every brand.' },
+    { name: 'status/warning', values: same('warning/600'), scopes: ['FRAME_FILL', 'SHAPE_FILL', 'TEXT_FILL'] },
+    { name: 'status/success', values: same('success/600'), scopes: ['FRAME_FILL', 'SHAPE_FILL', 'TEXT_FILL'] },
+  ];
+  const resolve = (v: Val): string => ('hex' in v ? v.hex : 'alias' in v ? (hexOf[`P:${v.alias.name}`] ?? '#FF00FF') : '#FF00FF');
+  for (const s of SEM) {
+    ops.push({ op: 'ensureVariable', collection: COLL.color, name: s.name, type: 'COLOR', valuesByMode: s.values, scopes: s.scopes, ...(s.description ? { description: s.description } : {}) });
+    hexOf[s.name] = resolve(s.values[brandModes[0] as string] as Val);
+  }
+  const ref = (name: string): Ref => ({ collection: COLL.color, name, hex: hexOf[name] ?? '#FF00FF' });
+
+  // ---- shape (per brand) and scales
+  ops.push({ op: 'ensureVariable', collection: COLL.shape, name: 'radius/control', type: 'FLOAT', valuesByMode: Object.fromEntries(ts.map((t) => [t.brand.name, { number: t.radius }])), scopes: ['CORNER_RADIUS'], description: 'Buttons, inputs, tabs' });
+  ops.push({ op: 'ensureVariable', collection: COLL.shape, name: 'radius/card', type: 'FLOAT', valuesByMode: Object.fromEntries(ts.map((t) => [t.brand.name, { number: 8 }])), scopes: ['CORNER_RADIUS'] });
+  ops.push({ op: 'ensureVariable', collection: COLL.shape, name: 'radius/safety', type: 'FLOAT', valuesByMode: Object.fromEntries(ts.map((t) => [t.brand.name, { number: 0 }])), scopes: ['CORNER_RADIUS'], description: 'Locked: ISI and safety blocks stay square in every brand.' });
+  SPACE_STEPS.forEach((px, i) => ops.push({ op: 'ensureVariable', collection: COLL.scales, name: `space/${i + 1}`, type: 'FLOAT', valuesByMode: { Value: { number: px } }, scopes: ['GAP', 'WIDTH_HEIGHT'] }));
+  for (const x of MOTION_PLAN) ops.push({ op: 'ensureVariable', collection: COLL.scales, name: x.token.replace('.', '/'), type: 'FLOAT', valuesByMode: { Value: { number: x.ms } }, scopes: [], description: x.use });
+
+  // ---- responsive: one mode per layout
+  const per = (f: (l: Layout) => number) => Object.fromEntries(layouts.map((l) => [l.label, { number: f(l) }]));
+  for (const t of TYPE_STEPS) {
+    ops.push({ op: 'ensureVariable', collection: COLL.responsive, name: `font-size/${varSlug(t.token)}`, type: 'FLOAT', valuesByMode: per((l) => t.by[l.id][0]), scopes: ['FONT_SIZE'] });
+    ops.push({ op: 'ensureVariable', collection: COLL.responsive, name: `line-height/${varSlug(t.token)}`, type: 'FLOAT', valuesByMode: per((l) => t.by[l.id][1]), scopes: ['LINE_HEIGHT'] });
+  }
+  ops.push({ op: 'ensureVariable', collection: COLL.responsive, name: 'layout/columns', type: 'FLOAT', valuesByMode: per((l) => l.columns), scopes: [] });
+  ops.push({ op: 'ensureVariable', collection: COLL.responsive, name: 'layout/gutter', type: 'FLOAT', valuesByMode: per((l) => l.gutter), scopes: ['GAP'] });
+  ops.push({ op: 'ensureVariable', collection: COLL.responsive, name: 'layout/margin', type: 'FLOAT', valuesByMode: per((l) => l.margin), scopes: ['GAP'] });
+  ops.push({ op: 'ensureVariable', collection: COLL.responsive, name: 'layout/max-width', type: 'FLOAT', valuesByMode: per((l) => l.maxWidth), scopes: ['WIDTH_HEIGHT'] });
+  ops.push({ op: 'ensureVariable', collection: COLL.responsive, name: 'layout/section', type: 'FLOAT', valuesByMode: per((l) => l.section), scopes: ['GAP'] });
+
+  // ---- text styles: one set per layout
+  for (const l of layouts) {
+    for (const t of TYPE_STEPS) {
+      const [size, lh] = t.by[l.id];
+      ops.push({ op: 'ensureTextStyle', name: `${l.label}/${styleName(t.token)}`, family: l.id === 'email' ? 'Arial' : font, fallbackFamily: l.id === 'email' ? 'Arial' : 'Inter', weight: t.weight === 'Semi Bold' ? 600 : 400, size, lineHeight: lh, tracking: 0, description: l.id === 'email' ? 'Email: web fonts fall back to Arial in Outlook and Gmail' : `${l.label} · ${l.note}` });
+    }
+  }
+
+  // ---- pages
+  for (const name of [PAGES.foundations, PAGES.components, PAGES.screens]) ops.push({ op: 'ensurePage', name });
+
+  // ---- foundations specimen
+  const sections: SheetSection[] = [
+    { kind: 'ramps', title: 'Color · core ramps', ramps: cp.ramps.map((r) => ({ name: r.name, swatches: r.steps.map((h, i) => ({ label: String(RAMP_STEPS[i]), hex: h, variable: { collection: COLL.primitives, name: `${r.id}/${RAMP_STEPS[i]}` }, pinned: h === r.base })) })) },
+    { kind: 'ramps', title: 'Color · brands', ramps: ts.map((t) => ({ name: t.brand.name, swatches: brandSteps.map((s) => ({ label: String(s), hex: hexOf[`P:brand/${t.brand.id}/${s}`] ?? '', variable: { collection: COLL.primitives, name: `brand/${t.brand.id}/${s}` }, pinned: s === 600 })) })) },
+    { kind: 'semantic', title: 'Color · semantic, by brand', collection: COLL.color, modes: brandModes, tokens: SEM.map((s) => ({ name: s.name, variable: { collection: COLL.color, name: s.name }, hex: Object.fromEntries(brandModes.map((b) => [b, resolve(s.values[b] as Val)])) })) },
+    ...layouts.map((l): SheetSection => ({ kind: 'type', title: `Type · ${l.label}`, styles: TYPE_STEPS.map((t) => ({ style: `${l.label}/${styleName(t.token)}`, sample: t.token === 'legal' ? 'Important Safety Information' : t.by[l.id][0] >= 24 ? 'Care, simplified' : 'Talk to your doctor about treatment', meta: `${l.label}/${styleName(t.token)} · ${t.by[l.id][0]}/${t.by[l.id][1]}${l.id === 'email' ? ' · Arial' : ''}` })) })),
+    { kind: 'scale', title: 'Spacing', shape: 'bar', items: SPACE_STEPS.map((px, i) => ({ label: `space/${i + 1} · ${px}`, value: px, variable: { collection: COLL.scales, name: `space/${i + 1}` } })) },
+    { kind: 'scale', title: 'Radius', shape: 'radius', items: [['radius/control', baseRadius], ['radius/card', 8], ['radius/safety', 0]].map(([n, v]) => ({ label: `${n} · ${v}`, value: v as number, variable: { collection: COLL.shape, name: n as string } })) },
+  ];
+  ops.push({ op: 'ensureFoundationsSheet', page: PAGES.foundations, sections });
+
+  // ---- buttons
+  type V = 'Primary' | 'Secondary' | 'Tertiary' | 'Danger';
+  type St = 'Default' | 'Hover' | 'Disabled';
+  // The project's button components decide which Variant values exist (a merged-away button drops out).
+  const comps = components(m, d);
+  const found = new Set(comps.filter((c) => c.kind === 'button').map((c) => BUTTON_VARIANT[c.role]).filter((v): v is V => !!v));
+  const buttonValues = (['Primary', 'Secondary', 'Tertiary', 'Danger'] as V[]).filter((v) => !found.size || found.has(v));
+  const variants: VariantSpec[] = [];
+  for (const size of ['M', 'L'] as const) {
+    for (const v of buttonValues) {
+      for (const st of ['Default', 'Hover', 'Disabled'] as St[]) {
+        const dis = st === 'Disabled';
+        const hov = st === 'Hover';
+        const fill = v === 'Primary' ? ref(dis ? 'control/disabled' : hov ? 'action/primary-hover' : 'action/primary') : v === 'Danger' ? ref(dis ? 'control/disabled' : hov ? 'action/danger-hover' : 'action/danger') : v === 'Secondary' ? ref(hov ? 'fill/accent' : 'surface/page') : null;
+        const stroke = v === 'Secondary' ? { ...ref(dis ? 'border/default' : hov ? 'action/primary-hover' : 'action/primary'), weight: 1 } : null;
+        const labelFill = dis ? ref('text/disabled') : v === 'Primary' || v === 'Danger' ? ref('action/on-primary') : ref(hov ? 'action/primary-hover' : 'action/primary');
+        variants.push({
+          name: `Variant=${v}, State=${st}, Size=${size}`,
+          height: size === 'M' ? 40 : 48,
+          paddingX: v === 'Tertiary' ? 8 : size === 'M' ? 20 : 24,
+          gap: 8,
+          radius: { collection: COLL.shape, name: 'radius/control', value: baseRadius },
+          fill,
+          stroke,
+          label: { text: v === 'Danger' ? 'Report an adverse event' : v === 'Secondary' ? 'Download PI' : v === 'Tertiary' ? 'Learn more' : 'Request a rep', family: font, fallbackFamily: 'Inter', weight: 600, size: size === 'M' ? 14 : 16, lineHeight: size === 'M' ? 20 : 24, fill: labelFill },
+        });
+      }
+    }
+  }
+  ops.push({ op: 'ensureComponentSet', page: PAGES.components, name: 'Button', description: 'Size L is the mobile size (48px touch target). Radius follows each brand’s Shape mode.', props: [{ name: 'Variant', values: buttonValues }, { name: 'State', values: ['Default', 'Hover', 'Disabled'] }, { name: 'Size', values: ['M', 'L'] }], variants });
+  const buttonOp = ops[ops.length - 1];
+
+  // ---- every other proposed component: its own set, core on Components, pharma on Components / Pharma
+  const radius = (name: string, value: number) => ({ collection: COLL.shape, name, value });
+  const ctx = { ref, control: radius('radius/control', baseRadius), card: radius('radius/card', 8), safety: radius('radius/safety', 0), pages: { core: PAGES.components, pharma: PAGES.pharma, buttons: PAGES.components }, brand: ts[0]?.brand.name ?? 'Brand', buttons: new Set<string>(buttonValues) };
+  const compIndex: FigmaPayload['components'] = [];
+  const trees = comps.map((c) => ({ c, tree: componentTree(c, statusOf(m, `c-${c.id}`), ctx) }));
+  if (trees.some((x) => x.tree?.page === PAGES.pharma)) ops.push({ op: 'ensurePage', name: PAGES.pharma });
+  for (const { c, tree } of trees) {
+    if (!tree) {
+      compIndex.push({ id: c.id, set: 'Button', fp: fingerprint([buttonOp, statusOf(m, `c-${c.id}`)]) });
+      continue;
+    }
+    ops.push({ op: 'ensureComponentTree', ...tree });
+    compIndex.push({ id: c.id, set: tree.name, fp: fingerprint(tree) });
+  }
+  const email = layouts.find((l) => l.id === 'email');
+  if (email) {
+    ops.push({ op: 'ensurePage', name: PAGES.email });
+    ops.push({
+      op: 'ensureComponentSet',
+      page: PAGES.email,
+      name: 'Email button',
+      description: 'Bulletproof: a table cell with a link. Outlook ignores the radius, so it is a plain value.',
+      props: [{ name: 'Variant', values: ['Primary', 'Secondary'] }, { name: 'State', values: ['Default'] }],
+      variants: (['Primary', 'Secondary'] as const).map((v) => ({
+        name: `Variant=${v}, State=Default`,
+        height: 44,
+        paddingX: 24,
+        gap: 8,
+        radius: { collection: '', name: '', value: 4 },
+        fill: v === 'Primary' ? ref('action/primary') : ref('surface/page'),
+        stroke: v === 'Secondary' ? { ...ref('action/primary'), weight: 2 } : null,
+        label: { text: v === 'Primary' ? 'See the new data' : 'Download PI', family: 'Arial', fallbackFamily: 'Arial', weight: 700, size: 16, lineHeight: 24, fill: v === 'Primary' ? ref('action/on-primary') : ref('action/primary') },
+      })),
+    });
+  }
+
+  // ---- responsive components and screens
+  const kit = (l: Layout): KitLayout => ({
+    name: l.label,
+    mode: l.label,
+    width: l.frame,
+    columns: l.columns,
+    gutter: l.gutter,
+    margin: l.id === 'desktop' ? l.margin : l.margin,
+    section: l.section,
+    cardsPerRow: l.id === 'desktop' ? 3 : l.id === 'mobile' ? 1 : 2,
+    nav: l.id === 'desktop' ? 'full' : l.id === 'email' ? 'logo' : 'menu',
+    isi: l.id === 'email' ? 'inline' : l.id === 'mobile' ? 'collapsed' : 'pinned',
+    buttonHeight: l.id === 'mobile' ? 48 : l.id === 'email' ? 44 : 40,
+    styles: { display: `${l.label}/Display`, heading: `${l.label}/Heading 4`, body: `${l.label}/Body`, legal: `${l.label}/Legal` },
+  });
+  const brand = ts[0]?.brand.name ?? 'Brand';
+  ops.push({
+    op: 'ensureResponsiveKit',
+    componentsPage: PAGES.components,
+    screensPage: PAGES.screens,
+    collections: { color: COLL.color, shape: COLL.shape, responsive: COLL.responsive },
+    hex: Object.fromEntries(SEM.map((s) => [s.name, hexOf[s.name] ?? '#FF00FF'])),
+    layouts: layouts.map(kit),
+    brands: ts.map((t) => ({ name: t.brand.name, mode: t.brand.name })),
+    content: {
+      brand,
+      nav: ['Efficacy', 'Safety', 'Dosing', 'Resources'],
+      headline: 'Care, simplified',
+      body: 'Sample content laid out with the approved system: type, spacing, grid and components change by layout.',
+      cta: 'Request a rep',
+      cards: [
+        { title: 'Proven in clinical trials', text: 'Efficacy data from the phase 3 program.' },
+        { title: 'Dosing made simple', text: 'Once-daily dosing with clear adjustments.' },
+        { title: 'Support for patients', text: 'Savings, nurse support and refill reminders.' },
+      ],
+      isiTitle: 'IMPORTANT SAFETY INFORMATION',
+      isiText: 'WARNING: Serious infections and other risks. Sample text: the client’s approved ISI is placed here word for word and is never edited by the system.',
+      footer: `© ${brand} · Privacy · Terms · Report an adverse event`,
+    },
+  });
+
+  // ---- accepted Figma edits, and component sets the team keeps as drawn in Figma
+  applyEdits(ops, m.edits ?? {}, hexOf);
+  const owned = new Set(m.figmaOwned ?? []);
+  for (let i = ops.length - 1; i >= 0; i--) {
+    const o = ops[i] as NoKey<FigmaOp>;
+    if ((o.op === 'ensureComponentTree' || o.op === 'ensureComponentSet') && owned.has(o.name)) ops.splice(i, 1);
+  }
+
+  // ---- keys, batches, inverse
+  const withKeys = ops.map((o, i) => ({ ...o, key: `${projectId}:v${version}:fwd:${i}` }) as FigmaOp);
+  const size = 60;
+  const batches = Array.from({ length: Math.ceil(withKeys.length / size) }, (_, i) => ({ id: `b${i + 1}`, index: i, ops: withKeys.slice(i * size, (i + 1) * size) }));
+  const inv: FigmaOp[] = [];
+  const ik = () => `${projectId}:v${version}:inv:${inv.length}`;
+  for (const o of [...withKeys].reverse()) {
+    if (o.op === 'ensureResponsiveKit') inv.push({ op: 'removeResponsiveKit', key: ik(), componentsPage: o.componentsPage, screensPage: o.screensPage });
+    else if (o.op === 'ensureComponentSet' || o.op === 'ensureComponentTree') inv.push({ op: 'removeComponentSet', key: ik(), page: o.page, name: o.name });
+    else if (o.op === 'ensureFoundationsSheet') inv.push({ op: 'removeFoundationsSheet', key: ik(), page: o.page });
+    else if (o.op === 'ensureTextStyle') inv.push({ op: 'removeTextStyle', key: ik(), name: o.name });
+    else if (o.op === 'ensureVariable') inv.push({ op: 'removeVariable', key: ik(), collection: o.collection, name: o.name });
+  }
+  return {
+    format: 'ds-studio/ops@1',
+    projectId,
+    fromVersion: version > 1 ? version - 1 : null,
+    toVersion: version,
+    batches,
+    inverse: [{ id: 'inv1', index: 0, ops: inv }],
+    summary: { creates: withKeys.length, updates: 0, removes: 0, total: withKeys.length },
+    components: compIndex,
+    decided: (m.figmaEdits ?? []).filter((e) => e.state !== 'open').map((e) => e.id),
+  };
+}
+
+/** Parses an edit value as the plugin reported it: "#HEX", a number, or "→Collection/name". */
+function editVal(v: string): Val {
+  if (v.startsWith('→')) {
+    const path = v.slice(1);
+    const cut = path.indexOf('/');
+    return { alias: { collection: path.slice(0, cut), name: path.slice(cut + 1) } };
+  }
+  return /^#[0-9A-F]{6}$/i.test(v) ? { hex: v.toUpperCase() } : { number: Number(v) };
+}
+const editRef = (v: string, hexOf: Record<string, string>): Ref => {
+  const x = editVal(v);
+  return 'alias' in x ? { collection: x.alias.collection, name: x.alias.name, hex: hexOf[x.alias.name] ?? '#000000' } : { collection: '', name: '', hex: 'hex' in x ? x.hex : '#000000' };
+};
+const editRadius = (v: string, prev: number) => {
+  const x = editVal(v);
+  return 'alias' in x ? { collection: x.alias.collection, name: x.alias.name, value: prev } : { collection: '', name: '', value: 'number' in x ? x.number : prev };
+};
+
+/**
+ * Applies accepted edits to the ops: any variable mode (semantic aliases, card radius, durations…), and component
+ * layers by path (fill, stroke, radius, padding, gap). Foundations edits already shaped the plans; this covers the rest.
+ */
+function applyEdits(ops: NoKey<FigmaOp>[], edits: Edits, hexOf: Record<string, string>): void {
+  const comp = Object.entries(edits).filter(([k]) => k.startsWith('comp:'));
+  for (const o of ops) {
+    if (o.op === 'ensureVariable') {
+      for (const mode of Object.keys(o.valuesByMode)) {
+        const v = edits[`var:${o.collection}/${o.name}@${mode}`];
+        if (v !== undefined) o.valuesByMode[mode] = editVal(v);
+      }
+    } else if (o.op === 'ensureComponentTree' || o.op === 'ensureComponentSet') {
+      for (const [k, v] of comp) {
+        const [set, variant, path = '', field = ''] = k.slice(5).split('|');
+        if (set !== o.name) continue;
+        if (o.op === 'ensureComponentSet') {
+          const vs = o.variants.find((x) => x.name === variant);
+          if (!vs) continue;
+          if (path === '0' && field === 'fill') vs.label.fill = editRef(v, hexOf);
+          else if (path === '' && field === 'fill') vs.fill = v === 'none' ? null : editRef(v, hexOf);
+          else if (path === '' && field === 'stroke') vs.stroke = v === 'none' ? null : { ...editRef(v, hexOf), weight: vs.stroke?.weight ?? 1 };
+          else if (path === '' && field === 'radius') vs.radius = editRadius(v, vs.radius.value);
+          else if (path === '' && field === 'padding') vs.paddingX = Number(v.split(' ')[3]) || vs.paddingX;
+          else if (path === '' && field === 'gap') vs.gap = Number(v) || 0;
+          continue;
+        }
+        const tv = o.variants.find((x) => x.name === variant);
+        let node: NodeSpec | undefined = tv?.root;
+        for (const i of path ? path.split('/') : []) node = node && node.t === 'frame' ? node.children?.[Number(i)] : undefined;
+        if (!node) continue;
+        if (field === 'fill' && node.t !== 'instance') {
+          if (v === 'none' && node.t === 'frame') delete node.fill;
+          else if (v !== 'none') node.fill = editRef(v, hexOf);
+        } else if (node.t === 'frame') {
+          const f: FrameSpec = node;
+          if (field === 'stroke') {
+            if (v === 'none') delete f.stroke;
+            else f.stroke = { ...editRef(v, hexOf), weight: f.stroke?.weight ?? 1, ...(f.stroke?.side ? { side: f.stroke.side } : {}) };
+          } else if (field === 'radius') f.radius = editRadius(v, f.radius?.value ?? 0);
+          else if (field === 'padding') f.pad = v.split(' ').map(Number) as [number, number, number, number];
+          else if (field === 'gap') f.gap = Number(v) || 0;
+        } else if (node.t === 'rect' && field === 'radius') node.radius = editRadius(v, node.radius?.value ?? 0);
+      }
+    }
+  }
+}
+
+export function summarize(payload: FigmaPayload): LibrarySummary {
+  const ops = payload.batches.flatMap((b) => b.ops);
+  const variables: Record<string, number> = {};
+  const modes: Record<string, string[]> = {};
+  const componentSets: string[] = [];
+  const pages: string[] = [];
+  let textStyles = 0;
+  for (const o of ops) {
+    if (o.op === 'ensureCollection') modes[o.name] = o.modes;
+    else if (o.op === 'ensureVariable') variables[o.collection] = (variables[o.collection] ?? 0) + 1;
+    else if (o.op === 'ensureTextStyle') textStyles++;
+    else if (o.op === 'ensurePage') pages.push(o.name);
+    else if (o.op === 'ensureComponentSet' || o.op === 'ensureComponentTree') componentSets.push(o.name);
+    else if (o.op === 'ensureResponsiveKit') componentSets.push(...['Header', 'Hero', 'Card', 'ISI', 'Footer'].map((k) => `Responsive / ${k}`));
+  }
+  return { variables, modes, textStyles, componentSets, pages, ops: ops.length };
+}
