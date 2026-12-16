@@ -355,8 +355,9 @@ test('MVP library: brand modes, responsive components with a variant per layout,
   const forms = mock.pages.find((p: Any) => p.name === 'Components / Forms');
   const field = forms.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Text Input');
   assert.equal(field.children.length, 20, 'Text Input: State × Type');
-  const dialog = comps.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Dialog');
-  assert.ok(all(dialog).some((n: Any) => n.type === 'INSTANCE'), 'dialog buttons are Button instances');
+  const modalPage = mock.pages.find((p: Any) => p.name === 'Components / Modal');
+  const dialog = modalPage.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Modal');
+  assert.ok(all(dialog).some((n: Any) => n.type === 'INSTANCE' && n.mainComponent?.parent?.name === 'Button'), 'dialog buttons are Button instances');
   const verify = mock.messages.find((x: Any) => x.type === 'verify');
   assert.equal(verify.mismatches.length, 0, verify.mismatches.join('; '));
   const summary = mock.messages.find((x: Any) => x.type === 'summary');
@@ -365,14 +366,14 @@ test('MVP library: brand modes, responsive components with a variant per layout,
   assert.equal(mock.figma.currentPage.name, 'Responsive layouts');
   // Re-apply a new version: redrawn, not duplicated. Undo removes the kit.
   await send('load', JSON.parse(JSON.stringify(figmaLibrary('acme', m, d, 2))));
-  const setIds = new Map(comps.children.filter((n: Any) => n.type === 'COMPONENT_SET').map((n: Any) => [n.name, n.children.map((c: Any) => c.id).join()]));
+  const setIds = new Map([...comps.children, ...modalPage.children].filter((n: Any) => n.type === 'COMPONENT_SET').map((n: Any) => [n.name, n.children.map((c: Any) => c.id).join()]));
   await send('apply');
   assert.equal(comps.children.filter((n: Any) => n.name === 'Responsive / Header').length, 1);
   assert.equal(screens.children.length, 8);
   // The project's component sets are updated in place: same sets, same variant ids, so placed instances stay linked.
-  const dialogNow = comps.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Dialog');
-  assert.equal(dialogNow.children.map((c: Any) => c.id).join(), setIds.get('Dialog'));
-  assert.equal(comps.children.filter((n: Any) => n.name === 'Dialog').length, 1);
+  const dialogNow = modalPage.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Modal');
+  assert.equal(dialogNow.children.map((c: Any) => c.id).join(), setIds.get('Modal'));
+  assert.equal(modalPage.children.filter((n: Any) => n.name === 'Modal').length, 1);
   await send('undo');
   assert.equal(screens.children.length, 0);
   assert.equal(mock.variables.length, 0);
@@ -846,7 +847,7 @@ test('Media and page-level families: sparse hero and banner layouts, carousel sl
   // Video: the player holds the play button; the section reuses the player and the transcript.
   const video = set('Video', 'Video');
   assert.equal(video.children.length, 3);
-  assert.equal(uses(set('Video', '_Video Player'), '_Play Button').length, 3);
+  assert.equal(uses(set('Video', '_Video Player'), '_Play Button').length, 4);
   const right = variant(video, 'Layout=Heading Right, Device=Desktop');
   assert.equal(uses(right, '_Video Player')[0].mainComponent.name, 'Size=Medium');
   assert.equal(uses(right, '_Transcript').length, 1);
@@ -871,6 +872,86 @@ test('Media and page-level families: sparse hero and banner layouts, carousel sl
 
   // A workbook per page; every text pair passes.
   for (const page of ['Image', 'Hero', 'Internal Banner', 'Carousel', 'Video', 'Location Finder', 'Glossary']) {
+    const wb = pg(`Components / ${page}`).children.find((n: Any) => n.name === `${page} token architecture · Workbook`);
+    assert.ok(wb, `${page} workbook`);
+    const t = texts(wb);
+    assert.ok(t.some((x: string) => /:1 · (AA|AAA)$/.test(x)), `${page}: contrast checked`);
+    assert.ok(!t.some((x: string) => /fails AA/.test(x)), `${page}: no failing pairs: ${t.filter((x: string) => /fails/.test(x)).join(', ')}`);
+  }
+});
+
+test('Overlays, wayfinding and video collections: modal and HCP gate families, tooltip, pagination, search, list, video carousel and playlist', async () => {
+  const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
+  const m = M.sampleState('acme');
+  const d = M.sampleDiscovery('acme')!;
+  m.discovery = d;
+  m.consolidated = true;
+  const mock = mockFigma(['Inter', 'Arial']);
+  vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
+  const send = (type: string, p?: unknown) => mock.figma.ui.onmessage({ type, payload: p });
+  const lib = figmaLibrary('acme', m, d);
+  await send('load', JSON.parse(JSON.stringify(lib)));
+  await send('apply');
+  const result = mock.messages.find((x: Any) => x.type === 'result');
+  assert.equal(result.failed.length, 0, result.failed.map((f: Any) => f.error).join('; '));
+  assert.equal(result.warnings?.length ?? 0, 0, (result.warnings ?? []).join('; '));
+
+  const pg = (n: string) => mock.pages.find((p: Any) => p.name === n);
+  const set = (page: string, n: string) => pg(`Components / ${page}`).children.find((x: Any) => x.type === 'COMPONENT_SET' && x.name === n);
+  const tok = (n: string) => mock.variables.find((x: Any) => x.name === n);
+  const find = (n: Any, f: (x: Any) => boolean, out: Any[] = []): Any[] => { if (f(n)) out.push(n); (n.children ?? []).forEach((c: Any) => find(c, f, out)); return out; };
+  const texts = (n: Any) => find(n, (x) => x.type === 'TEXT').map((x) => x.characters);
+  const variant = (s: Any, name: string) => s.children.find((c: Any) => c.name === name);
+  const uses = (n: Any, setName: string) => find(n, (x) => x.type === 'INSTANCE' && x.mainComponent?.parent?.name === setName);
+
+  // The sites' dialogs and HCP gates are drawn by the Modal family, not as sets of their own.
+  const sets = lib.components.map((c) => c.set);
+  assert.ok(sets.includes('HCP Gate') && sets.includes('Modal'), sets.join(', '));
+  assert.ok(!pg('Components / Pharma')?.children.some((x: Any) => /HCP|dialog/i.test(x.name)));
+  const modal = set('Modal', 'Modal');
+  assert.equal(modal.children.length, 4);
+  const exit = variant(modal, 'Type=Exit, Device=Desktop');
+  assert.equal(uses(exit, '_Modal Close').length, 1);
+  assert.deepEqual(uses(exit, 'Button').map((b: Any) => texts(b)[0]), ['Stay on this site', 'Continue'], 'primary last on Desktop');
+  assert.deepEqual(uses(variant(modal, 'Type=Exit, Device=Mobile'), 'Button').map((b: Any) => texts(b)[0]), ['Continue', 'Stay on this site'], 'primary first when stacked');
+  const gate = set('Modal', 'HCP Gate');
+  assert.equal(uses(gate, '_Modal Close').length, 0, 'the gate has no close button');
+  assert.match(gate.description, /compliance/);
+
+  // Tooltip: every arrow position, both themes, both line counts.
+  assert.equal(set('Tooltip', 'Tooltip').children.length, 24);
+
+  // Pagination: sparse states per type; the current page is filled; Search Results reuses it.
+  const item = set('Pagination', '_Pagination Item');
+  assert.equal(item.children.length, 20);
+  assert.ok(!variant(item, 'Type=Number, State=Disabled') && !variant(item, 'Type=Next, State=Current'));
+  assert.equal(variant(item, 'Type=Number, State=Current').fills[0].boundVariables.color.id, tok('pagination/bg-current').id);
+  const pages = uses(variant(set('Pagination', 'Pagination'), 'Device=Desktop'), '_Pagination Item');
+  assert.deepEqual(pages.map((p: Any) => texts(p)[0]), ['Previous', '1', '2', '3', '4', '10', 'Next']);
+  assert.equal(uses(variant(set('Search', 'Search Results'), 'Device=Desktop'), 'Pagination').length, 1);
+  const hits = find(variant(set('Search', 'Search Results'), 'Device=Desktop'), (x) => x.type === 'SLOT')[0].children;
+  assert.equal(new Set(hits.map((h: Any) => texts(h)[0])).size, 3, 'each result has its own title');
+
+  // List: numbered items carry their own numbers; bullets nest a sub-item.
+  const numbered = find(variant(set('List', 'List'), 'Type=Number, Theme=Light'), (x) => x.type === 'SLOT')[0].children;
+  assert.deepEqual(numbered.map((i: Any) => texts(i)[0]), ['1.', '2.', '3.']);
+  assert.ok(uses(variant(set('List', 'List'), 'Type=Bullet, Theme=Dark'), '_List Item').some((i: Any) => i.mainComponent.name === 'Type=Sub-item, Theme=Dark'));
+
+  // Video collections reuse the Video page's player, play button and transcript, and the Carousel's dots.
+  const vc = variant(set('Video Carousel', 'Video Carousel'), 'Device=Desktop, Theme=Dark');
+  assert.equal(uses(vc, '_Carousel Dot').length, 4);
+  assert.equal(uses(vc, '_Video Player')[0].mainComponent.name, 'Size=Medium');
+  const playlist = set('Video Playlist', 'Video Playlist');
+  assert.equal(playlist.children.length, 6);
+  const split = variant(playlist, 'Device=Desktop, Layout=70:30, Transcript=Expanded');
+  assert.equal(uses(split, '_Video Player')[0].mainComponent.name, 'Size=Wide');
+  assert.equal(uses(split, '_Transcript')[0].mainComponent.name, 'State=Expanded, Device=Desktop');
+  const queue = find(split, (x) => x.type === 'SLOT')[0].children;
+  assert.deepEqual(queue.map((q: Any) => q.mainComponent.name.split(',')[0]), ['State=Now playing', 'State=Default', 'State=Default', 'State=Default']);
+  assert.equal(new Set(queue.map((q: Any) => texts(q).at(-2))).size, 4, 'each video has its own title');
+
+  // A workbook per page; every text pair passes.
+  for (const page of ['Video Carousel', 'Video Playlist', 'Modal', 'Tooltip', 'Pagination', 'Search', 'List']) {
     const wb = pg(`Components / ${page}`).children.find((n: Any) => n.name === `${page} token architecture · Workbook`);
     assert.ok(wb, `${page} workbook`);
     const t = texts(wb);

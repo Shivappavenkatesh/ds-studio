@@ -415,13 +415,14 @@ export function mediaFamilies(ctx: MediaCtx): { variables: RecipeVariable[]; pag
   };
   const PLAYERS: [string, number, number, string][] = [
     ['Large', 1200, 675, '72'],
+    ['Wide', 800, 450, '72'],
     ['Medium', 588, 331, '72'],
     ['Small', 342, 192, '48'],
   ];
   const player: TreeSet = {
     page: VI,
     name: '_Video Player',
-    description: 'Private building block of Video: the 16:9 poster with the play button and the running time. Large spans the content width, Medium sits beside text, Small is the Mobile player. The poster is replaced by the video’s still.',
+    description: 'Private building block of Video: the 16:9 poster with the play button and the running time. Large spans the content width, Wide leads a playlist, Medium sits beside text, Small is the Mobile player. The poster is replaced by the video’s still.',
     props: [{ name: 'Size', values: PLAYERS.map((p) => p[0]) }],
     variants: PLAYERS.map(([name, w, h, ps]) => ({
       name: `Size=${name}`,
@@ -726,7 +727,7 @@ export function mediaFamilies(ctx: MediaCtx): { variables: RecipeVariable[]; pag
     ]),
     wb('video', 'Video', VI, [play, player, transcript, video], ['video'], [
       ['Video', 'Section', 'Desktop 1440 px, 48 / 120 padding · Mobile 390 px, 32 / 24', 'Literal', 'Heading Right: Medium player beside the text, 48 px gap'],
-      ['_Video Player', 'Sizes', 'Large 1200 × 675 · Medium 588 × 331 · Small 342 × 192 (16:9)', 'Literal', 'Play button 72 px (48 on Small); duration badge bottom right'],
+      ['_Video Player', 'Sizes', 'Large 1200 × 675 · Wide 800 × 450 · Medium 588 × 331 · Small 342 × 192 (16:9)', 'Literal', 'Play button 72 px (48 on Small); duration badge bottom right'],
       ['_Transcript', 'Bar', '12 / 16 padding; Desktop 588 px, Mobile 342 px; fills the width under a Large player', m('Typography / body'), 'Chevron 24 px'],
     ], [
       ['Captions', 'Every video has closed captions and a transcript on the page; videos with information only in pictures also need audio description.'],

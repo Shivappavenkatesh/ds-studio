@@ -10,6 +10,7 @@ import { BUTTON_VARIANT, fingerprint } from './figmaComponents.ts';
 import { FAMILY_SET_KIND, FAMILY_TOKEN_KIND } from './figmaFamilies.ts';
 import { NAV_SET_KIND, NAV_SET_ROLE, NAV_TOKEN_KIND } from './figmaNavigation.ts';
 import { CONTENT_SET_KIND, CONTENT_SET_ROLE, CONTENT_TOKEN_KIND } from './figmaContent.ts';
+import { PATTERN_SET_KIND } from './figmaPatterns.ts';
 import { figmaLibrary } from './figma.ts';
 import { TYPE_STEPS, components, log, typeSlug, type FigmaEdit, type MvpState } from './mvp.ts';
 
@@ -24,7 +25,7 @@ export interface Incoming {
   variant?: string;
 }
 
-const LOCKED_KINDS = new Set(['isi', 'safety', 'references']);
+const LOCKED_KINDS = new Set(['isi', 'safety', 'references', 'hcp-gate']);
 const STYLE_WORDS = ['Extra Bold', 'ExtraBold', 'Semi Bold', 'SemiBold', 'Semibold', 'Demi Bold', 'Bold', 'Medium', 'Regular', 'Light', 'Book', 'Roman', 'Normal'];
 
 export const openEdits = (m: MvpState): FigmaEdit[] => (m.figmaEdits ?? []).filter((e) => e.state === 'open');
@@ -69,7 +70,7 @@ export function classify(m: MvpState, d: Discovery, c: Incoming): Pick<FigmaEdit
 function componentFor(m: MvpState, d: Discovery, set: string, variant: string) {
   const cs = components(m, d);
   // Family sets stand for every component of their kind found on the sites (Text Input ← text and search fields).
-  const kind = FAMILY_SET_KIND[set] ?? NAV_SET_KIND[set] ?? CONTENT_SET_KIND[set];
+  const kind = FAMILY_SET_KIND[set] ?? NAV_SET_KIND[set] ?? CONTENT_SET_KIND[set] ?? PATTERN_SET_KIND[set];
   const role = CONTENT_SET_ROLE[set];
   if (kind && role) return cs.find((c) => c.kind === kind && c.role === role) ?? cs.find((c) => c.kind === kind);
   if (kind === 'navigation') return cs.find((c) => c.kind === kind && c.role === (NAV_SET_ROLE[set] ?? 'header')) ?? cs.find((c) => c.kind === kind);

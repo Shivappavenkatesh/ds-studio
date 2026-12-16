@@ -13,20 +13,23 @@
  *   Family pages       Button, Forms, Link, Card, Accordion, Tabs (figmaRecipes.ts, figmaFamilies.ts), Header,
  *                      Section navigation, Right Rail, Footer (figmaNavigation.ts), ISI, Alerts, References, Data Callout,
  *                      Highlight, Table, Data Visualization, Quote (figmaContent.ts), Image, Hero, Internal Banner,
- *                      Carousel, Video, Location Finder, Glossary (figmaMedia.ts): sets, tokens and a workbook each
+ *                      Carousel, Video, Location Finder, Glossary (figmaMedia.ts), Video Carousel, Video Playlist, Modal,
+ *                      Tooltip, Pagination, Search, List (figmaPatterns.ts): sets, tokens
+ *                      and a workbook each
  *   Components page    a set per other proposed core component (figmaComponents.ts),
  *                      and Header, Hero, Card, ISI, Footer with a Layout variant each
- *   Components / Pharma  a set per other proposed pharma component (HCP gate)
+ *   Components / Pharma  a set per other proposed pharma component
  *   Responsive layouts page   one screen per layout built from those components, and one per brand
  */
 
 import { RAMP_STEPS, colorPlan, components, coreTheme, layoutsOf, motionPlan, ramp, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState } from './mvp.ts';
 import { BUTTON_VARIANT, STATUS_LABEL, componentTree, fingerprint, type FrameSpec, type NodeSpec, type SetProperty, type TreeSet, type TreeVariantList } from './figmaComponents.ts';
-import { buttonFamily, buttonVariantName, contrast, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
+import { buttonFamily, contrast, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
 import { FAMILY_SET_KIND, KIND_FAMILY_SET, componentFamilies } from './figmaFamilies.ts';
 import { NAV_ROLE_SET, NAV_SET_KIND, SOCIAL_COLORS, navigationFamilies } from './figmaNavigation.ts';
 import { CONTENT_SET_KIND, contentFamilies, contentSetFor } from './figmaContent.ts';
 import { mediaFamilies } from './figmaMedia.ts';
+import { PATTERN_SET_KIND, patternFamilies, patternSetFor } from './figmaPatterns.ts';
 import type { Discovery } from './discovery.ts';
 
 type Val = { hex: string } | { number: number } | { string: string } | { alias: { collection: string; name: string } };
@@ -109,7 +112,7 @@ export interface FigmaPayload {
 }
 
 export const COLL = { primitives: 'Primitives', color: 'Color', shape: 'Shape', scales: 'Scales', responsive: 'Responsive' } as const;
-export const PAGES = { foundations: 'Foundations', components: 'Components', button: 'Components / Button', forms: 'Components / Forms', link: 'Components / Link', card: 'Components / Card', accordion: 'Components / Accordion', tabs: 'Components / Tabs', header: 'Components / Header', section: 'Components / Section navigation', rightRail: 'Components / Right Rail', footer: 'Components / Footer', isi: 'Components / ISI', alerts: 'Components / Alerts', references: 'Components / References', dataCallout: 'Components / Data Callout', highlight: 'Components / Highlight', table: 'Components / Table', dataViz: 'Components / Data Visualization', quote: 'Components / Quote', media: 'Components / Image', hero: 'Components / Hero', banner: 'Components / Internal Banner', carousel: 'Components / Carousel', video: 'Components / Video', locationFinder: 'Components / Location Finder', glossary: 'Components / Glossary', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
+export const PAGES = { foundations: 'Foundations', components: 'Components', button: 'Components / Button', forms: 'Components / Forms', link: 'Components / Link', card: 'Components / Card', accordion: 'Components / Accordion', tabs: 'Components / Tabs', header: 'Components / Header', section: 'Components / Section navigation', rightRail: 'Components / Right Rail', footer: 'Components / Footer', isi: 'Components / ISI', alerts: 'Components / Alerts', references: 'Components / References', dataCallout: 'Components / Data Callout', highlight: 'Components / Highlight', table: 'Components / Table', dataViz: 'Components / Data Visualization', quote: 'Components / Quote', media: 'Components / Image', hero: 'Components / Hero', banner: 'Components / Internal Banner', carousel: 'Components / Carousel', video: 'Components / Video', locationFinder: 'Components / Location Finder', glossary: 'Components / Glossary', videoCarousel: 'Components / Video Carousel', playlist: 'Components / Video Playlist', modal: 'Components / Modal', tooltip: 'Components / Tooltip', pagination: 'Components / Pagination', search: 'Components / Search', list: 'Components / List', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
 
 const styleName = (token: string) => token.split('.').map((w) => w[0]?.toUpperCase() + w.slice(1)).join(' '); // heading.1 → Heading 1
 const varSlug = (token: string) => token.replace(/\./g, '-'); // body.large → body-large
@@ -351,11 +354,22 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
     hasForms: familySets.has('Text Input') && familySets.has('Dropdown'),
   });
   for (const v of mediaFam.variables) ops.push({ op: 'ensureVariable', ...v, valuesByMode: v.valuesByMode as Record<string, Val> });
+  // ---- overlays, wayfinding and video collections (figmaPatterns.ts)
+  const patterns = patternFamilies({
+    brandModes,
+    cardRadius: 8,
+    fieldRadius: fieldRadius(baseRadius),
+    brand: ts[0]?.brand.name ?? 'Brand',
+    hex: (coll, name) => (coll === 'System' ? hexOf[`S:${name}`] : hexOf[name]) ?? '#FF00FF',
+    pages: { videoCarousel: PAGES.videoCarousel, playlist: PAGES.playlist, modal: PAGES.modal, tooltip: PAGES.tooltip, pagination: PAGES.pagination, search: PAGES.search, list: PAGES.list, video: PAGES.video, carousel: PAGES.carousel, icons: PAGES.icons, button: PAGES.button },
+    buttonTypes: recipe.sets.some((x) => x.name === 'Button') ? buttonValues : [],
+  });
+  for (const v of patterns.variables) ops.push({ op: 'ensureVariable', ...v, valuesByMode: v.valuesByMode as Record<string, Val> });
   const familyOps = new Map<string, NoKey<FigmaOp>>();
-  for (const fp of [...families.pages, ...nav.pages, ...content.pages, ...mediaFam.pages]) {
+  for (const fp of [...families.pages, ...nav.pages, ...content.pages, ...mediaFam.pages, ...patterns.pages]) {
     ops.push({ op: 'ensurePage', name: fp.page });
     for (const set of fp.sets) {
-      const o: NoKey<FigmaOp> = { op: 'ensureComponentTree', ...set, description: `${STATUS_LABEL[kindStatus(FAMILY_SET_KIND[set.name] ?? NAV_SET_KIND[set.name] ?? CONTENT_SET_KIND[set.name])]} · ${set.description}` };
+      const o: NoKey<FigmaOp> = { op: 'ensureComponentTree', ...set, description: `${STATUS_LABEL[kindStatus(FAMILY_SET_KIND[set.name] ?? NAV_SET_KIND[set.name] ?? CONTENT_SET_KIND[set.name] ?? PATTERN_SET_KIND[set.name])]} · ${set.description}` };
       familyOps.set(set.name, o);
       ops.push(o);
     }
@@ -364,13 +378,13 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
 
   // ---- every other proposed component: its own set, core on Components, pharma on Components / Pharma
   const radius = (name: string, value: number) => ({ collection: COLL.shape, name, value });
-  const ctx = { ref, control: radius('radius/control', baseRadius), card: radius('radius/card', 8), safety: radius('radius/safety', 0), pages: { core: PAGES.components, pharma: PAGES.pharma, buttons: PAGES.button }, brand: ts[0]?.brand.name ?? 'Brand', buttons: new Set<string>(buttonValues), buttonVariant: (t: string) => buttonVariantName(t) };
+  const ctx = { ref, control: radius('radius/control', baseRadius), card: radius('radius/card', 8), safety: radius('radius/safety', 0), pages: { core: PAGES.components, pharma: PAGES.pharma } };
   const compIndex: FigmaPayload['components'] = [];
   const trees = comps.map((c) => ({ c, tree: componentTree(c, statusOf(m, `c-${c.id}`), ctx) }));
   if (trees.some((x) => x.tree?.page === PAGES.pharma)) ops.push({ op: 'ensurePage', name: PAGES.pharma });
   for (const { c, tree } of trees) {
     if (!tree) {
-      const setName = c.kind === 'button' ? 'Button' : c.kind === 'navigation' ? (NAV_ROLE_SET[c.role] ?? 'Global Navigation') : (contentSetFor(c.kind, c.role) ?? KIND_FAMILY_SET[c.kind] ?? c.name);
+      const setName = c.kind === 'button' ? 'Button' : c.kind === 'navigation' ? (NAV_ROLE_SET[c.role] ?? 'Global Navigation') : (contentSetFor(c.kind, c.role) ?? patternSetFor(c.kind) ?? KIND_FAMILY_SET[c.kind] ?? c.name);
       compIndex.push({ id: c.id, set: setName, fp: fingerprint([c.kind === 'button' ? buttonOp : familyOps.get(setName), statusOf(m, `c-${c.id}`)]) });
       continue;
     }

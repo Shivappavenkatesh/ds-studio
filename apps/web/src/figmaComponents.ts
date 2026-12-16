@@ -3,9 +3,10 @@
  * (see NodeSpec, mirrored in apps/figma-plugin/code.ts). Every color is a Color variable, radii are Shape variables
  * and text uses the Desktop text styles, so brand modes and later token changes flow through. Pure, no DOM.
  *
- * Buttons, form controls, cards, accordions, tabs, navigation and the content components (ISI, safety blocks, references,
- * clinical data, tables) are not drawn here: they are detailed families with their own pages and tokens (figmaRecipes.ts,
- * figmaFamilies.ts, figmaNavigation.ts, figmaContent.ts), and the components found on the sites map onto them.
+ * Buttons, form controls, cards, accordions, tabs, navigation, the content components (ISI, safety blocks, references,
+ * clinical data, tables) and the dialogs (modals, exit notices, the HCP gate) are not drawn here: they are detailed
+ * families with their own pages and tokens (figmaRecipes.ts, figmaFamilies.ts, figmaNavigation.ts, figmaContent.ts,
+ * figmaPatterns.ts), and the components found on the sites map onto them.
  */
 
 import { KIND_META, type Kind } from './discovery.ts';
@@ -117,27 +118,18 @@ export interface TreeSet {
 export const BUTTON_VARIANT: Record<string, 'Primary' | 'Secondary' | 'Tertiary' | 'Danger'> = { filled: 'Primary', outline: 'Secondary', text: 'Tertiary', danger: 'Danger' };
 
 export const STATUS_LABEL: Record<ItemStatus, string> = { draft: 'Draft', review: 'In review', approved: 'Approved', rejected: 'Changes requested' };
-const LOCKED: Partial<Record<Kind, string>> = {
-  'hcp-gate': 'Copy is set by the client’s compliance team.',
-};
-
 export interface TreeContext {
   ref: (semantic: string) => ColorRef;
   control: RadiusRef;
   card: RadiusRef;
   safety: RadiusRef;
-  pages: { core: string; pharma: string; buttons: string };
-  /** The Button set's variant name for a type, at its default state (see figmaRecipes). */
-  buttonVariant?: (type: string) => string;
-  brand: string;
-  /** Button variants that exist, so dialogs only use buttons the system has. */
-  buttons: Set<string>;
+  pages: { core: string; pharma: string };
 }
 
 const S = { display: 'Desktop/Display', h3: 'Desktop/Heading 3', h4: 'Desktop/Heading 4', body: 'Desktop/Body', bodyL: 'Desktop/Body Large', small: 'Desktop/Small', legal: 'Desktop/Legal' };
 
 /** Kinds drawn as detailed families (figmaRecipes.ts, figmaFamilies.ts) instead of a set of their own. */
-export const FAMILY_KINDS = new Set<Kind>(['button', 'input', 'dropdown', 'checkbox', 'card', 'accordion', 'tabs', 'navigation', 'isi', 'safety', 'references', 'clinical', 'table']);
+export const FAMILY_KINDS = new Set<Kind>(['button', 'input', 'dropdown', 'checkbox', 'card', 'accordion', 'tabs', 'navigation', 'isi', 'safety', 'references', 'clinical', 'table', 'modal', 'hcp-gate']);
 
 export function componentTree(c: Component, status: ItemStatus, x: TreeContext): TreeSet | null {
   if (FAMILY_KINDS.has(c.kind)) return null;
@@ -145,34 +137,18 @@ export function componentTree(c: Component, status: ItemStatus, x: TreeContext):
   const T = (text: string, style: string, fill: string, o: Partial<Extract<NodeSpec, { t: 'text' }>> = {}): NodeSpec => ({ t: 'text', text, style, fill: ref(fill), ...o });
   const F = (o: Omit<FrameSpec, 't'>): FrameSpec => ({ t: 'frame', ...o });
   const R = (w: number, h: number, fill: string, o: Partial<Extract<NodeSpec, { t: 'rect' }>> = {}): NodeSpec => ({ t: 'rect', w, h, fill: ref(fill), ...o });
-  const btn = (variant: 'Primary' | 'Secondary' | 'Tertiary' | 'Danger', text: string): NodeSpec =>
-    x.buttons.has(variant) ? { t: 'instance', page: x.pages.buttons, set: 'Button', variant: x.buttonVariant ? x.buttonVariant(variant) : `Variant=${variant}, State=Default, Size=M`, text } : T(text, S.h4, variant === 'Primary' ? 'action/primary' : 'text/primary');
   const border = (name = 'border/default', weight = 1) => ({ ...ref(name), weight });
-  const one = (root: FrameSpec) => ({ props: [{ name: 'State', values: ['Default'] }], variants: [{ name: 'State=Default', root }] });
   const states = <K extends string>(prop: string, values: K[], make: (v: K) => FrameSpec) => ({ props: [{ name: prop, values }], variants: values.map((v) => ({ name: `${prop}=${v}`, root: make(v) })) });
 
-  let body: { props: TreeSet['props']; variants: TreeSet['variants'] };
-  switch (`${c.kind}|${c.role}`) {
-    case 'modal|dialog':
-    case 'modal|exit': {
-      const exit = c.role === 'exit';
-      body = one(F({ w: 480, pad: 24, gap: 16, fill: ref('surface/page'), stroke: border(), radius: x.card, children: [T(exit ? 'You are leaving this site' : 'Request a representative', S.h3, 'text/primary', { fillW: true }), T(exit ? `The site you are going to is not run by ${x.brand}. ${x.brand} is not responsible for its content.` : 'A representative will contact you within two business days.', S.body, 'text/muted', { fillW: true }), F({ dir: 'H', gap: 8, fillW: true, main: 'MAX', children: [btn('Secondary', 'Cancel'), btn('Primary', exit ? 'Continue' : 'Send request')] })] }));
-      break;
-    }
-    case 'hcp-gate|interstitial':
-      body = one(F({ w: 560, pad: 32, gap: 16, fill: ref('surface/page'), stroke: border(), radius: x.card, children: [T('This site is intended for US healthcare professionals', S.h3, 'text/primary', { fillW: true }), T('The information on this site is for healthcare professionals in the United States.', S.body, 'text/muted', { fillW: true }), F({ dir: 'H', gap: 8, children: [btn('Primary', 'I am a healthcare professional'), btn('Tertiary', 'I am a patient')] })] }));
-      break;
-    default:
-      // Any role without its own drawing: a content block.
-      body = states('State', ['Default', 'Hover'], (s) =>
-        F({ w: 320, gap: 0, fill: ref('surface/page'), stroke: border(s === 'Hover' ? 'action/primary' : 'border/default'), radius: x.card, children: [R(320, 160, 'surface/subtle', { name: 'Image', fillW: true }), F({ fillW: true, pad: 16, gap: 8, children: [T(KIND_META[c.kind].label, S.h4, 'text/primary', { fillW: true }), T('Efficacy data from the phase 3 program.', S.body, 'text/muted', { fillW: true }), T('Learn more →', S.small, 'action/primary')] })] }),
-      );
-  }
+  // Any kind without a family of its own: a content block.
+  const body = states('State', ['Default', 'Hover'], (s) =>
+    F({ w: 320, gap: 0, fill: ref('surface/page'), stroke: border(s === 'Hover' ? 'action/primary' : 'border/default'), radius: x.card, children: [R(320, 160, 'surface/subtle', { name: 'Image', fillW: true }), F({ fillW: true, pad: 16, gap: 8, children: [T(KIND_META[c.kind].label, S.h4, 'text/primary', { fillW: true }), T('Efficacy data from the phase 3 program.', S.body, 'text/muted', { fillW: true }), T('Learn more →', S.small, 'action/primary')] })] }),
+  );
   const pharma = c.layer === 'pharma';
   return {
     page: pharma ? x.pages.pharma : x.pages.core,
     name: c.name,
-    description: [`${STATUS_LABEL[status]} · ${KIND_META[c.kind].label}. Replaces ${c.variants.length} variant${c.variants.length === 1 ? '' : 's'} found on ${c.pages} page${c.pages === 1 ? '' : 's'}.`, LOCKED[c.kind] ?? ''].filter(Boolean).join(' '),
+    description: `${STATUS_LABEL[status]} · ${KIND_META[c.kind].label}. Replaces ${c.variants.length} variant${c.variants.length === 1 ? '' : 's'} found on ${c.pages} page${c.pages === 1 ? '' : 's'}.`,
     ...body,
   };
 }
