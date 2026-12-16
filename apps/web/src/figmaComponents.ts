@@ -20,25 +20,88 @@ export interface RadiusRef {
   value: number;
 }
 type Align = 'MIN' | 'CENTER' | 'MAX' | 'SPACE_BETWEEN';
+/** A variable by collection and name (typography and other non-color bindings). */
+export interface VarRef {
+  collection: string;
+  name: string;
+}
 export type NodeSpec =
-  | { t: 'frame'; name?: string; dir?: 'H' | 'V'; w?: number; h?: number; fillW?: boolean; pad?: number | [number, number, number, number]; gap?: number; main?: Align; cross?: 'MIN' | 'CENTER' | 'MAX'; fill?: ColorRef; stroke?: ColorRef & { weight: number; side?: 'bottom' | 'top' | 'left' }; radius?: RadiusRef; children?: NodeSpec[] }
-  | { t: 'text'; name?: string; text: string; style: string; fill: ColorRef; w?: number; fillW?: boolean }
-  | { t: 'rect'; name?: string; w: number; h: number; fill: ColorRef; radius?: RadiusRef; fillW?: boolean }
-  | { t: 'instance'; name?: string; page: string; set: string; variant: string; text?: string };
+  | { t: 'frame'; name?: string; dir?: 'H' | 'V'; w?: number; h?: number; fillW?: boolean; pad?: number | [number, number, number, number]; gap?: number; main?: Align; cross?: 'MIN' | 'CENTER' | 'MAX'; fill?: ColorRef; stroke?: ColorRef & { weight: number; side?: 'bottom' | 'top' | 'left' }; radius?: RadiusRef; children?: NodeSpec[]; visibleProp?: string }
+  | {
+      t: 'text';
+      name?: string;
+      text: string;
+      style: string;
+      fill: ColorRef;
+      w?: number;
+      fillW?: boolean;
+      /** Typography variables bound on the text (size, line height, family, weight), as BDS binds its labels. */
+      bind?: { fontSize?: VarRef; lineHeight?: VarRef; fontFamily?: VarRef; fontWeight?: VarRef };
+      /** A TEXT component property of the set that edits these characters. */
+      prop?: string;
+    }
+  | {
+      t: 'rect';
+      name?: string;
+      w: number;
+      h: number;
+      fill?: ColorRef;
+      radius?: RadiusRef;
+      fillW?: boolean;
+      stroke?: ColorRef & { weight: number; align?: 'INSIDE' | 'OUTSIDE' | 'CENTER' };
+      /** Drawn outside the parent's auto layout, `offset` px around it on every side, stretching with it (focus rings). */
+      ring?: { offset: number };
+    }
+  | {
+      t: 'instance';
+      name?: string;
+      page: string;
+      /** A variant of a component set… */
+      set?: string;
+      variant?: string;
+      /** …or a standalone component (icons). */
+      component?: string;
+      text?: string;
+      /** INSTANCE_SWAP property of the set that swaps this instance. */
+      prop?: string;
+      /** BOOLEAN property of the set that shows or hides it. */
+      visibleProp?: string;
+      /** Paints the instance's inner "Vector" stroke (icon color), bound to a token. */
+      vectorStroke?: ColorRef;
+      /** Stretch to the parent's width (auto-layout parents only). */
+      fillW?: boolean;
+    };
 export type FrameSpec = Extract<NodeSpec, { t: 'frame' }>;
 export type TreeVariantList = { name: string; root: FrameSpec }[];
+/** A component property the set exposes, besides its variant axes. */
+export interface SetProperty {
+  name: string;
+  type: 'BOOLEAN' | 'TEXT' | 'INSTANCE_SWAP';
+  /** BOOLEAN: true/false; TEXT: the default text; INSTANCE_SWAP: the default component's name on `page`. */
+  value: boolean | string;
+  /** INSTANCE_SWAP: the page of the components offered, and their names (preferred values). */
+  page?: string;
+  preferred?: string[];
+}
 export interface TreeSet {
   page: string;
   name: string;
   description: string;
   props: { name: string; values: string[] }[];
   variants: { name: string; root: FrameSpec }[];
+  properties?: SetProperty[];
+  /** Variant axes laid out as columns (the rest are rows); default: the second axis. */
+  grid?: { cols: string[] };
+  /** Draws the axis values as captions beside the set, as BDS labels its sets. */
+  captions?: boolean;
+  /** Variants whose name contains `match` sit on a backdrop of this color (dark-surface variants). */
+  backdrop?: { match: string; fill: ColorRef };
 }
 
 /** Button component role → the Variant value it becomes in the Button set. */
 export const BUTTON_VARIANT: Record<string, 'Primary' | 'Secondary' | 'Tertiary' | 'Danger'> = { filled: 'Primary', outline: 'Secondary', text: 'Tertiary', danger: 'Danger' };
 
-const STATUS_LABEL: Record<ItemStatus, string> = { draft: 'Draft', review: 'In review', approved: 'Approved', rejected: 'Changes requested' };
+export const STATUS_LABEL: Record<ItemStatus, string> = { draft: 'Draft', review: 'In review', approved: 'Approved', rejected: 'Changes requested' };
 const LOCKED: Partial<Record<Kind, string>> = {
   isi: 'Locked: text is placed word for word, legal type size, the same structure in every brand.',
   safety: 'Locked: border, weight and placement are the same in every brand.',
@@ -53,6 +116,8 @@ export interface TreeContext {
   card: RadiusRef;
   safety: RadiusRef;
   pages: { core: string; pharma: string; buttons: string };
+  /** The Button set's variant name for a type, at its default state (see figmaRecipes). */
+  buttonVariant?: (type: string) => string;
   brand: string;
   /** Button variants that exist, so dialogs only use buttons the system has. */
   buttons: Set<string>;
@@ -71,7 +136,7 @@ export function componentTree(c: Component, status: ItemStatus, x: TreeContext):
   const F = (o: Omit<FrameSpec, 't'>): FrameSpec => ({ t: 'frame', ...o });
   const R = (w: number, h: number, fill: string, o: Partial<Extract<NodeSpec, { t: 'rect' }>> = {}): NodeSpec => ({ t: 'rect', w, h, fill: ref(fill), ...o });
   const btn = (variant: 'Primary' | 'Secondary' | 'Tertiary' | 'Danger', text: string): NodeSpec =>
-    x.buttons.has(variant) ? { t: 'instance', page: x.pages.buttons, set: 'Button', variant: `Variant=${variant}, State=Default, Size=M`, text } : T(text, S.h4, variant === 'Primary' ? 'action/primary' : 'text/primary');
+    x.buttons.has(variant) ? { t: 'instance', page: x.pages.buttons, set: 'Button', variant: x.buttonVariant ? x.buttonVariant(variant) : `Variant=${variant}, State=Default, Size=M`, text } : T(text, S.h4, variant === 'Primary' ? 'action/primary' : 'text/primary');
   const border = (name = 'border/default', weight = 1) => ({ ...ref(name), weight });
   const one = (root: FrameSpec) => ({ props: [{ name: 'State', values: ['Default'] }], variants: [{ name: 'State=Default', root }] });
   const states = <K extends string>(prop: string, values: K[], make: (v: K) => FrameSpec) => ({ props: [{ name: prop, values }], variants: values.map((v) => ({ name: `${prop}=${v}`, root: make(v) })) });

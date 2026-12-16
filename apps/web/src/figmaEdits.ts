@@ -42,6 +42,15 @@ export function classify(m: MvpState, d: Discovery, c: Incoming): Pick<FigmaEdit
     if (coll === 'Color') return { item: mode === first || !brandBy(mode) ? 'f-color' : `b-${brandBy(mode)?.id}`, locked: name === 'border/safety', structure: false };
     if (coll === 'Shape') return { item: name === 'radius/control' && brandBy(mode) ? `b-${brandBy(mode)?.id}` : 'f-space', locked: name === 'radius/safety', structure: false };
     if (coll === 'Responsive') return { item: name.startsWith('layout/') ? 'f-space' : 'f-type', locked: name.endsWith('/legal'), structure: false };
+    if (coll === 'Typography') return { item: 'f-type', locked: false, structure: false };
+    if (coll === 'System') return { item: 'f-color', locked: name.startsWith('status/'), structure: false };
+    if (coll === 'Component') {
+      // Component tokens belong to their component: button/on-light/primary/bg → the Primary button.
+      const [kind, , type] = name.split('/');
+      const cs = components(m, d);
+      const comp = kind === 'button' ? (cs.find((c) => c.kind === 'button' && BUTTON_VARIANT[c.role]?.toLowerCase() === type) ?? cs.find((c) => c.kind === 'button')) : cs.find((c) => c.kind === kind);
+      return { item: comp ? `c-${comp.id}` : 'f-color', locked: false, structure: false };
+    }
     return { item: 'f-space', locked: false, structure: false };
   }
   if (c.key.startsWith('style:')) {
@@ -56,7 +65,7 @@ export function classify(m: MvpState, d: Discovery, c: Incoming): Pick<FigmaEdit
 function componentFor(m: MvpState, d: Discovery, set: string, variant: string) {
   const cs = components(m, d);
   if (set !== 'Button') return cs.find((c) => c.name === set);
-  const v = /Variant=([^,]+)/.exec(variant)?.[1];
+  const v = /(?:Variant|Type)=([^,]+)/.exec(variant)?.[1];
   return cs.find((c) => c.kind === 'button' && BUTTON_VARIANT[c.role] === v) ?? cs.find((c) => c.kind === 'button');
 }
 

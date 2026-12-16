@@ -12,10 +12,14 @@
  * The op types below mirror packages/ops/src/types.ts.
  */
 
-type OpValue = { hex: string } | { number: number } | { alias: { collection: string; name: string } };
+type OpValue = { hex: string } | { number: number } | { string: string } | { alias: { collection: string; name: string } };
 type PluginOp =
   | { op: 'ensureCollection'; key: string; name: string; modes: string[] }
-  | { op: 'ensureVariable'; key: string; collection: string; name: string; type: 'COLOR' | 'FLOAT'; valuesByMode: Record<string, OpValue>; scopes: string[]; description?: string }
+  | { op: 'ensureVariable'; key: string; collection: string; name: string; type: 'COLOR' | 'FLOAT' | 'STRING'; valuesByMode: Record<string, OpValue>; scopes: string[]; description?: string }
+  | { op: 'ensureIcons'; key: string; page: string; icons: IconSpec[]; color: ColorRef }
+  | ({ op: 'ensureWorkbook'; key: string } & WorkbookSpec)
+  | { op: 'removeIcons'; key: string; page: string }
+  | { op: 'removeWorkbook'; key: string; page: string; name: string }
   | { op: 'ensureTextStyle'; key: string; name: string; family: string; fallbackFamily: string; weight: number; size: number; lineHeight: number; tracking: number; description?: string }
   | { op: 'ensurePage'; key: string; name: string }
   | { op: 'ensureComponentSet'; key: string; page: string; name: string; description?: string; props: { name: string; values: string[] }[]; variants: PluginVariant[] }
@@ -26,7 +30,28 @@ type PluginOp =
   | { op: 'removeComponentSet'; key: string; page: string; name: string }
   | ({ op: 'ensureResponsiveKit'; key: string } & KitSpec)
   | { op: 'removeResponsiveKit'; key: string; componentsPage: string; screensPage: string }
-  | { op: 'ensureComponentTree'; key: string; page: string; name: string; description?: string; props: { name: string; values: string[] }[]; variants: TreeVariant[] };
+  | {
+      op: 'ensureComponentTree';
+      key: string;
+      page: string;
+      name: string;
+      description?: string;
+      props: { name: string; values: string[] }[];
+      variants: TreeVariant[];
+      properties?: SetProperty[];
+      grid?: { cols: string[] };
+      captions?: boolean;
+      backdrop?: { match: string; fill: ColorRef };
+    };
+/** A component property the set exposes besides its variant axes. Mirrors apps/web/src/figmaComponents.ts. */
+/** Where each column and row of a laid-out set starts, and how big it is (each sized to its own content). */
+interface Grid { colCombos: Record<string, string>[]; rowCombos: Record<string, string>[]; colX: number[]; colW: number[]; rowY: number[]; rowH: number[] }
+interface SetProperty { name: string; type: 'BOOLEAN' | 'TEXT' | 'INSTANCE_SWAP'; value: boolean | string; page?: string; preferred?: string[] }
+interface IconSpec { name: string; path: string; x: number; y: number }
+/** A component workbook: worksheets of tables, as BDS documents its components. Mirrors apps/web/src/figmaRecipes.ts. */
+type Cell = string | { text: string; swatch?: string; mono?: boolean; tone?: 'ok' | 'warn' | 'bad'; bind?: VarRef };
+interface Worksheet { col: 0 | 1; title: string; intro: string; columns: string[]; widths: number[]; rows: Cell[][]; note?: string }
+interface WorkbookSpec { page: string; name: string; kicker: string; title: string; intro: string; sheets: Worksheet[] }
 /**
  * A component drawn as a small tree of auto-layout frames, text and rectangles, every color bound to a Color variable,
  * radii to Shape and text to the text styles. Mirrors NodeSpec in apps/web/src/figma.ts.
@@ -50,10 +75,11 @@ type NodeSpec =
       stroke?: ColorRef & { weight: number; side?: 'bottom' | 'top' | 'left' };
       radius?: RadiusRef;
       children?: NodeSpec[];
+      visibleProp?: string;
     }
-  | { t: 'text'; name?: string; text: string; style: string; fill: ColorRef; w?: number; fillW?: boolean }
-  | { t: 'rect'; name?: string; w: number; h: number; fill: ColorRef; radius?: RadiusRef; fillW?: boolean }
-  | { t: 'instance'; name?: string; page: string; set: string; variant: string; text?: string };
+  | { t: 'text'; name?: string; text: string; style: string; fill: ColorRef; w?: number; fillW?: boolean; bind?: { fontSize?: VarRef; lineHeight?: VarRef; fontFamily?: VarRef; fontWeight?: VarRef }; prop?: string }
+  | { t: 'rect'; name?: string; w: number; h: number; fill?: ColorRef; radius?: RadiusRef; fillW?: boolean; stroke?: ColorRef & { weight: number; align?: 'INSIDE' | 'OUTSIDE' | 'CENTER' }; ring?: { offset: number } }
+  | { t: 'instance'; name?: string; page: string; set?: string; variant?: string; component?: string; text?: string; prop?: string; visibleProp?: string; vectorStroke?: ColorRef; fillW?: boolean };
 type FrameSpec = Extract<NodeSpec, { t: 'frame' }>;
 interface TreeVariant { name: string; root: FrameSpec }
 /** Responsive components (one variant per layout) and the screens composed from them. Mirrors apps/web/src/figma.ts. */
@@ -154,6 +180,10 @@ class Writer {
   collections = new Map<string, VariableCollection>();
   variables = new Map<string, Variable>(); // `${collectionId}:${name}`
   textStyles = new Map<string, TextStyle>();
+  /** Layers waiting for the set's component properties (text, swap, visibility), linked once the set exists. */
+  pendingRefs: { node: SceneNode; field: 'characters' | 'mainComponent' | 'visible'; prop: string }[] = [];
+  /** Focus rings waiting for their parent's final size. */
+  rings: { node: RectangleNode; parent: FrameLikeNode; offset: number }[] = [];
   fonts: FontName[] = [];
   warnings: string[] = [];
   private warnedFonts = new Set<string>();
@@ -681,30 +711,53 @@ class Writer {
         t.textAutoResize = 'HEIGHT';
         t.layoutSizingHorizontal = 'FILL';
       }
+      if (spec.bind) await this.bindType(t, spec.bind);
+      if (spec.prop) this.pendingRefs.push({ node: t, field: 'characters', prop: spec.prop });
       return;
     }
     if (spec.t === 'rect') {
       const r = figma.createRectangle();
       r.name = spec.name ?? 'Shape';
       r.resize(spec.w, spec.h);
-      r.fills = [this.paint(spec.fill)];
+      r.fills = spec.fill ? [this.paint(spec.fill)] : [];
+      if (spec.stroke) {
+        r.strokes = [this.paint(spec.stroke)];
+        r.strokeWeight = spec.stroke.weight;
+        r.strokeAlign = spec.stroke.align ?? 'INSIDE';
+      }
       r.cornerRadius = spec.radius?.value ?? 0;
       if (spec.radius?.name) this.bindRadius(r, spec.radius.collection, spec.radius.name);
       parent.appendChild(r);
       if (spec.fillW) r.layoutSizingHorizontal = 'FILL';
+      if (spec.ring) {
+        // Out of the auto layout, `offset` px around the parent on every side, stretching with it.
+        r.layoutPositioning = 'ABSOLUTE';
+        this.rings.push({ node: r, parent, offset: spec.ring.offset });
+      }
       return;
     }
     if (spec.t === 'instance') {
-      const set = await this.findSet(spec.page, spec.set);
-      const main = set?.children.find((n): n is ComponentNode => n.type === 'COMPONENT' && n.name === spec.variant);
+      const main = spec.component ? await this.findComponent(spec.page, spec.component) : (await this.findSet(spec.page, spec.set ?? ''))?.children.find((n): n is ComponentNode => n.type === 'COMPONENT' && n.name === spec.variant);
       if (!main) {
-        this.warnings.push(`Component ${spec.set} / ${spec.variant} not found: drew a label instead`);
-        parent.appendChild(await this.label(spec.text ?? spec.variant, 14, 600, { type: 'SOLID', color: hexToRgb('#5C5F66') }));
+        this.warnings.push(`Component ${spec.component ?? `${spec.set} / ${spec.variant}`} not found: drew a label instead`);
+        parent.appendChild(await this.label(spec.text ?? spec.component ?? spec.variant ?? '?', 14, 600, { type: 'SOLID', color: hexToRgb('#5C5F66') }));
         return;
       }
       const inst = main.createInstance();
       if (spec.name) inst.name = spec.name;
       parent.appendChild(inst);
+      if (spec.fillW) inst.layoutSizingHorizontal = 'FILL';
+      if (spec.vectorStroke) {
+        // Icon color: the inner vector's stroke, bound to the token. Kept when the icon is swapped (same layer name).
+        const paint = this.paint(spec.vectorStroke);
+        const walk = (n: SceneNode): void => {
+          if (n.type === 'VECTOR' && n.name === 'Vector') n.strokes = [paint];
+          if ('children' in n) for (const c of n.children) walk(c);
+        };
+        walk(inst);
+      }
+      if (spec.prop) this.pendingRefs.push({ node: inst, field: 'mainComponent', prop: spec.prop });
+      if (spec.visibleProp) this.pendingRefs.push({ node: inst, field: 'visible', prop: spec.visibleProp });
       const label = spec.text ? inst.children.find((n): n is TextNode => n.type === 'TEXT') : undefined;
       if (label && spec.text) {
         await figma.loadFontAsync(label.fontName);
@@ -715,6 +768,42 @@ class Writer {
     const f = figma.createFrame();
     parent.appendChild(f);
     await this.styleFrame(f, spec);
+    if (spec.visibleProp) this.pendingRefs.push({ node: f, field: 'visible', prop: spec.visibleProp });
+  }
+
+  /** Binds typography variables on a text node, as BDS binds its labels; the font for the bound family and weight is loaded first. */
+  async bindType(t: TextNode, bind: { fontSize?: VarRef; lineHeight?: VarRef; fontFamily?: VarRef; fontWeight?: VarRef }): Promise<void> {
+    const first = (ref?: VarRef): VariableValue | undefined => {
+      const v = ref ? this.findVar(ref.collection, ref.name) : undefined;
+      return v ? Object.values(v.valuesByMode)[0] : undefined;
+    };
+    const family = first(bind.fontFamily);
+    const weight = first(bind.fontWeight);
+    if (typeof family === 'string') {
+      const { font } = this.resolveFont(family, 'Inter', typeof weight === 'number' ? weight : 700);
+      await figma.loadFontAsync(font);
+      t.fontName = font;
+    }
+    for (const field of ['fontSize', 'lineHeight', 'fontFamily', 'fontWeight'] as const) {
+      const ref = bind[field];
+      const v = ref ? this.findVar(ref.collection, ref.name) : undefined;
+      if (!ref) continue;
+      if (!v) {
+        this.warnings.push(`Typography variable ${ref.collection}/${ref.name} not found`);
+        continue;
+      }
+      try {
+        t.setBoundVariable(field, v);
+      } catch (e) {
+        if (!this.warnedFonts.has(`bind:${field}`)) this.warnings.push(`Could not bind ${field} to ${ref.name}: ${String(e)}`);
+        this.warnedFonts.add(`bind:${field}`);
+      }
+    }
+  }
+
+  async findComponent(page: string, name: string): Promise<ComponentNode | undefined> {
+    const p = await this.page(page, false);
+    return p?.children.find((n): n is ComponentNode => n.type === 'COMPONENT' && n.name === name);
   }
 
   /** Applies a frame spec to a frame or a component (the variant itself), then draws its children. */
@@ -749,6 +838,15 @@ class Writer {
     f.counterAxisSizingMode = (horizontal ? spec.h : spec.w) !== undefined ? 'FIXED' : 'AUTO';
     for (const c of spec.children ?? []) await this.buildNode(c, f);
     if (spec.fillW && f.type === 'FRAME') f.layoutSizingHorizontal = 'FILL';
+    // Focus rings: sized once the frame has its final size, then stretch with it.
+    for (const r of this.rings.filter((x) => x.parent === f)) {
+      r.node.x = -r.offset;
+      r.node.y = -r.offset;
+      r.node.resize(f.width + r.offset * 2, f.height + r.offset * 2);
+      r.node.constraints = { horizontal: 'STRETCH', vertical: 'STRETCH' };
+      f.clipsContent = false;
+    }
+    this.rings = this.rings.filter((x) => x.parent !== f);
   }
 
   /**
@@ -788,11 +886,296 @@ class Writer {
       set.y = bottom + 80;
     }
     set.description = op.description ?? '';
-    this.layoutSet(set, op.props);
+    await this.applyProperties(set, op.properties ?? []);
+    if (op.grid) {
+      const g = this.layoutGrid(set, op.props, op.grid.cols);
+      await this.decorate(page, set, op, g);
+    } else this.layoutSet(set, op.props);
+  }
+
+  /** Adds or updates the set's component properties, then points the recorded layers at them. */
+  async applyProperties(set: ComponentSetNode, props: SetProperty[]): Promise<void> {
+    const keys = new Map<string, string>();
+    for (const p of props) {
+      const defs = set.componentPropertyDefinitions;
+      const existing = Object.keys(defs).find((k) => k.split('#')[0] === p.name && defs[k]?.type === p.type);
+      let value: string | boolean = p.value;
+      let preferred: { type: 'COMPONENT'; key: string }[] | undefined;
+      if (p.type === 'INSTANCE_SWAP') {
+        const main = await this.findComponent(p.page ?? '', String(p.value));
+        if (!main) {
+          this.warnings.push(`${set.name}: default ${p.name} component ${String(p.value)} not found`);
+          continue;
+        }
+        value = main.id;
+        const offered: { type: 'COMPONENT'; key: string }[] = [];
+        for (const n of p.preferred ?? []) {
+          const c = await this.findComponent(p.page ?? '', n);
+          if (c) offered.push({ type: 'COMPONENT', key: c.key });
+        }
+        preferred = offered;
+      }
+      try {
+        if (existing) {
+          set.editComponentProperty(existing, { defaultValue: value, ...(preferred ? { preferredValues: preferred } : {}) });
+          keys.set(p.name, existing);
+        } else keys.set(p.name, set.addComponentProperty(p.name, p.type, value, preferred ? { preferredValues: preferred } : undefined));
+      } catch (e) {
+        this.warnings.push(`${set.name}: could not set up property ${p.name}: ${String(e)}`);
+      }
+    }
+    for (const r of this.pendingRefs) {
+      const key = keys.get(r.prop);
+      if (!key) continue;
+      try {
+        r.node.componentPropertyReferences = { ...(r.node.componentPropertyReferences ?? {}), [r.field]: key };
+      } catch (e) {
+        this.warnings.push(`${set.name}: could not link ${r.node.name} to ${r.prop}: ${String(e)}`);
+      }
+    }
+    this.pendingRefs = [];
+  }
+
+  /** Lays variants out as a table: `cols` axes across, the other axes down. */
+  layoutGrid(set: ComponentSetNode, props: { name: string; values: string[] }[], cols: string[]): Grid {
+    const parse = (name: string): Record<string, string> => {
+      const out: Record<string, string> = {};
+      for (const part of name.split(',')) {
+        const [k, v] = part.split('=').map((y) => y.trim());
+        if (k && v) out[k] = v;
+      }
+      return out;
+    };
+    const colAxes = cols.map((c) => props.find((p) => p.name === c)).filter((p): p is { name: string; values: string[] } => !!p);
+    const rowAxes = props.filter((p) => cols.indexOf(p.name) < 0);
+    const combos = (axes: { name: string; values: string[] }[]): Record<string, string>[] => axes.reduce<Record<string, string>[]>((acc, a) => acc.flatMap((c) => a.values.map((v) => ({ ...c, [a.name]: v }))), [{}]);
+    const colCombos = combos(colAxes);
+    const rowCombos = combos(rowAxes);
+    const comps = set.children.filter((c): c is ComponentNode => c.type === 'COMPONENT');
+    const pad = 32;
+    const match = (combo: Record<string, string>, v: Record<string, string>) => Object.keys(combo).every((k) => combo[k] === v[k]);
+    const at = comps.map((c) => {
+      const v = parse(c.name);
+      return { c, col: Math.max(0, colCombos.findIndex((x) => match(x, v))), row: Math.max(0, rowCombos.findIndex((x) => match(x, v))) };
+    });
+    // Each column as wide as its widest variant (at least wide enough for its caption), each row as tall as its tallest.
+    const colW = colCombos.map((_, i) => Math.max(128, ...at.filter((a) => a.col === i).map((a) => a.c.width)) + 40);
+    const rowH = rowCombos.map((_, i) => Math.max(0, ...at.filter((a) => a.row === i).map((a) => a.c.height)) + 32);
+    const colX = colW.map((_, i) => pad + colW.slice(0, i).reduce((a, b) => a + b, 0));
+    const rowY = rowH.map((_, i) => pad + rowH.slice(0, i).reduce((a, b) => a + b, 0));
+    for (const a of at) {
+      a.c.x = colX[a.col] as number;
+      a.c.y = rowY[a.row] as number;
+    }
+    set.resizeWithoutConstraints(pad * 2 + colW.reduce((a, b) => a + b, 0) - 40, pad * 2 + rowH.reduce((a, b) => a + b, 0) - 32);
+    return { colCombos, rowCombos, colX, colW, rowY, rowH };
+  }
+
+  /** Captions for the grid's rows and columns, and a dark backdrop behind the dark-surface variants. */
+  async decorate(page: PageNode, set: ComponentSetNode, op: Extract<PluginOp, { op: 'ensureComponentTree' }>, g: Grid): Promise<void> {
+    const labels = `${SHEET_PREFIX}Labels · ${op.name}`;
+    const back = `${SHEET_PREFIX}Backdrop · ${op.name}`;
+    for (const n of page.children.slice()) if (n.name === labels || n.name === back) n.remove();
+    const bd = op.backdrop;
+    if (bd) {
+      const dark = set.children.filter((c) => c.name.indexOf(bd.match) >= 0);
+      if (dark.length) {
+        // The cells the dark variants occupy, so the backdrop lines up with the grid.
+        const cols = new Set(dark.map((c) => g.colX.indexOf(c.x)));
+        const rows = new Set(dark.map((c) => g.rowY.indexOf(c.y)));
+        const x0 = Math.min(...[...cols].map((i) => g.colX[i] ?? 0)) - 16;
+        const y0 = Math.min(...[...rows].map((i) => g.rowY[i] ?? 0)) - 16;
+        const x1 = Math.max(...[...cols].map((i) => (g.colX[i] ?? 0) + (g.colW[i] ?? 0) - 40)) + 16;
+        const y1 = Math.max(...[...rows].map((i) => (g.rowY[i] ?? 0) + (g.rowH[i] ?? 0) - 32)) + 16;
+        const r = figma.createRectangle();
+        r.name = back;
+        r.resize(x1 - x0, y1 - y0);
+        r.cornerRadius = 12;
+        r.fills = [this.paint(bd.fill)];
+        page.insertChild(Math.max(0, page.children.indexOf(set)), r);
+        r.x = set.x + x0;
+        r.y = set.y + y0;
+      }
+    }
+    if (!op.captions) return;
+    const grey: SolidPaint = { type: 'SOLID', color: hexToRgb('#5C5F66') };
+    const frame = figma.createFrame();
+    frame.name = labels;
+    frame.fills = [];
+    frame.clipsContent = false;
+    page.appendChild(frame);
+    const rowW = 260;
+    frame.resize(rowW + set.width, set.height + 40);
+    frame.x = set.x - rowW;
+    frame.y = set.y - 40;
+    const place = async (text: string, x: number, y: number, w: number) => {
+      const t = await this.label(text, 12, 500, grey);
+      t.textAutoResize = 'HEIGHT';
+      t.resize(w, t.height);
+      frame.appendChild(t);
+      t.x = x;
+      t.y = y;
+    };
+    for (const [i, c] of g.colCombos.entries()) await place(Object.values(c).join(' · '), rowW + (g.colX[i] ?? 0), 12, (g.colW[i] ?? 168) - 40);
+    for (const [i, r] of g.rowCombos.entries()) await place(Object.values(r).join(' · '), 0, 40 + (g.rowY[i] ?? 0) + 8, rowW - 24);
+  }
+
+  // ---------------------------------------------------------------- icons and workbooks
+  async ensureIcons(op: Extract<PluginOp, { op: 'ensureIcons' }>): Promise<void> {
+    const page = (await this.page(op.page)) as PageNode;
+    const paint = this.paint(op.color);
+    for (const [i, icon] of op.icons.entries()) {
+      let c = page.children.find((n): n is ComponentNode => n.type === 'COMPONENT' && n.name === icon.name);
+      if (c) for (const ch of c.children.slice()) ch.remove();
+      else {
+        c = figma.createComponent();
+        page.appendChild(c);
+      }
+      c.name = icon.name;
+      c.resize(24, 24);
+      c.fills = [];
+      c.clipsContent = false;
+      c.description = '24px line icon, 2px round stroke. Its color comes from the component it sits in.';
+      const v = figma.createVector();
+      v.name = 'Vector';
+      v.vectorPaths = [{ windingRule: 'NONE', data: icon.path }];
+      v.fills = [];
+      v.strokes = [paint];
+      v.strokeWeight = 2;
+      v.strokeCap = 'ROUND';
+      v.strokeJoin = 'ROUND';
+      c.appendChild(v);
+      v.x = icon.x;
+      v.y = icon.y;
+      v.constraints = { horizontal: 'SCALE', vertical: 'SCALE' };
+      c.x = (i % 8) * 72;
+      c.y = Math.floor(i / 8) * 72;
+    }
+  }
+
+  async ensureWorkbook(op: WorkbookSpec): Promise<void> {
+    const page = (await this.page(op.page)) as PageNode;
+    for (const n of page.children.slice()) if (n.name === op.name) n.remove();
+    const paintOf = (hex: string): SolidPaint => ({ type: 'SOLID', color: hexToRgb(hex) });
+    const ink = paintOf('#17181C');
+    const muted = paintOf('#5C5F66');
+    const white = paintOf('#FFFFFF');
+    const head = paintOf('#1D3B32');
+    const zebra = paintOf('#F6F7F9');
+    const line = paintOf('#E4E6EA');
+    const tones: Record<string, SolidPaint> = { ok: paintOf('#067647'), warn: paintOf('#B54708'), bad: paintOf('#B42318') };
+    const monoFamily = ['Roboto Mono', 'JetBrains Mono', 'IBM Plex Mono', 'Source Code Pro', 'Courier New'].find((f) => this.fonts.some((x) => x.family === f && x.style === 'Regular'));
+    const monoFont: FontName = monoFamily ? { family: monoFamily, style: 'Regular' } : this.resolveFont('Inter', 'Inter', 400).font;
+    await figma.loadFontAsync(monoFont);
+    const text = async (chars: string, size: number, weight: number, fill: SolidPaint, width?: number, mono = false): Promise<TextNode> => {
+      let t: TextNode;
+      if (mono) {
+        t = figma.createText();
+        t.fontName = monoFont;
+        t.characters = chars;
+        t.fontSize = size;
+        t.fills = [fill];
+      } else t = await this.label(chars, size, weight, fill);
+      if (width) {
+        t.textAutoResize = 'HEIGHT';
+        t.resize(width, t.height);
+      }
+      return t;
+    };
+    const root = this.stack('VERTICAL', 40, 64);
+    root.name = op.name;
+    root.fills = [white];
+    root.cornerRadius = 24;
+    page.appendChild(root);
+    root.appendChild(await text(op.kicker, 13, 600, tones.ok as SolidPaint));
+    root.appendChild(await text(op.title, 44, 600, ink));
+    root.appendChild(await text(op.intro, 18, 400, muted));
+    const index = this.stack('HORIZONTAL', 24);
+    for (const [i, sh] of op.sheets.entries()) index.appendChild(await text(`${String(i + 1).padStart(2, '0')} ${sh.title}`, 14, 500, muted));
+    root.appendChild(index);
+    const body = this.stack('HORIZONTAL', 48);
+    body.counterAxisAlignItems = 'MIN';
+    const cols = [this.stack('VERTICAL', 48), this.stack('VERTICAL', 48)];
+    for (const c of cols) body.appendChild(c);
+    root.appendChild(body);
+    for (const [i, sh] of op.sheets.entries()) {
+      this.onDetail(`Workbook: ${sh.title}`);
+      await tick();
+      const width = sh.widths.reduce((a, b) => a + b, 0);
+      const card = this.stack('VERTICAL', 12, 32);
+      card.name = `${String(i + 1).padStart(2, '0')} ${sh.title}`;
+      card.fills = [white];
+      card.strokes = [line];
+      card.strokeWeight = 1;
+      card.cornerRadius = 16;
+      card.appendChild(await text(`${String(i + 1).padStart(2, '0')} / WORKSHEET`, 11, 600, muted));
+      card.appendChild(await text(sh.title, 26, 600, ink));
+      card.appendChild(await text(sh.intro, 13, 400, muted, width));
+      const table = this.stack('VERTICAL', 0);
+      table.name = 'Table';
+      const row = async (cells: Cell[], header: boolean, n: number) => {
+        const r = this.stack('HORIZONTAL', 0);
+        r.counterAxisAlignItems = 'MIN';
+        r.fills = header ? [head] : n % 2 ? [zebra] : [];
+        for (const [j, cell] of cells.entries()) {
+          const w = sh.widths[j] ?? 120;
+          const c = this.stack('HORIZONTAL', 6, 0);
+          c.paddingLeft = c.paddingRight = 10;
+          c.paddingTop = c.paddingBottom = 8;
+          c.resize(w, 20);
+          c.primaryAxisSizingMode = 'FIXED';
+          c.counterAxisSizingMode = 'AUTO'; // resize() fixes both axes: let the row grow with wrapped text
+          const cl = typeof cell === 'string' ? { text: cell } : cell;
+          if ('swatch' in cl && cl.swatch) {
+            const sw = figma.createRectangle();
+            sw.resize(14, 14);
+            sw.cornerRadius = 3;
+            sw.fills = [cl.bind ? this.paint({ collection: cl.bind.collection, name: cl.bind.name, hex: cl.swatch }) : paintOf(cl.swatch)];
+            sw.strokes = [line];
+            sw.strokeWeight = 1;
+            c.appendChild(sw);
+          }
+          const tone = 'tone' in cl && cl.tone ? tones[cl.tone] : undefined;
+          c.appendChild(await text(cl.text, header ? 11 : 12, header || tone ? 600 : 400, header ? white : tone ?? ink, w - 20 - ('swatch' in cl && cl.swatch ? 20 : 0), !header && 'mono' in cl && !!cl.mono));
+          r.appendChild(c);
+        }
+        table.appendChild(r);
+      };
+      await row(sh.columns, true, 0);
+      for (const [n, cells] of sh.rows.entries()) {
+        await row(cells, false, n);
+        if (n % 20 === 19) await tick();
+      }
+      card.appendChild(table);
+      if (sh.note) card.appendChild(await text(sh.note, 12, 400, muted, width));
+      (cols[sh.col] ?? (cols[0] as FrameNode)).appendChild(card);
+    }
+    // Beside the component sets.
+    const right = page.children.filter((n) => n !== root).reduce((x, n) => Math.max(x, n.x + n.width), 0);
+    root.x = right + 240;
+    root.y = 0;
   }
 
   async apply(op: PluginOp): Promise<void> {
     switch (op.op) {
+      case 'ensureIcons': {
+        await this.ensureIcons(op);
+        return;
+      }
+      case 'ensureWorkbook': {
+        await this.ensureWorkbook(op);
+        return;
+      }
+      case 'removeIcons': {
+        const pg = await this.page(op.page, false);
+        if (pg) for (const n of pg.children.slice()) if (n.type === 'COMPONENT' && n.name.indexOf('Icon/') === 0) n.remove();
+        return;
+      }
+      case 'removeWorkbook': {
+        const pg = await this.page(op.page, false);
+        if (pg) for (const n of pg.children.slice()) if (n.name === op.name) n.remove();
+        return;
+      }
       case 'ensureComponentTree': {
         this.onDetail(`${op.page} / ${op.name}: ${op.variants.length} variants`);
         await this.ensureTree(op);
@@ -903,6 +1286,7 @@ class Writer {
           const modeId = this.modeId(c, mode);
           if ('hex' in val) v.setValueForMode(modeId, hexToRgba(val.hex));
           else if ('number' in val) v.setValueForMode(modeId, val.number);
+          else if ('string' in val) v.setValueForMode(modeId, val.string);
           else {
             const target = this.findVar(val.alias.collection, val.alias.name);
             if (!target) throw new Error(`Alias target ${val.alias.collection}/${val.alias.name} not found`);
@@ -1032,6 +1416,7 @@ function setSnap(w: Writer, set: ComponentSetNode): { snap: Snap; names: Record<
         return 'R';
       }
       if (n.type === 'COMPONENT_SET') return 'S';
+      if (n.type === 'VECTOR') return 'V';
       snap[`${base}${path}|fill`] = paintRef(w, n.fills[0]);
       snap[`${base}${path}|stroke`] = n.strokes.length ? paintRef(w, n.strokes[0]) : 'none';
       snap[`${base}${path}|radius`] = radiusRef(w, n);
@@ -1149,6 +1534,10 @@ function describe(op: PluginOp): string {
     case 'ensureResponsiveKit': return `Responsive components and screens (${op.layouts.map((l) => l.name).join(', ')})`;
     case 'removeResponsiveKit': return `Remove responsive components and screens`;
     case 'ensureComponentTree': return `Component set ${op.page} / ${op.name} (${op.variants.length} variants)`;
+    case 'ensureIcons': return `${op.icons.length} icons on ${op.page}`;
+    case 'ensureWorkbook': return `Workbook “${op.name}” (${op.sheets.length} worksheets)`;
+    case 'removeIcons': return `Remove icons from ${op.page}`;
+    case 'removeWorkbook': return `Remove workbook “${op.name}”`;
   }
 }
 
@@ -1173,7 +1562,7 @@ async function runBatches(batches: PluginBatch[], label: string): Promise<void> 
       const what = describe(op);
       w.onDetail = (detail) => progress(done + skipped, batch.index + 1, detail);
       // Report before slow ops and every few fast ones, then yield so the UI repaints.
-      if (op.op === 'ensureComponentSet' || op.op === 'ensureComponentTree' || op.op === 'ensureFoundationsSheet' || op.op === 'ensureResponsiveKit' || op.op === 'ensureTextStyle' || (done + skipped) % 10 === 0) {
+      if (op.op === 'ensureComponentSet' || op.op === 'ensureComponentTree' || op.op === 'ensureIcons' || op.op === 'ensureWorkbook' || op.op === 'ensureFoundationsSheet' || op.op === 'ensureResponsiveKit' || op.op === 'ensureTextStyle' || (done + skipped) % 10 === 0) {
         progress(done + skipped, batch.index + 1, what);
         await tick();
       }
@@ -1267,6 +1656,8 @@ async function verify(payload: PluginPayload): Promise<void> {
           if (!actual || typeof actual !== 'object' || !('r' in actual) || rgbaToHex(actual) !== val.hex.toUpperCase()) mismatches.push(`${op.name} (${mode}) ≠ ${val.hex}`);
         } else if ('number' in val) {
           if (actual !== val.number) mismatches.push(`${op.name} (${mode}) ≠ ${val.number}`);
+        } else if ('string' in val) {
+          if (actual !== val.string) mismatches.push(`${op.name} (${mode}) ≠ ${val.string}`);
         } else {
           const target = w.findVar(val.alias.collection, val.alias.name);
           if (!target || typeof actual !== 'object' || !('type' in actual) || actual.id !== target.id) mismatches.push(`${op.name} (${mode}) is not aliased to ${val.alias.name}`);
@@ -1295,6 +1686,15 @@ async function verify(payload: PluginPayload): Promise<void> {
       const got = page ? page.children.filter((n) => n.name.indexOf(SCREEN_PREFIX) === 0).length : 0;
       checked++;
       if (got !== want) mismatches.push(`${op.screensPage}: ${got} screens ≠ ${want}`);
+    } else if (op.op === 'ensureIcons') {
+      for (const icon of op.icons) {
+        checked++;
+        if (!(await w.findComponent(op.page, icon.name))) mismatches.push(`missing icon ${icon.name}`);
+      }
+    } else if (op.op === 'ensureWorkbook') {
+      const page = await w.page(op.page, false);
+      checked++;
+      if (!page || !page.children.some((n) => n.name === op.name)) mismatches.push(`missing workbook “${op.name}” on ${op.page}`);
     } else if (op.op === 'ensureComponentTree') {
       const set = await w.findSet(op.page, op.name);
       checked++;

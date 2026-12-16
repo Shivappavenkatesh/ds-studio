@@ -219,7 +219,8 @@ test('figma library: brand and layout modes, aliases resolve, a style set per la
   assert.ok(sum.componentSets.includes('Email button'));
   assert.deepEqual(sum.componentSets.slice(-5), ['Header', 'Hero', 'Card', 'ISI', 'Footer'].map((k) => `Responsive / ${k}`));
   const comps = M.components(m, m.discovery!);
-  assert.equal(sum.componentSets.length, 2 + comps.filter((c) => c.kind !== 'button').length + 5);
+  // Button, Icon Button, Button Group and Email button, a set per other component, then the responsive kit.
+  assert.equal(sum.componentSets.length, 4 + comps.filter((c) => c.kind !== 'button').length + 5);
   assert.equal(new Set(sum.componentSets).size, sum.componentSets.length, 'no two sets share a name');
   assert.equal(pl.components.length, comps.length, 'every proposed component is indexed');
   assert.ok(pl.components.filter((c) => c.set === 'Button').length === comps.filter((c) => c.kind === 'button').length);

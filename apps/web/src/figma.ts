@@ -17,10 +17,11 @@
  */
 
 import { RAMP_STEPS, colorPlan, components, coreTheme, layoutsOf, motionPlan, ramp, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState } from './mvp.ts';
-import { BUTTON_VARIANT, componentTree, fingerprint, type FrameSpec, type NodeSpec, type TreeVariantList } from './figmaComponents.ts';
+import { BUTTON_VARIANT, STATUS_LABEL, componentTree, fingerprint, type FrameSpec, type NodeSpec, type SetProperty, type TreeSet, type TreeVariantList } from './figmaComponents.ts';
+import { buttonFamily, buttonVariantName, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
 import type { Discovery } from './discovery.ts';
 
-type Val = { hex: string } | { number: number } | { alias: { collection: string; name: string } };
+type Val = { hex: string } | { number: number } | { string: string } | { alias: { collection: string; name: string } };
 interface Ref {
   collection: string;
   name: string;
@@ -57,7 +58,11 @@ export interface KitLayout {
 }
 export type FigmaOp =
   | { op: 'ensureCollection'; key: string; name: string; modes: string[] }
-  | { op: 'ensureVariable'; key: string; collection: string; name: string; type: 'COLOR' | 'FLOAT'; valuesByMode: Record<string, Val>; scopes: string[]; description?: string }
+  | { op: 'ensureVariable'; key: string; collection: string; name: string; type: 'COLOR' | 'FLOAT' | 'STRING'; valuesByMode: Record<string, Val>; scopes: string[]; description?: string }
+  | { op: 'ensureIcons'; key: string; page: string; icons: IconSpec[]; color: Ref }
+  | ({ op: 'ensureWorkbook'; key: string } & Workbook)
+  | { op: 'removeIcons'; key: string; page: string }
+  | { op: 'removeWorkbook'; key: string; page: string; name: string }
   | { op: 'ensureTextStyle'; key: string; name: string; family: string; fallbackFamily: string; weight: number; size: number; lineHeight: number; tracking: number; description?: string }
   | { op: 'ensurePage'; key: string; name: string }
   | { op: 'ensureComponentSet'; key: string; page: string; name: string; description?: string; props: { name: string; values: string[] }[]; variants: VariantSpec[] }
@@ -79,7 +84,7 @@ export type FigmaOp =
   | { op: 'removeVariable'; key: string; collection: string; name: string }
   | { op: 'removeTextStyle'; key: string; name: string }
   | { op: 'removeComponentSet'; key: string; page: string; name: string }
-  | { op: 'ensureComponentTree'; key: string; page: string; name: string; description?: string; props: { name: string; values: string[] }[]; variants: TreeVariantList };
+  | { op: 'ensureComponentTree'; key: string; page: string; name: string; description?: string; props: { name: string; values: string[] }[]; variants: TreeVariantList; properties?: SetProperty[]; grid?: TreeSet['grid']; captions?: boolean; backdrop?: TreeSet['backdrop'] };
 type NoKey<T> = T extends unknown ? Omit<T, 'key'> : never;
 export interface FigmaPayload {
   format: 'ds-studio/ops@1';
@@ -96,7 +101,7 @@ export interface FigmaPayload {
 }
 
 export const COLL = { primitives: 'Primitives', color: 'Color', shape: 'Shape', scales: 'Scales', responsive: 'Responsive' } as const;
-export const PAGES = { foundations: 'Foundations', components: 'Components', pharma: 'Components / Pharma', email: 'Components / Email', screens: 'Responsive layouts' } as const;
+export const PAGES = { foundations: 'Foundations', components: 'Components', button: 'Components / Button', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
 
 const styleName = (token: string) => token.split('.').map((w) => w[0]?.toUpperCase() + w.slice(1)).join(' '); // heading.1 → Heading 1
 const varSlug = (token: string) => token.replace(/\./g, '-'); // body.large → body-large
@@ -141,7 +146,7 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   };
   prim('base/white', '#FFFFFF', 'White');
   for (const r of cp.ramps) r.steps.forEach((h, i) => prim(`${r.id}/${RAMP_STEPS[i]}`, h, h === r.base ? 'Brand color (pinned)' : 'Generated'));
-  const brandSteps = [50, 600, 700];
+  const brandSteps = [50, 100, 600, 700, 800, 900];
   for (const t of ts) {
     const steps = ramp(t.primary);
     for (const s of brandSteps) prim(`brand/${t.brand.id}/${s}`, steps[RAMP_STEPS.indexOf(s)] as string, s === 600 ? `${t.brand.name} primary` : `${t.brand.name}`);
@@ -171,6 +176,21 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
     { name: 'border/safety', values: same('neutral/900'), scopes: ['STROKE_COLOR', 'FRAME_FILL', 'SHAPE_FILL'], description: 'ISI and boxed warnings. Locked: the same in every brand.' },
     { name: 'status/warning', values: same('warning/600'), scopes: ['FRAME_FILL', 'SHAPE_FILL', 'TEXT_FILL'] },
     { name: 'status/success', values: same('success/600'), scopes: ['FRAME_FILL', 'SHAPE_FILL', 'TEXT_FILL'] },
+    // Interactive and on-dark roles the component tokens alias (modelled on BDS's brand semantic layer).
+    { name: 'text/link', values: brandAlias(600, 'primary/600'), scopes: ['TEXT_FILL'] },
+    { name: 'text/link-hover', values: brandAlias(700, 'primary/700'), scopes: ['TEXT_FILL'] },
+    { name: 'border/action', values: brandAlias(600, 'primary/600'), scopes: ['STROKE_COLOR'] },
+    { name: 'border/focus', values: brandAlias(600, 'primary/600'), scopes: ['STROKE_COLOR'], description: 'Keyboard focus rings.' },
+    { name: 'surface/neutral-hover', values: same('neutral/100'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
+    { name: 'surface/brand-dark', values: brandAlias(900, 'primary/900'), scopes: ['FRAME_FILL', 'SHAPE_FILL'], description: 'Dark brand surfaces: heroes, banners, footers. On-dark tokens sit on it.' },
+    { name: 'action/primary-on-dark', values: same('base/white'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
+    { name: 'action/primary-hover-on-dark', values: brandAlias(100, 'primary/100'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
+    { name: 'text/on-action-on-dark', values: brandAlias(600, 'primary/600'), scopes: ['TEXT_FILL'] },
+    { name: 'text/on-action-hover-on-dark', values: brandAlias(900, 'primary/900'), scopes: ['TEXT_FILL'] },
+    { name: 'text/link-on-dark', values: same('base/white'), scopes: ['TEXT_FILL'] },
+    { name: 'border/action-on-dark', values: same('base/white'), scopes: ['STROKE_COLOR'] },
+    { name: 'border/focus-on-dark', values: same('base/white'), scopes: ['STROKE_COLOR'] },
+    { name: 'surface/hover-on-dark', values: brandAlias(800, 'primary/800'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
   ];
   const resolve = (v: Val): string => ('hex' in v ? v.hex : 'alias' in v ? (hexOf[`P:${v.alias.name}`] ?? '#FF00FF') : '#FF00FF');
   for (const s of SEM) {
@@ -220,41 +240,41 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   ];
   ops.push({ op: 'ensureFoundationsSheet', page: PAGES.foundations, sections });
 
-  // ---- buttons
-  type V = 'Primary' | 'Secondary' | 'Tertiary' | 'Danger';
-  type St = 'Default' | 'Hover' | 'Disabled';
-  // The project's button components decide which Variant values exist (a merged-away button drops out).
+  // ---- the Button family: tokens, icons, Button / Icon Button / Button Group and their workbook (figmaRecipes.ts)
+  type V = ButtonType;
+  // The project's button components decide which Type values exist (a merged-away button drops out).
   const comps = components(m, d);
   const found = new Set(comps.filter((c) => c.kind === 'button').map((c) => BUTTON_VARIANT[c.role]).filter((v): v is V => !!v));
   const buttonValues = (['Primary', 'Secondary', 'Tertiary', 'Danger'] as V[]).filter((v) => !found.size || found.has(v));
-  const variants: VariantSpec[] = [];
-  for (const size of ['M', 'L'] as const) {
-    for (const v of buttonValues) {
-      for (const st of ['Default', 'Hover', 'Disabled'] as St[]) {
-        const dis = st === 'Disabled';
-        const hov = st === 'Hover';
-        const fill = v === 'Primary' ? ref(dis ? 'control/disabled' : hov ? 'action/primary-hover' : 'action/primary') : v === 'Danger' ? ref(dis ? 'control/disabled' : hov ? 'action/danger-hover' : 'action/danger') : v === 'Secondary' ? ref(hov ? 'fill/accent' : 'surface/page') : null;
-        const stroke = v === 'Secondary' ? { ...ref(dis ? 'border/default' : hov ? 'action/primary-hover' : 'action/primary'), weight: 1 } : null;
-        const labelFill = dis ? ref('text/disabled') : v === 'Primary' || v === 'Danger' ? ref('action/on-primary') : ref(hov ? 'action/primary-hover' : 'action/primary');
-        variants.push({
-          name: `Variant=${v}, State=${st}, Size=${size}`,
-          height: size === 'M' ? 40 : 48,
-          paddingX: v === 'Tertiary' ? 8 : size === 'M' ? 20 : 24,
-          gap: 8,
-          radius: { collection: COLL.shape, name: 'radius/control', value: baseRadius },
-          fill,
-          stroke,
-          label: { text: v === 'Danger' ? 'Report an adverse event' : v === 'Secondary' ? 'Download PI' : v === 'Tertiary' ? 'Learn more' : 'Request a rep', family: font, fallbackFamily: 'Inter', weight: 600, size: size === 'M' ? 14 : 16, lineHeight: size === 'M' ? 20 : 24, fill: labelFill },
-        });
-      }
-    }
+  // System tokens alias the core ramps; their first-mode hex comes from the primitives.
+  for (const v of systemVariables()) {
+    const val = v.valuesByMode.Value;
+    if (val && 'alias' in val) hexOf[`S:${v.name}`] = hexOf[`P:${val.alias.name}`] ?? '#FF00FF';
   }
-  ops.push({ op: 'ensureComponentSet', page: PAGES.components, name: 'Button', description: 'Size L is the mobile size (48px touch target). Radius follows each brand’s Shape mode.', props: [{ name: 'Variant', values: buttonValues }, { name: 'State', values: ['Default', 'Hover', 'Disabled'] }, { name: 'Size', values: ['M', 'L'] }], variants });
-  const buttonOp = ops[ops.length - 1];
+  const recipe = buttonFamily({
+    brandModes,
+    fonts: Object.fromEntries(ts.map((t) => [t.brand.name, t.heading])),
+    radius: baseRadius,
+    radii: Object.fromEntries(ts.map((t) => [t.brand.name, t.radius])),
+    types: buttonValues,
+    hex: (coll, name) => (coll === 'System' ? hexOf[`S:${name}`] : hexOf[name]) ?? '#FF00FF',
+    pages: { button: PAGES.button, icons: PAGES.icons },
+  });
+  for (const c of recipe.collections) ops.push({ op: 'ensureCollection', name: c.name, modes: c.modes });
+  for (const v of recipe.variables) ops.push({ op: 'ensureVariable', ...v, valuesByMode: v.valuesByMode as Record<string, Val> });
+  ops.push({ op: 'ensurePage', name: PAGES.icons });
+  ops.push({ op: 'ensureIcons', page: PAGES.icons, icons: recipe.icons.icons, color: ref('text/primary') });
+  ops.push({ op: 'ensurePage', name: PAGES.button });
+  // The family's review status leads each description, as on every other component: the least advanced one wins.
+  const order = ['rejected', 'draft', 'review', 'approved'] as const;
+  const familyStatus = comps.filter((c) => c.kind === 'button').map((c) => statusOf(m, `c-${c.id}`)).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] ?? 'draft';
+  for (const set of recipe.sets) ops.push({ op: 'ensureComponentTree', ...set, description: `${STATUS_LABEL[familyStatus]} · Buttons. ${set.description}` });
+  ops.push({ op: 'ensureWorkbook', ...recipe.workbook });
+  const buttonOp = recipe.sets[0];
 
   // ---- every other proposed component: its own set, core on Components, pharma on Components / Pharma
   const radius = (name: string, value: number) => ({ collection: COLL.shape, name, value });
-  const ctx = { ref, control: radius('radius/control', baseRadius), card: radius('radius/card', 8), safety: radius('radius/safety', 0), pages: { core: PAGES.components, pharma: PAGES.pharma, buttons: PAGES.components }, brand: ts[0]?.brand.name ?? 'Brand', buttons: new Set<string>(buttonValues) };
+  const ctx = { ref, control: radius('radius/control', baseRadius), card: radius('radius/card', 8), safety: radius('radius/safety', 0), pages: { core: PAGES.components, pharma: PAGES.pharma, buttons: PAGES.button }, brand: ts[0]?.brand.name ?? 'Brand', buttons: new Set<string>(buttonValues), buttonVariant: (t: string) => buttonVariantName(t) };
   const compIndex: FigmaPayload['components'] = [];
   const trees = comps.map((c) => ({ c, tree: componentTree(c, statusOf(m, `c-${c.id}`), ctx) }));
   if (trees.some((x) => x.tree?.page === PAGES.pharma)) ops.push({ op: 'ensurePage', name: PAGES.pharma });
@@ -346,6 +366,8 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   for (const o of [...withKeys].reverse()) {
     if (o.op === 'ensureResponsiveKit') inv.push({ op: 'removeResponsiveKit', key: ik(), componentsPage: o.componentsPage, screensPage: o.screensPage });
     else if (o.op === 'ensureComponentSet' || o.op === 'ensureComponentTree') inv.push({ op: 'removeComponentSet', key: ik(), page: o.page, name: o.name });
+    else if (o.op === 'ensureIcons') inv.push({ op: 'removeIcons', key: ik(), page: o.page });
+    else if (o.op === 'ensureWorkbook') inv.push({ op: 'removeWorkbook', key: ik(), page: o.page, name: o.name });
     else if (o.op === 'ensureFoundationsSheet') inv.push({ op: 'removeFoundationsSheet', key: ik(), page: o.page });
     else if (o.op === 'ensureTextStyle') inv.push({ op: 'removeTextStyle', key: ik(), name: o.name });
     else if (o.op === 'ensureVariable') inv.push({ op: 'removeVariable', key: ik(), collection: o.collection, name: o.name });

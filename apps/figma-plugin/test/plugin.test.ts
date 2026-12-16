@@ -42,8 +42,21 @@ function mockFigma(fontFamilies = ['Inter', 'Arial']) {
       setBoundVariable(field: string, v: Any) { if (v) this.boundVariables[field] = { type: 'VARIABLE_ALIAS', id: v.id }; else delete this.boundVariables[field]; },
       explicitModes: {} as Any,
       setExplicitVariableModeForCollection(c: Any, modeId: string) { this.explicitModes[c.id] = modeId; },
-      createInstance() { const i = frame('INSTANCE'); i.mainComponent = this; i.width = this.width; i.height = this.height; return i; },
+      createInstance() {
+        const i = frame('INSTANCE');
+        i.mainComponent = this;
+        i.width = this.width;
+        i.height = this.height;
+        // Like Figma, an instance carries copies of its main component's layers.
+        const copy = (n: Any, parent: Any): Any => { const c = { ...n, id: id(), parent, fills: [...(n.fills ?? [])], strokes: [...(n.strokes ?? [])] }; if (n.children) c.children = n.children.map((x: Any) => copy(x, c)); return c; };
+        i.children.push(...this.children.map((x: Any) => copy(x, i)));
+        return i;
+      },
       pluginData: {} as Record<string, string>,
+      key: '', clipsContent: true, constraints: {} as Any, layoutPositioning: 'AUTO', componentPropertyReferences: null as Any,
+      componentPropertyDefinitions: {} as Any,
+      addComponentProperty(name: string, type: string, defaultValue: Any, options?: Any) { const k = `${name}#${id()}`; this.componentPropertyDefinitions[k] = { type, defaultValue, ...(options ?? {}) }; return k; },
+      editComponentProperty(k: string, def: Any) { Object.assign(this.componentPropertyDefinitions[k], def); return k; },
       getPluginData(k: string) { return this.pluginData[k] ?? ''; },
       setPluginData(k: string, v: string) { this.pluginData[k] = v; },
       remove() { detach(this); },
@@ -79,22 +92,26 @@ function mockFigma(fontFamilies = ['Inter', 'Arial']) {
       setBoundVariableForPaint: (paint: Any, _field: string, v: Any) => ({ ...paint, boundVariables: { color: { type: 'VARIABLE_ALIAS', id: v.id } } }),
     },
     createPage() {
-      const p = container({ id: id(), type: 'PAGE', name: 'Page', loaded: false, async loadAsync() { this.loaded = true; } });
+      const p = container({ id: id(), type: 'PAGE', name: 'Page', loaded: false, async loadAsync() { this.loaded = true; }, insertChild(i: number, child: Any) { detach(child); child.parent = this; this.children.splice(i, 0, child); } });
       pages.push(p);
       return p;
     },
-    createComponent: () => frame('COMPONENT'),
+    createComponent: () => { const c = frame('COMPONENT'); c.key = `key-${c.id}`; return c; },
+    createVector: () => ({ id: id(), type: 'VECTOR', name: '', x: 0, y: 0, width: 24, height: 24, vectorPaths: [], fills: [], strokes: [], strokeWeight: 1, strokeCap: 'NONE', strokeJoin: 'MITER', constraints: {}, parent: null, componentPropertyReferences: null, remove() { detach(this); } }),
     createFrame: () => frame('FRAME'),
     createRectangle: () => ({
       id: id(), type: 'RECTANGLE', name: '', x: 0, y: 0, width: 100, height: 100, fills: [], strokes: [], strokeWeight: 1, strokeAlign: 'INSIDE', cornerRadius: 0, boundVariables: {} as Any, parent: null,
       resize(w: number, h: number) { this.width = w; this.height = h; },
       setBoundVariable(field: string, v: Any) { if (v) this.boundVariables[field] = { type: 'VARIABLE_ALIAS', id: v.id }; else delete this.boundVariables[field]; },
+      layoutPositioning: 'AUTO', constraints: {} as Any, componentPropertyReferences: null as Any,
       remove() { detach(this); },
     }),
     createText: () => ({
       id: id(), type: 'TEXT', name: '', x: 0, y: 0, width: 40, height: 16, characters: '', fontName: null, fontSize: 12, fills: [], textAutoResize: 'WIDTH_AND_HEIGHT', textStyleId: '', parent: null,
       resize(w: number, h: number) { this.width = w; this.height = h; },
       async setTextStyleIdAsync(sid: string) { this.textStyleId = sid; },
+      boundVariables: {} as Any, componentPropertyReferences: null as Any,
+      setBoundVariable(field: string, v: Any) { if (v) this.boundVariables[field] = { type: 'VARIABLE_ALIAS', id: v.id }; else delete this.boundVariables[field]; },
       remove() { detach(this); },
     }),
     currentPage: null as Any,
@@ -393,4 +410,97 @@ test('edits made by hand in Figma: reported against the baseline, kept by update
   assert.equal(last('protected').changes.length, 4);
   assert.equal(Math.round(p600.valuesByMode[prim.modes[0].modeId].b * 255), 0xa8, 'rejected: back to the system value');
   assert.equal(last('changes').changes.length, 4);
+});
+
+test('Button family at BDS depth: 144 variants, component tokens, typography variables, focus ring, icon swap, group, workbook', async () => {
+  const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
+  const m = M.sampleState('acme');
+  const d = M.sampleDiscovery('acme')!;
+  m.discovery = d;
+  m.consolidated = true;
+  const mock = mockFigma(['Inter', 'Arial']);
+  vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
+  const send = (type: string, p?: unknown) => mock.figma.ui.onmessage({ type, payload: p });
+  await send('load', JSON.parse(JSON.stringify(figmaLibrary('acme', m, d))));
+  await send('apply');
+  const result = mock.messages.find((x: Any) => x.type === 'result');
+  assert.equal(result.failed.length, 0, result.failed.map((f: Any) => f.error).join('; '));
+  const verify = mock.messages.find((x: Any) => x.type === 'verify');
+  assert.equal(verify.mismatches.length, 0, verify.mismatches.join('; '));
+
+  const page = mock.pages.find((p: Any) => p.name === 'Components / Button');
+  const set = (n: string) => page.children.find((x: Any) => x.type === 'COMPONENT_SET' && x.name === n);
+  const button = set('Button');
+  const types = M.components(m, d).filter((c) => c.kind === 'button').length;
+  assert.equal(button.children.length, types * 4 * 3 * 2 * 2, 'Type × State × Icon position × Theme × Size');
+  const v = (name: string) => button.children.find((c: Any) => c.name === name);
+  const comp = (n: string) => mock.variables.find((x: Any) => x.name === n);
+  const coll = (n: string) => mock.collections.find((c: Any) => c.name === n);
+  for (const c of ['System', 'Typography', 'Component']) assert.ok(coll(c), `${c} collection`);
+
+  // Primary hover on light: background and label bound to the component tokens, which alias the brand semantic layer.
+  const hover = v('Type=Primary, State=Hover / Pressed, Icon position=Leading, Theme=Light, Size=Regular');
+  assert.equal(hover.fills[0].boundVariables.color.id, comp('button/on-light/primary/bg-hover').id);
+  const bgHover = comp('button/on-light/primary/bg-hover');
+  assert.equal((Object.values(bgHover.valuesByMode)[0] as Any).id, mock.variables.find((x: Any) => x.name === 'action/primary-hover').id, 'component token aliases the semantic color');
+  const label = hover.children.find((c: Any) => c.name === 'Label');
+  assert.equal(label.fills[0].boundVariables.color.id, comp('button/on-light/primary/text-hover').id);
+  assert.equal(label.boundVariables.fontSize.id, comp('button/default/size').id, 'label size is a typography variable');
+  assert.equal(label.boundVariables.fontFamily.id, comp('font/body').id);
+  const icon = hover.children.find((c: Any) => c.name === 'Icon');
+  assert.equal(icon.type, 'INSTANCE');
+  assert.equal(icon.children.find((c: Any) => c.name === 'Vector').strokes[0].boundVariables.color.id, comp('button/on-light/primary/icon-hover').id, 'icon color is the icon token');
+
+  // Focus: a 2px ring 4px outside, out of the auto layout. Large: 16px padding and the large label size.
+  const focus = v('Type=Secondary, State=Focus, Icon position=None, Theme=Dark, Size=Regular');
+  const ring = focus.children.find((c: Any) => c.name === 'Focus ring');
+  assert.equal(ring.layoutPositioning, 'ABSOLUTE');
+  assert.equal(ring.strokeWeight, 2);
+  assert.equal(ring.strokeAlign, 'OUTSIDE');
+  assert.equal(ring.x, -4);
+  assert.equal(ring.strokes[0].boundVariables.color.id, comp('button/on-dark/focus-ring').id);
+  assert.equal(focus.strokes[0].boundVariables.color.id, comp('button/on-dark/secondary/border').id);
+  const large = v('Type=Primary, State=Default, Icon position=None, Theme=Light, Size=Large');
+  assert.equal(large.paddingTop, 16);
+  assert.equal(large.children[0].boundVariables.fontSize.id, comp('button/large/size').id);
+  const disabled = v('Type=Primary, State=Disabled, Icon position=None, Theme=Light, Size=Regular');
+  assert.equal(disabled.fills[0].boundVariables.color.id, comp('button/on-light/primary/bg-disabled').id);
+
+  // Component properties: a Label text property and an Icon swap offering the icon set.
+  const defs = Object.entries(button.componentPropertyDefinitions) as [string, Any][];
+  const labelProp = defs.find(([k]) => k.startsWith('Label#'));
+  const iconProp = defs.find(([k]) => k.startsWith('Icon#'));
+  assert.ok(labelProp && labelProp[1].type === 'TEXT');
+  assert.ok(iconProp && iconProp[1].type === 'INSTANCE_SWAP' && iconProp[1].preferredValues.length >= 15);
+  assert.equal(label.componentPropertyReferences.characters, labelProp[0]);
+  assert.equal(icon.componentPropertyReferences.mainComponent, iconProp[0]);
+  const icons = mock.pages.find((p: Any) => p.name === 'Icons').children.filter((c: Any) => c.type === 'COMPONENT');
+  assert.ok(icons.length >= 15 && icons.every((c: Any) => c.children[0].type === 'VECTOR' && c.children[0].name === 'Vector'));
+
+  // Icon Button and Button Group.
+  assert.equal(set('Icon Button').children.length, types * 2 * 4);
+  const group = set('Button Group');
+  const mobile = group.children.find((c: Any) => c.name.startsWith('Device=Mobile') && c.name.includes('Primary + Secondary') && c.name.endsWith('Light'));
+  assert.equal(mobile.layoutMode, 'VERTICAL');
+  assert.ok(mobile.children.every((c: Any) => c.type === 'INSTANCE' && c.layoutSizingHorizontal === 'FILL'));
+  const groupBool = (Object.entries(group.componentPropertyDefinitions) as [string, Any][]).find(([k]) => k.startsWith('Secondary Button#'));
+  assert.ok(groupBool && groupBool[1].defaultValue === true);
+  assert.equal(mobile.children[1].componentPropertyReferences.visible, groupBool[0]);
+
+  // Captions, the dark backdrop and the workbook.
+  assert.ok(page.children.some((n: Any) => n.name === 'DS Studio · Labels · Button'));
+  assert.ok(page.children.some((n: Any) => n.name === 'DS Studio · Backdrop · Button'));
+  const wb = page.children.find((n: Any) => n.name === 'Button token architecture · Workbook');
+  const texts: string[] = [];
+  const all = (n: Any) => { if (n.type === 'TEXT') texts.push(n.characters); (n.children ?? []).forEach(all); };
+  all(wb);
+  for (const t of ['Variant coverage', 'State matrix', 'Layout & typography', 'Variable & alias registry', 'Audit notes', 'button/on-light/primary/bg-hover']) assert.ok(texts.includes(t), t);
+  assert.ok(texts.some((t) => /:1 · (AA|AAA)$/.test(t)), 'contrast is checked');
+
+  // Re-applying updates in place: same variant ids.
+  const ids = button.children.map((c: Any) => c.id).join();
+  await send('load', JSON.parse(JSON.stringify(figmaLibrary('acme', m, d, 2))));
+  await send('apply');
+  assert.equal(set('Button').children.map((c: Any) => c.id).join(), ids);
+  assert.equal(page.children.filter((n: Any) => n.name === 'Button token architecture · Workbook').length, 1);
 });

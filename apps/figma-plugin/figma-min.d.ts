@@ -49,9 +49,13 @@ interface SolidPaint {
   boundVariables?: { color?: VariableAlias };
 }
 
+type ComponentPropertyType = 'BOOLEAN' | 'TEXT' | 'INSTANCE_SWAP' | 'VARIANT';
+interface ComponentPropertyDefinition { type: ComponentPropertyType; defaultValue: string | boolean; variantOptions?: string[]; preferredValues?: { type: 'COMPONENT' | 'COMPONENT_SET'; key: string }[] }
 interface BaseSceneNode {
   readonly id: string;
   readonly type: string;
+  componentPropertyReferences?: { [field in 'characters' | 'mainComponent' | 'visible']?: string } | null;
+  visible?: boolean;
   name: string;
   x: number;
   y: number;
@@ -71,6 +75,7 @@ interface TextNode extends BaseSceneNode {
   layoutSizingHorizontal: 'FIXED' | 'HUG' | 'FILL';
   resize(width: number, height: number): void;
   setTextStyleIdAsync(styleId: string): Promise<void>;
+  setBoundVariable(field: 'fontSize' | 'lineHeight' | 'fontFamily' | 'fontWeight', variable: Variable | null): void;
 }
 
 interface FrameLikeNode extends BaseSceneNode {
@@ -94,6 +99,7 @@ interface FrameLikeNode extends BaseSceneNode {
   strokeLeftWeight: number;
   strokeRightWeight: number;
   layoutSizingHorizontal: 'FIXED' | 'HUG' | 'FILL';
+  clipsContent: boolean;
   cornerRadius: number;
   readonly children: ReadonlyArray<SceneNode>;
   readonly boundVariables?: Record<string, VariableAlias | VariableAlias[] | undefined>;
@@ -119,11 +125,14 @@ interface RectangleNode extends BaseSceneNode {
   cornerRadius: number;
   layoutSizingHorizontal: 'FIXED' | 'HUG' | 'FILL';
   readonly boundVariables?: Record<string, VariableAlias | VariableAlias[] | undefined>;
+  layoutPositioning: 'AUTO' | 'ABSOLUTE';
+  constraints: { horizontal: 'MIN' | 'MAX' | 'STRETCH' | 'CENTER' | 'SCALE'; vertical: 'MIN' | 'MAX' | 'STRETCH' | 'CENTER' | 'SCALE' };
   resize(width: number, height: number): void;
   setBoundVariable(field: 'topLeftRadius' | 'topRightRadius' | 'bottomLeftRadius' | 'bottomRightRadius' | 'width' | 'height', variable: Variable | null): void;
 }
 interface ComponentNode extends FrameLikeNode {
   readonly type: 'COMPONENT';
+  readonly key: string;
   createInstance(): InstanceNode;
 }
 interface InstanceNode extends FrameLikeNode {
@@ -131,8 +140,21 @@ interface InstanceNode extends FrameLikeNode {
 }
 interface ComponentSetNode extends FrameLikeNode {
   readonly type: 'COMPONENT_SET';
+  readonly componentPropertyDefinitions: Record<string, ComponentPropertyDefinition>;
+  addComponentProperty(name: string, type: 'BOOLEAN' | 'TEXT' | 'INSTANCE_SWAP', defaultValue: string | boolean, options?: { preferredValues?: { type: 'COMPONENT' | 'COMPONENT_SET'; key: string }[] }): string;
+  editComponentProperty(key: string, def: { name?: string; defaultValue?: string | boolean; preferredValues?: { type: 'COMPONENT' | 'COMPONENT_SET'; key: string }[] }): string;
 }
-type SceneNode = ComponentNode | ComponentSetNode | InstanceNode | TextNode | FrameNode | RectangleNode;
+interface VectorNode extends BaseSceneNode {
+  readonly type: 'VECTOR';
+  vectorPaths: { windingRule: 'NONZERO' | 'EVENODD' | 'NONE'; data: string }[];
+  fills: SolidPaint[];
+  strokes: SolidPaint[];
+  strokeWeight: number;
+  strokeCap: 'NONE' | 'ROUND' | 'SQUARE';
+  strokeJoin: 'MITER' | 'BEVEL' | 'ROUND';
+  constraints: { horizontal: 'MIN' | 'MAX' | 'STRETCH' | 'CENTER' | 'SCALE'; vertical: 'MIN' | 'MAX' | 'STRETCH' | 'CENTER' | 'SCALE' };
+}
+type SceneNode = ComponentNode | ComponentSetNode | InstanceNode | TextNode | FrameNode | RectangleNode | VectorNode;
 
 interface PageNode {
   readonly id: string;
@@ -140,6 +162,7 @@ interface PageNode {
   name: string;
   readonly children: ReadonlyArray<SceneNode>;
   appendChild(child: SceneNode): void;
+  insertChild(index: number, child: SceneNode): void;
   loadAsync(): Promise<void>;
 }
 
@@ -158,6 +181,7 @@ interface PluginAPI {
   createComponent(): ComponentNode;
   createFrame(): FrameNode;
   createRectangle(): RectangleNode;
+  createVector(): VectorNode;
   createText(): TextNode;
   combineAsVariants(nodes: ComponentNode[], parent: PageNode): ComponentSetNode;
   setCurrentPageAsync(page: PageNode): Promise<void>;
