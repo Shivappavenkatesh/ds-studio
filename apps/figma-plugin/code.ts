@@ -46,7 +46,7 @@ type PluginOp =
 /** A component property the set exposes besides its variant axes. Mirrors apps/web/src/figmaComponents.ts. */
 /** Where each column and row of a laid-out set starts, and how big it is (each sized to its own content). */
 interface Grid { colCombos: Record<string, string>[]; rowCombos: Record<string, string>[]; colX: number[]; colW: number[]; rowY: number[]; rowH: number[] }
-interface SetProperty { name: string; type: 'BOOLEAN' | 'TEXT' | 'INSTANCE_SWAP'; value: boolean | string; page?: string; preferred?: string[] }
+interface SetProperty { name: string; type: 'BOOLEAN' | 'TEXT' | 'INSTANCE_SWAP' | 'SLOT'; value: boolean | string; page?: string; preferred?: string[] }
 interface IconSpec { name: string; path: string; x: number; y: number }
 /** A component workbook: worksheets of tables, as BDS documents its components. Mirrors apps/web/src/figmaRecipes.ts. */
 type Cell = string | { text: string; swatch?: string; mono?: boolean; tone?: 'ok' | 'warn' | 'bad'; bind?: VarRef };
@@ -76,6 +76,8 @@ type NodeSpec =
       radius?: RadiusRef;
       children?: NodeSpec[];
       visibleProp?: string;
+      /** Drawn as a slot bound to this SLOT property of the set: instances replace its content. */
+      slot?: string;
     }
   | { t: 'text'; name?: string; text: string; style: string; fill: ColorRef; w?: number; fillW?: boolean; bind?: { fontSize?: VarRef; lineHeight?: VarRef; fontFamily?: VarRef; fontWeight?: VarRef }; prop?: string; visibleProp?: string; underline?: boolean; align?: 'CENTER' }
   | { t: 'rect'; name?: string; w: number; h: number; fill?: ColorRef; radius?: RadiusRef; fillW?: boolean; stroke?: ColorRef & { weight: number; align?: 'INSIDE' | 'OUTSIDE' | 'CENTER' }; ring?: { offset: number } }
@@ -181,7 +183,9 @@ class Writer {
   variables = new Map<string, Variable>(); // `${collectionId}:${name}`
   textStyles = new Map<string, TextStyle>();
   /** Layers waiting for the set's component properties (text, swap, visibility), linked once the set exists. */
-  pendingRefs: { node: SceneNode; field: 'characters' | 'mainComponent' | 'visible'; prop: string }[] = [];
+  pendingRefs: { node: SceneNode; field: 'characters' | 'mainComponent' | 'visible' | 'slotContentId'; prop: string }[] = [];
+  /** The variant being drawn: slots are created on it. */
+  slotOwner: ComponentNode | null = null;
   /** Focus rings waiting for their parent's final size. */
   rings: { node: RectangleNode; parent: FrameLikeNode; offset: number }[] = [];
   fonts: FontName[] = [];
@@ -778,9 +782,19 @@ class Writer {
       }
       return;
     }
-    const f = figma.createFrame();
+    const owner = spec.slot ? this.slotOwner : null;
+    if (spec.slot && !owner?.createSlot && !this.warnedFonts.has('slot')) {
+      this.warnings.push('This version of Figma cannot create slots: drew plain frames instead');
+      this.warnedFonts.add('slot');
+    }
+    const f: FrameNode | SlotNode = owner?.createSlot ? owner.createSlot() : figma.createFrame();
     parent.appendChild(f);
     await this.styleFrame(f, spec);
+    if (spec.slot && f.type === 'SLOT') {
+      // Figma names the slot's property after the layer.
+      f.name = spec.slot;
+      this.pendingRefs.push({ node: f, field: 'slotContentId', prop: spec.slot });
+    }
     if (spec.visibleProp) this.pendingRefs.push({ node: f, field: 'visible', prop: spec.visibleProp });
   }
 
@@ -850,7 +864,7 @@ class Writer {
     f.primaryAxisSizingMode = (horizontal ? spec.w : spec.h) !== undefined ? 'FIXED' : 'AUTO';
     f.counterAxisSizingMode = (horizontal ? spec.h : spec.w) !== undefined ? 'FIXED' : 'AUTO';
     for (const c of spec.children ?? []) await this.buildNode(c, f);
-    if (spec.fillW && f.type === 'FRAME') f.layoutSizingHorizontal = 'FILL';
+    if (spec.fillW && (f.type === 'FRAME' || f.type === 'SLOT')) f.layoutSizingHorizontal = 'FILL';
     // Focus rings: sized once the frame has its final size, then stretch with it.
     for (const r of this.rings.filter((x) => x.parent === f)) {
       r.node.x = -r.offset;
@@ -881,7 +895,9 @@ class Writer {
           c = figma.createComponent();
           set.appendChild(c);
         } else for (const ch of c.children.slice()) ch.remove();
+        this.slotOwner = c;
         await this.styleFrame(c, v.root);
+        this.slotOwner = null;
         c.name = v.name;
       }
       for (const [name, c] of existing) if (!wanted.has(name)) c.remove();
@@ -890,7 +906,9 @@ class Writer {
       for (const v of op.variants) {
         const c = figma.createComponent();
         page.appendChild(c);
+        this.slotOwner = c;
         await this.styleFrame(c, v.root);
+        this.slotOwner = null;
         c.name = v.name;
         made.push(c);
       }
@@ -912,6 +930,11 @@ class Writer {
   async applyProperties(set: ComponentSetNode, props: SetProperty[]): Promise<void> {
     const keys = new Map<string, string>();
     for (const p of props) {
+      if (p.type === 'SLOT') {
+        const key = await this.slotProperty(set, p);
+        if (key) keys.set(p.name, key);
+        continue;
+      }
       const defs = set.componentPropertyDefinitions;
       const existing = Object.keys(defs).find((k) => k.split('#')[0] === p.name && defs[k]?.type === p.type);
       let value: string | boolean = p.value;
@@ -949,6 +972,49 @@ class Writer {
       }
     }
     this.pendingRefs = [];
+    // Every variant's slot now points at one property per name: drop the copies Figma made with each slot.
+    const used = new Set<string>();
+    const walk = (n: SceneNode): void => {
+      const k = n.type === 'SLOT' ? n.componentPropertyReferences?.slotContentId : undefined;
+      if (k) used.add(k);
+      if ('children' in n && n.type !== 'INSTANCE') for (const c of n.children) walk(c);
+    };
+    for (const v of set.children) walk(v);
+    const defs = set.componentPropertyDefinitions;
+    for (const k of Object.keys(defs))
+      if (defs[k]?.type === 'SLOT' && !used.has(k))
+        try {
+          set.deleteComponentProperty(k);
+        } catch {
+          /* Figma still holds it: leave it */
+        }
+  }
+
+  /**
+   * One SLOT property for every variant's slot of that name: the set's existing one, or the one Figma made with the
+   * first slot, named and given its preferred components (the building blocks designers are offered).
+   */
+  async slotProperty(set: ComponentSetNode, p: SetProperty): Promise<string | undefined> {
+    const defs = set.componentPropertyDefinitions;
+    const mine = this.pendingRefs.filter((r) => r.field === 'slotContentId' && r.prop === p.name);
+    let key = Object.keys(defs).find((k) => k.split('#')[0] === p.name && defs[k]?.type === 'SLOT') ?? mine.map((r) => r.node.componentPropertyReferences?.slotContentId).find((k): k is string => !!k && !!defs[k]);
+    if (!key) {
+      if (mine.length) this.warnings.push(`${set.name}: slot ${p.name} has no property`);
+      return undefined;
+    }
+    const offered: { type: 'COMPONENT' | 'COMPONENT_SET'; key: string }[] = [];
+    for (const n of p.preferred ?? []) {
+      const s = await this.findSet(p.page ?? '', n);
+      const c = s ? undefined : await this.findComponent(p.page ?? '', n);
+      if (s) offered.push({ type: 'COMPONENT_SET', key: s.key });
+      else if (c) offered.push({ type: 'COMPONENT', key: c.key });
+    }
+    try {
+      key = set.editComponentProperty(key, { ...(key.split('#')[0] !== p.name ? { name: p.name } : {}), preferredValues: offered });
+    } catch (e) {
+      this.warnings.push(`${set.name}: could not set up slot ${p.name}: ${String(e)}`);
+    }
+    return key;
   }
 
   /** Lays variants out as a table: `cols` axes across, the other axes down. */

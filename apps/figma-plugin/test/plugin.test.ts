@@ -56,7 +56,26 @@ function mockFigma(fontFamilies = ['Inter', 'Arial']) {
       key: '', clipsContent: true, constraints: {} as Any, layoutPositioning: 'AUTO', componentPropertyReferences: null as Any,
       componentPropertyDefinitions: {} as Any,
       addComponentProperty(name: string, type: string, defaultValue: Any, options?: Any) { const k = `${name}#${id()}`; this.componentPropertyDefinitions[k] = { type, defaultValue, ...(options ?? {}) }; return k; },
-      editComponentProperty(k: string, def: Any) { Object.assign(this.componentPropertyDefinitions[k], def); return k; },
+      editComponentProperty(k: string, def: Any) {
+        const { name, ...rest } = def;
+        Object.assign(this.componentPropertyDefinitions[k], rest);
+        if (!name || k.split('#')[0] === name) return k;
+        const nk = `${name}#${k.split('#')[1]}`;
+        this.componentPropertyDefinitions[nk] = this.componentPropertyDefinitions[k];
+        delete this.componentPropertyDefinitions[k];
+        return nk;
+      },
+      deleteComponentProperty(k: string) { delete this.componentPropertyDefinitions[k]; },
+      // Like Figma: a slot layer and its SLOT property, on the set when the component is a variant.
+      createSlot() {
+        const s = frame('SLOT');
+        this.appendChild(s);
+        const owner = this.parent?.type === 'COMPONENT_SET' ? this.parent : this;
+        const k = `Slot#${id()}`;
+        owner.componentPropertyDefinitions[k] = { type: 'SLOT', preferredValues: [] };
+        s.componentPropertyReferences = { slotContentId: k };
+        return s;
+      },
       getPluginData(k: string) { return this.pluginData[k] ?? ''; },
       setPluginData(k: string, v: string) { this.pluginData[k] = v; },
       remove() { detach(this); },
@@ -119,8 +138,14 @@ function mockFigma(fontFamilies = ['Inter', 'Arial']) {
     viewport: { zoomedTo: null as Any, scrollAndZoomIntoView(nodes: Any[]) { this.zoomedTo = nodes; } },
     combineAsVariants(nodes: Any[], parent: Any) {
       const set = frame('COMPONENT_SET');
+      set.key = `key-${set.id}`;
       parent.appendChild(set);
-      for (const n of nodes) set.appendChild(n);
+      for (const n of nodes) {
+        set.appendChild(n);
+        // Like Figma, the variants' own properties (slots) move to the set.
+        Object.assign(set.componentPropertyDefinitions, n.componentPropertyDefinitions);
+        n.componentPropertyDefinitions = {};
+      }
       return set;
     },
     showUI() {},
@@ -596,4 +621,90 @@ test('Form, link, card, accordion and tabs families: pages, component tokens, pr
   }
   const formsWb = texts(pg('Components / Forms').children.find((n: Any) => n.name === 'Form controls token architecture · Workbook')).map((x: Any) => x.characters);
   assert.ok(formsWb.some((x: string) => /meets 3:1/.test(x)), 'control borders are checked against 3:1');
+});
+
+test('Navigation and footer families: slots shared across variants, preferred building blocks, tokens, workbooks', async () => {
+  const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
+  const m = M.sampleState('acme');
+  const d = M.sampleDiscovery('acme')!;
+  m.discovery = d;
+  m.consolidated = true;
+  const mock = mockFigma(['Inter', 'Arial']);
+  vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
+  const send = (type: string, p?: unknown) => mock.figma.ui.onmessage({ type, payload: p });
+  await send('load', JSON.parse(JSON.stringify(figmaLibrary('acme', m, d))));
+  await send('apply');
+  const result = mock.messages.find((x: Any) => x.type === 'result');
+  assert.equal(result.failed.length, 0, result.failed.map((f: Any) => f.error).join('; '));
+  assert.equal(result.warnings?.length ?? 0, 0, (result.warnings ?? []).join('; '));
+
+  const pg = (n: string) => mock.pages.find((p: Any) => p.name === n);
+  const set = (page: string, n: string) => pg(page).children.find((x: Any) => x.type === 'COMPONENT_SET' && x.name === n);
+  const tok = (n: string) => mock.variables.find((x: Any) => x.name === n);
+  const props = (s: Any) => Object.keys(s.componentPropertyDefinitions).map((k) => k.split('#')[0]).sort();
+  const find = (n: Any, f: (x: Any) => boolean, out: Any[] = []): Any[] => { if (f(n)) out.push(n); (n.children ?? []).forEach((c: Any) => find(c, f, out)); return out; };
+  const texts = (n: Any) => find(n, (x) => x.type === 'TEXT').map((x) => x.characters);
+
+  // Local Navigation: every Desktop variant's links sit in one "Links" slot; Mobile ones in "Mobile links".
+  const S = 'Components / Section navigation';
+  const local = set(S, 'Local Navigation');
+  assert.equal(local.children.length, 6);
+  assert.deepEqual(props(local), ['Links', 'Mobile links', 'Section']);
+  const slotDefs = Object.entries(local.componentPropertyDefinitions).filter(([, v]: Any) => v.type === 'SLOT');
+  assert.deepEqual(slotDefs.map(([k]) => k.split('#')[0]).sort(), ['Links', 'Mobile links'], 'one property per slot name, duplicates removed');
+  const linksKey = slotDefs.find(([k]) => k.startsWith('Links#'))![0];
+  const slots = find(local, (x) => x.type === 'SLOT');
+  assert.equal(slots.length, 4, 'two desktop variants and two open mobile variants');
+  for (const s of slots) assert.ok(s.componentPropertyReferences.slotContentId.startsWith(s.name), s.name);
+  assert.equal(slots.filter((s: Any) => s.componentPropertyReferences.slotContentId === linksKey).length, 2);
+  const deskSlot = slots.find((s: Any) => s.name === 'Links');
+  assert.deepEqual(deskSlot.children.map((c: Any) => texts(c)[0]), ['Overview', 'Dosing', 'Side effects', 'Storage', 'Travel']);
+  assert.equal(deskSlot.children[1].mainComponent.name, 'Theme=Light, State=Current');
+  const linkSet = set(S, '_Local Nav Link');
+  assert.equal(JSON.stringify((local.componentPropertyDefinitions[linksKey] as Any).preferredValues), JSON.stringify([{ type: 'COMPONENT_SET', key: linkSet.key }]));
+  assert.ok(linkSet.key.startsWith('key-'));
+
+  // Right Rail: a slot per device, offered _Right Rail Item.
+  const rail = set('Components / Right Rail', 'Right Rail');
+  assert.deepEqual(props(rail), ['Desktop content', 'Heading', 'Mobile content']);
+  const railSlot = find(rail, (x) => x.type === 'SLOT')[0];
+  assert.equal(railSlot.children.length, 2);
+  assert.equal(railSlot.children[0].mainComponent.parent.name, '_Right Rail Item');
+
+  // Header: tokens bound, building blocks instanced, the logo placeholder shared with the footer.
+  const H = 'Components / Header';
+  const desk = set(H, 'Global Navigation').children.find((c: Any) => c.name === 'Device=Desktop, State=Default, Theme=Light');
+  assert.equal(desk.children[0].fills[0].boundVariables.color.id, tok('global-nav/on-light/bg').id);
+  const menu = desk.children[1];
+  assert.equal(menu.children.length, 7);
+  assert.ok(menu.children[6].componentPropertyReferences.visible.startsWith('Link 7#'));
+  assert.deepEqual(props(set(H, 'Global Navigation')), ['Button', 'Link 5', 'Link 6', 'Link 7', 'Search']);
+  assert.equal(set(H, 'Global Navigation').children.length, 6);
+  const hover = set(H, '_Header Link').children.find((c: Any) => c.name === 'Theme=Light, State=Hover / Active');
+  assert.equal(hover.strokeBottomWeight, 3);
+  assert.equal(hover.strokes[0].boundVariables.color.id, tok('nav-link/on-light/underline').id);
+  const footer = set('Components / Footer', 'Footer');
+  assert.equal(footer.children.length, 8);
+  const logos = find(footer, (x) => x.type === 'INSTANCE' && x.mainComponent?.parent?.name === '_Logo');
+  assert.equal(logos.length, 8, 'every footer uses the header’s logo placeholder');
+  assert.ok(tok('footer/on-light/social-facebook'), 'social tokens');
+
+  // A workbook per page, slots listed in the coverage sheet.
+  for (const [page, title] of [[H, 'Header'], [S, 'Section navigation'], ['Components / Right Rail', 'Right Rail'], ['Components / Footer', 'Footer']]) {
+    const wb = pg(page as string).children.find((n: Any) => n.name === `${title} token architecture · Workbook`);
+    assert.ok(wb, `${title} workbook`);
+    const t = texts(wb);
+    assert.ok(t.some((x: string) => /:1 · (AA|AAA)$/.test(x)), `${title}: contrast checked`);
+    assert.ok(!t.some((x: string) => /fails AA/.test(x)), `${title}: no failing pairs`);
+  }
+  assert.ok(texts(pg(S).children.find((n: Any) => n.name === 'Section navigation token architecture · Workbook')).some((x: string) => /Links slot · _Local Nav Link/.test(x)));
+
+  // Re-applying keeps one property per slot and the same variants.
+  const ids = local.children.map((c: Any) => c.id).join();
+  await send('load', JSON.parse(JSON.stringify(figmaLibrary('acme', m, d, 2))));
+  await send('apply');
+  assert.equal(set(S, 'Local Navigation').children.map((c: Any) => c.id).join(), ids);
+  const after = Object.entries(set(S, 'Local Navigation').componentPropertyDefinitions).filter(([, v]: Any) => v.type === 'SLOT');
+  assert.equal(after.length, 2);
+  for (const s of find(set(S, 'Local Navigation'), (x) => x.type === 'SLOT')) assert.ok(set(S, 'Local Navigation').componentPropertyDefinitions[s.componentPropertyReferences.slotContentId], 'slots point at live properties');
 });

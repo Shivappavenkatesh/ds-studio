@@ -49,12 +49,12 @@ interface SolidPaint {
   boundVariables?: { color?: VariableAlias };
 }
 
-type ComponentPropertyType = 'BOOLEAN' | 'TEXT' | 'INSTANCE_SWAP' | 'VARIANT';
-interface ComponentPropertyDefinition { type: ComponentPropertyType; defaultValue: string | boolean; variantOptions?: string[]; preferredValues?: { type: 'COMPONENT' | 'COMPONENT_SET'; key: string }[] }
+type ComponentPropertyType = 'BOOLEAN' | 'TEXT' | 'INSTANCE_SWAP' | 'VARIANT' | 'SLOT';
+interface ComponentPropertyDefinition { type: ComponentPropertyType; defaultValue?: string | boolean; variantOptions?: string[]; preferredValues?: { type: 'COMPONENT' | 'COMPONENT_SET'; key: string }[] }
 interface BaseSceneNode {
   readonly id: string;
   readonly type: string;
-  componentPropertyReferences?: { [field in 'characters' | 'mainComponent' | 'visible']?: string } | null;
+  componentPropertyReferences?: { [field in 'characters' | 'mainComponent' | 'visible' | 'slotContentId']?: string } | null;
   visible?: boolean;
   name: string;
   x: number;
@@ -119,6 +119,10 @@ interface FrameLikeNode extends BaseSceneNode {
 interface FrameNode extends FrameLikeNode {
   readonly type: 'FRAME';
 }
+/** A slot: an auto-layout area of a component whose content instances can replace (a SLOT component property). */
+interface SlotNode extends FrameLikeNode {
+  readonly type: 'SLOT';
+}
 interface RectangleNode extends BaseSceneNode {
   readonly type: 'RECTANGLE';
   fills: SolidPaint[];
@@ -137,15 +141,19 @@ interface ComponentNode extends FrameLikeNode {
   readonly type: 'COMPONENT';
   readonly key: string;
   createInstance(): InstanceNode;
+  /** Adds a slot and its SLOT property (named after the slot layer). Missing in older Figma versions. */
+  createSlot?(): SlotNode;
 }
 interface InstanceNode extends FrameLikeNode {
   readonly type: 'INSTANCE';
 }
 interface ComponentSetNode extends FrameLikeNode {
   readonly type: 'COMPONENT_SET';
+  readonly key: string;
   readonly componentPropertyDefinitions: Record<string, ComponentPropertyDefinition>;
   addComponentProperty(name: string, type: 'BOOLEAN' | 'TEXT' | 'INSTANCE_SWAP', defaultValue: string | boolean, options?: { preferredValues?: { type: 'COMPONENT' | 'COMPONENT_SET'; key: string }[] }): string;
   editComponentProperty(key: string, def: { name?: string; defaultValue?: string | boolean; preferredValues?: { type: 'COMPONENT' | 'COMPONENT_SET'; key: string }[] }): string;
+  deleteComponentProperty(key: string): void;
 }
 interface VectorNode extends BaseSceneNode {
   readonly type: 'VECTOR';
@@ -157,7 +165,7 @@ interface VectorNode extends BaseSceneNode {
   strokeJoin: 'MITER' | 'BEVEL' | 'ROUND';
   constraints: { horizontal: 'MIN' | 'MAX' | 'STRETCH' | 'CENTER' | 'SCALE'; vertical: 'MIN' | 'MAX' | 'STRETCH' | 'CENTER' | 'SCALE' };
 }
-type SceneNode = ComponentNode | ComponentSetNode | InstanceNode | TextNode | FrameNode | RectangleNode | VectorNode;
+type SceneNode = ComponentNode | ComponentSetNode | InstanceNode | TextNode | FrameNode | SlotNode | RectangleNode | VectorNode;
 
 interface PageNode {
   readonly id: string;

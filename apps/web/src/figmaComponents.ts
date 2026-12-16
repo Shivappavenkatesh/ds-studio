@@ -3,8 +3,8 @@
  * (see NodeSpec, mirrored in apps/figma-plugin/code.ts). Every color is a Color variable, radii are Shape variables
  * and text uses the Desktop text styles, so brand modes and later token changes flow through. Pure, no DOM.
  *
- * Buttons, form controls, cards, accordions and tabs are not drawn here: they are detailed families with their own
- * pages and tokens (figmaRecipes.ts, figmaFamilies.ts), and the components found on the sites map onto them.
+ * Buttons, form controls, cards, accordions, tabs and navigation are not drawn here: they are detailed families with their own
+ * pages and tokens (figmaRecipes.ts, figmaFamilies.ts, figmaNavigation.ts), and the components found on the sites map onto them.
  */
 
 import { KIND_META, type Kind } from './discovery.ts';
@@ -27,7 +27,7 @@ export interface VarRef {
   name: string;
 }
 export type NodeSpec =
-  | { t: 'frame'; name?: string; dir?: 'H' | 'V'; w?: number; h?: number; fillW?: boolean; pad?: number | [number, number, number, number]; gap?: number; main?: Align; cross?: 'MIN' | 'CENTER' | 'MAX'; fill?: ColorRef; stroke?: ColorRef & { weight: number; side?: 'bottom' | 'top' | 'left' }; radius?: RadiusRef; children?: NodeSpec[]; visibleProp?: string }
+  | { t: 'frame'; name?: string; dir?: 'H' | 'V'; w?: number; h?: number; fillW?: boolean; pad?: number | [number, number, number, number]; gap?: number; main?: Align; cross?: 'MIN' | 'CENTER' | 'MAX'; fill?: ColorRef; stroke?: ColorRef & { weight: number; side?: 'bottom' | 'top' | 'left' }; radius?: RadiusRef; children?: NodeSpec[]; visibleProp?: string; slot?: string }
   | {
       t: 'text';
       name?: string;
@@ -83,10 +83,13 @@ export type TreeVariantList = { name: string; root: FrameSpec }[];
 /** A component property the set exposes, besides its variant axes. */
 export interface SetProperty {
   name: string;
-  type: 'BOOLEAN' | 'TEXT' | 'INSTANCE_SWAP';
-  /** BOOLEAN: true/false; TEXT: the default text; INSTANCE_SWAP: the default component's name on `page`. */
+  type: 'BOOLEAN' | 'TEXT' | 'INSTANCE_SWAP' | 'SLOT';
+  /**
+   * BOOLEAN: true/false; TEXT: the default text; INSTANCE_SWAP: the default component's name on `page`; SLOT: unused
+   * (the content is the slot frame's children: a frame spec with `slot` set to this property's name).
+   */
   value: boolean | string;
-  /** INSTANCE_SWAP: the page of the components offered, and their names (preferred values). */
+  /** INSTANCE_SWAP and SLOT: the page of the components (or sets) offered, and their names (preferred values). */
   page?: string;
   preferred?: string[];
 }
@@ -137,7 +140,7 @@ const BARS: [string, string, number, string][] = [
 const S = { display: 'Desktop/Display', h3: 'Desktop/Heading 3', h4: 'Desktop/Heading 4', body: 'Desktop/Body', bodyL: 'Desktop/Body Large', small: 'Desktop/Small', legal: 'Desktop/Legal' };
 
 /** Kinds drawn as detailed families (figmaRecipes.ts, figmaFamilies.ts) instead of a set of their own. */
-export const FAMILY_KINDS = new Set<Kind>(['button', 'input', 'dropdown', 'checkbox', 'card', 'accordion', 'tabs']);
+export const FAMILY_KINDS = new Set<Kind>(['button', 'input', 'dropdown', 'checkbox', 'card', 'accordion', 'tabs', 'navigation']);
 
 export function componentTree(c: Component, status: ItemStatus, x: TreeContext): TreeSet | null {
   if (FAMILY_KINDS.has(c.kind)) return null;
@@ -161,22 +164,6 @@ export function componentTree(c: Component, status: ItemStatus, x: TreeContext):
       body = one(F({ w: 640, stroke: border(), radius: x.card, children: [row(cols, true), ...rows.map((r) => row(r, false))] }));
       break;
     }
-    case 'navigation|header':
-    case 'navigation|portal-header':
-      body = states('Layout', ['Desktop', 'Mobile'], (l) => {
-        const w = l === 'Desktop' ? 1440 : 375;
-        const margin = l === 'Desktop' ? 120 : 16;
-        const bar = F({ dir: 'H', h: l === 'Desktop' ? 64 : 56, fillW: true, pad: [0, margin, 0, margin], main: 'SPACE_BETWEEN', fill: ref('surface/page'), stroke: { ...border(), side: 'bottom' }, children: [T(x.brand, S.h4, 'action/primary'), l === 'Desktop' ? F({ dir: 'H', gap: 24, children: ['Efficacy', 'Safety', 'Dosing', 'Resources'].map((t) => T(t, S.body, 'text/primary')) }) : T('Menu ☰', S.body, 'text/primary')] });
-        const top = F({ dir: 'H', h: 32, fillW: true, pad: [0, margin, 0, margin], main: 'SPACE_BETWEEN', fill: ref('surface/inverse'), children: [T('For US healthcare professionals', S.legal, 'text/inverse'), ...(l === 'Desktop' ? [T('Prescribing Information · Patient site', S.legal, 'text/inverse')] : [])] });
-        return F({ w, children: c.role === 'portal-header' ? [top, bar] : [bar] });
-      });
-      break;
-    case 'navigation|footer':
-      body = states('Layout', ['Desktop', 'Mobile'], (l) => {
-        const margin = l === 'Desktop' ? 120 : 16;
-        return F({ w: l === 'Desktop' ? 1440 : 375, pad: [32, margin, 32, margin], gap: 12, fill: ref('surface/inverse'), children: [F({ dir: l === 'Desktop' ? 'H' : 'V', gap: l === 'Desktop' ? 24 : 8, children: ['Privacy', 'Terms', 'Contact us', 'Report an adverse event'].map((t) => T(t, S.small, 'text/inverse')) }), T(`© ${x.brand}. This site is intended for US residents only.`, S.legal, 'text/inverse', { fillW: true })] });
-      });
-      break;
     case 'modal|dialog':
     case 'modal|exit': {
       const exit = c.role === 'exit';

@@ -167,6 +167,9 @@ const TYPE_VARS: [string, number, string][] = [
   ['font-weight/regular', 400, 'FONT_WEIGHT'],
 ];
 
+/** The body typography variables the families add, for workbooks that document them without adding them again. */
+export const familyTypeVariables = (brandModes: string[]): RecipeVariable[] => TYPE_VARS.map(([name, n, scope]): RecipeVariable => ({ collection: TYPOGRAPHY_COLLECTION, name, type: 'FLOAT', valuesByMode: Object.fromEntries(brandModes.map((m) => [m, { number: n }])), scopes: [scope] }));
+
 export function componentFamilies(ctx: FamilyCtx): Families {
   const hexOf = (token: string) => {
     const t = TARGET.get(token);
@@ -175,7 +178,7 @@ export function componentFamilies(ctx: FamilyCtx): Families {
   const ref = (token: string): ColorRef => ({ collection: COMPONENT_COLLECTION, name: token, hex: hexOf(token) });
   const variables: RecipeVariable[] = [
     ...TOKENS.map(([name, [coll, target]]): RecipeVariable => ({ collection: COMPONENT_COLLECTION, name, type: 'COLOR', valuesByMode: { Value: { alias: { collection: coll, name: target } } }, scopes: scopesOf(name) })),
-    ...TYPE_VARS.map(([name, n, scope]): RecipeVariable => ({ collection: TYPOGRAPHY_COLLECTION, name, type: 'FLOAT', valuesByMode: Object.fromEntries(ctx.brandModes.map((m) => [m, { number: n }])), scopes: [scope] })),
+    ...familyTypeVariables(ctx.brandModes),
   ];
 
   // ---- building helpers
@@ -777,7 +780,7 @@ export function componentFamilies(ctx: FamilyCtx): Families {
 }
 
 // ---------------------------------------------------------------- a family workbook (same layout as the Button workbook)
-function familyWorkbook(o: { page: string; title: string; sets: TreeSet[]; variables: RecipeVariable[]; matrix: Cell[][]; layout: Cell[][]; audit: [string, string][]; hexOf: (v: RecipeVariable) => string | null }): Workbook {
+export function familyWorkbook(o: { page: string; title: string; sets: TreeSet[]; variables: RecipeVariable[]; matrix: Cell[][]; layout: Cell[][]; audit: [string, string][]; hexOf: (v: RecipeVariable) => string | null }): Workbook {
   const uses = new Map<string, number>();
   for (const set of o.sets)
     for (const v of set.variants) {
@@ -791,7 +794,7 @@ function familyWorkbook(o: { page: string; title: string; sets: TreeSet[]; varia
       for (const r of seen) uses.set(r, (uses.get(r) ?? 0) + 1);
     }
   const mono = (text: string): Cell => ({ text, mono: true });
-  const coverage: Cell[][] = o.sets.map((s, i) => [String(i + 1), s.name, String(s.variants.length), s.props.map((p) => `${p.name}: ${p.values.join(' / ')}`).join(' · '), (s.properties ?? []).map((p) => (p.type === 'INSTANCE_SWAP' ? `${p.name} swap · ${p.preferred?.length ?? 0} icons` : p.type === 'BOOLEAN' ? `${p.name} · boolean` : `${p.name} · text`)).join(' · ') || '—']);
+  const coverage: Cell[][] = o.sets.map((s, i) => [String(i + 1), s.name, String(s.variants.length), s.props.map((p) => `${p.name}: ${p.values.join(' / ')}`).join(' · '), (s.properties ?? []).map((p) => (p.type === 'INSTANCE_SWAP' ? `${p.name} swap · ${p.preferred?.length ?? 0} icons` : p.type === 'SLOT' ? `${p.name} slot · ${p.preferred?.join(', ') ?? 'any'}` : p.type === 'BOOLEAN' ? `${p.name} · boolean` : `${p.name} · text`)).join(' · ') || '—']);
   const registry: Cell[][] = o.variables.map((v, i) => {
     const val = Object.values(v.valuesByMode)[0];
     const target = val && 'alias' in val ? `${val.alias.collection} / ${val.alias.name}` : val && 'number' in val ? String(val.number) : val && 'string' in val ? val.string : '—';
