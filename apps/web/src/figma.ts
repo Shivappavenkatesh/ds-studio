@@ -11,18 +11,20 @@
  *   Text styles  "<Layout>/<Step>", e.g. Mobile/Heading 1 (email styles use Arial)
  *   Foundations page   specimen bound to the variables and styles
  *   Family pages       Button, Forms, Link, Card, Accordion, Tabs (figmaRecipes.ts, figmaFamilies.ts), Header,
- *                      Section navigation, Right Rail, Footer (figmaNavigation.ts): sets, tokens and a workbook each
+ *                      Section navigation, Right Rail, Footer (figmaNavigation.ts), ISI, Alerts, References, Data Callout,
+ *                      Highlight, Table, Data Visualization, Quote (figmaContent.ts): sets, tokens and a workbook each
  *   Components page    a set per other proposed core component (figmaComponents.ts),
  *                      and Header, Hero, Card, ISI, Footer with a Layout variant each
- *   Components / Pharma  a set per proposed pharma component (ISI, safety, references, HCP gate, clinical data)
+ *   Components / Pharma  a set per other proposed pharma component (HCP gate)
  *   Responsive layouts page   one screen per layout built from those components, and one per brand
  */
 
 import { RAMP_STEPS, colorPlan, components, coreTheme, layoutsOf, motionPlan, ramp, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState } from './mvp.ts';
 import { BUTTON_VARIANT, STATUS_LABEL, componentTree, fingerprint, type FrameSpec, type NodeSpec, type SetProperty, type TreeSet, type TreeVariantList } from './figmaComponents.ts';
-import { buttonFamily, buttonVariantName, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
+import { buttonFamily, buttonVariantName, contrast, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
 import { FAMILY_SET_KIND, KIND_FAMILY_SET, componentFamilies } from './figmaFamilies.ts';
 import { NAV_ROLE_SET, NAV_SET_KIND, SOCIAL_COLORS, navigationFamilies } from './figmaNavigation.ts';
+import { CONTENT_SET_KIND, contentFamilies, contentSetFor } from './figmaContent.ts';
 import type { Discovery } from './discovery.ts';
 
 type Val = { hex: string } | { number: number } | { string: string } | { alias: { collection: string; name: string } };
@@ -105,7 +107,7 @@ export interface FigmaPayload {
 }
 
 export const COLL = { primitives: 'Primitives', color: 'Color', shape: 'Shape', scales: 'Scales', responsive: 'Responsive' } as const;
-export const PAGES = { foundations: 'Foundations', components: 'Components', button: 'Components / Button', forms: 'Components / Forms', link: 'Components / Link', card: 'Components / Card', accordion: 'Components / Accordion', tabs: 'Components / Tabs', header: 'Components / Header', section: 'Components / Section navigation', rightRail: 'Components / Right Rail', footer: 'Components / Footer', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
+export const PAGES = { foundations: 'Foundations', components: 'Components', button: 'Components / Button', forms: 'Components / Forms', link: 'Components / Link', card: 'Components / Card', accordion: 'Components / Accordion', tabs: 'Components / Tabs', header: 'Components / Header', section: 'Components / Section navigation', rightRail: 'Components / Right Rail', footer: 'Components / Footer', isi: 'Components / ISI', alerts: 'Components / Alerts', references: 'Components / References', dataCallout: 'Components / Data Callout', highlight: 'Components / Highlight', table: 'Components / Table', dataViz: 'Components / Data Visualization', quote: 'Components / Quote', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
 
 const styleName = (token: string) => token.split('.').map((w) => w[0]?.toUpperCase() + w.slice(1)).join(' '); // heading.1 → Heading 1
 const varSlug = (token: string) => token.replace(/\./g, '-'); // body.large → body-large
@@ -267,13 +269,22 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   const comps = components(m, d);
   const found = new Set(comps.filter((c) => c.kind === 'button').map((c) => BUTTON_VARIANT[c.role]).filter((v): v is V => !!v));
   const buttonValues = (['Primary', 'Secondary', 'Tertiary', 'Danger'] as V[]).filter((v) => !found.size || found.has(v));
-  // System tokens alias the core ramps; their first-mode hex comes from the primitives.
-  for (const v of systemVariables()) {
+  // System tokens alias the core ramps; their first-mode hex comes from the primitives. Status text takes the first
+  // step from 700 that reads at AA on its tint (green and amber ramps often need 800).
+  const statusText = Object.fromEntries(
+    (['danger', 'warning', 'success'] as const).map((s) => {
+      const steps = cp.ramps.find((r) => r.id === s)?.steps ?? [];
+      const step = [700, 800, 900].find((n) => contrast(steps[RAMP_STEPS.indexOf(n)] ?? '#000000', steps[0] ?? '#FFFFFF') >= 4.5) ?? 900;
+      return [s, `${s}/${step}`];
+    }),
+  );
+  for (const v of systemVariables(statusText)) {
     const val = v.valuesByMode.Value;
     if (val && 'alias' in val) hexOf[`S:${v.name}`] = hexOf[`P:${val.alias.name}`] ?? '#FF00FF';
   }
   const recipe = buttonFamily({
     brandModes,
+    statusText,
     fonts: Object.fromEntries(ts.map((t) => [t.brand.name, t.heading])),
     radius: baseRadius,
     radii: Object.fromEntries(ts.map((t) => [t.brand.name, t.radius])),
@@ -317,11 +328,20 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
     buttonType: recipe.sets.some((x) => x.name === 'Button') ? primaryType : null,
   });
   for (const v of nav.variables) ops.push({ op: 'ensureVariable', ...v, valuesByMode: v.valuesByMode as Record<string, Val> });
+  // ---- content: ISI, alerts, references and footnotes, data callout, highlight, table, data visualization, quote (figmaContent.ts)
+  const content = contentFamilies({
+    brandModes,
+    cardRadius: 8,
+    hex: (coll, name) => (coll === 'System' ? hexOf[`S:${name}`] : hexOf[name]) ?? '#FF00FF',
+    pages: { isi: PAGES.isi, alerts: PAGES.alerts, references: PAGES.references, dataCallout: PAGES.dataCallout, highlight: PAGES.highlight, table: PAGES.table, dataViz: PAGES.dataViz, quote: PAGES.quote, icons: PAGES.icons, link: PAGES.link, button: PAGES.button },
+    buttonTypes: recipe.sets.some((x) => x.name === 'Button') ? buttonValues : [],
+  });
+  for (const v of content.variables) ops.push({ op: 'ensureVariable', ...v, valuesByMode: v.valuesByMode as Record<string, Val> });
   const familyOps = new Map<string, NoKey<FigmaOp>>();
-  for (const fp of [...families.pages, ...nav.pages]) {
+  for (const fp of [...families.pages, ...nav.pages, ...content.pages]) {
     ops.push({ op: 'ensurePage', name: fp.page });
     for (const set of fp.sets) {
-      const o: NoKey<FigmaOp> = { op: 'ensureComponentTree', ...set, description: `${STATUS_LABEL[kindStatus(FAMILY_SET_KIND[set.name] ?? NAV_SET_KIND[set.name])]} · ${set.description}` };
+      const o: NoKey<FigmaOp> = { op: 'ensureComponentTree', ...set, description: `${STATUS_LABEL[kindStatus(FAMILY_SET_KIND[set.name] ?? NAV_SET_KIND[set.name] ?? CONTENT_SET_KIND[set.name])]} · ${set.description}` };
       familyOps.set(set.name, o);
       ops.push(o);
     }
@@ -336,7 +356,7 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   if (trees.some((x) => x.tree?.page === PAGES.pharma)) ops.push({ op: 'ensurePage', name: PAGES.pharma });
   for (const { c, tree } of trees) {
     if (!tree) {
-      const setName = c.kind === 'button' ? 'Button' : c.kind === 'navigation' ? (NAV_ROLE_SET[c.role] ?? 'Global Navigation') : (KIND_FAMILY_SET[c.kind] ?? c.name);
+      const setName = c.kind === 'button' ? 'Button' : c.kind === 'navigation' ? (NAV_ROLE_SET[c.role] ?? 'Global Navigation') : (contentSetFor(c.kind, c.role) ?? KIND_FAMILY_SET[c.kind] ?? c.name);
       compIndex.push({ id: c.id, set: setName, fp: fingerprint([c.kind === 'button' ? buttonOp : familyOps.get(setName), statusOf(m, `c-${c.id}`)]) });
       continue;
     }

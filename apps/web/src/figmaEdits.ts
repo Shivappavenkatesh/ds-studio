@@ -9,6 +9,7 @@ import type { Discovery } from './discovery.ts';
 import { BUTTON_VARIANT, fingerprint } from './figmaComponents.ts';
 import { FAMILY_SET_KIND, FAMILY_TOKEN_KIND } from './figmaFamilies.ts';
 import { NAV_SET_KIND, NAV_SET_ROLE, NAV_TOKEN_KIND } from './figmaNavigation.ts';
+import { CONTENT_SET_KIND, CONTENT_SET_ROLE, CONTENT_TOKEN_KIND } from './figmaContent.ts';
 import { figmaLibrary } from './figma.ts';
 import { TYPE_STEPS, components, log, typeSlug, type FigmaEdit, type MvpState } from './mvp.ts';
 
@@ -50,7 +51,7 @@ export function classify(m: MvpState, d: Discovery, c: Incoming): Pick<FigmaEdit
       // Component tokens belong to their component: button/on-light/primary/bg → the Primary button, form/border → the inputs.
       const [group = '', , type] = name.split('/');
       const cs = components(m, d);
-      const kind = FAMILY_TOKEN_KIND[group] ?? NAV_TOKEN_KIND[group] ?? group;
+      const kind = FAMILY_TOKEN_KIND[group] ?? NAV_TOKEN_KIND[group] ?? CONTENT_TOKEN_KIND[group] ?? group;
       const comp = kind === 'button' ? (cs.find((c) => c.kind === 'button' && BUTTON_VARIANT[c.role]?.toLowerCase() === type) ?? cs.find((c) => c.kind === 'button')) : cs.find((c) => c.kind === kind);
       return { item: comp ? `c-${comp.id}` : 'f-color', locked: false, structure: false };
     }
@@ -68,7 +69,9 @@ export function classify(m: MvpState, d: Discovery, c: Incoming): Pick<FigmaEdit
 function componentFor(m: MvpState, d: Discovery, set: string, variant: string) {
   const cs = components(m, d);
   // Family sets stand for every component of their kind found on the sites (Text Input ← text and search fields).
-  const kind = FAMILY_SET_KIND[set] ?? NAV_SET_KIND[set];
+  const kind = FAMILY_SET_KIND[set] ?? NAV_SET_KIND[set] ?? CONTENT_SET_KIND[set];
+  const role = CONTENT_SET_ROLE[set];
+  if (kind && role) return cs.find((c) => c.kind === kind && c.role === role) ?? cs.find((c) => c.kind === kind);
   if (kind === 'navigation') return cs.find((c) => c.kind === kind && c.role === (NAV_SET_ROLE[set] ?? 'header')) ?? cs.find((c) => c.kind === kind);
   if (kind) return cs.find((c) => c.kind === kind);
   if (set !== 'Button') return cs.find((c) => c.name === set);

@@ -3,8 +3,9 @@
  * (see NodeSpec, mirrored in apps/figma-plugin/code.ts). Every color is a Color variable, radii are Shape variables
  * and text uses the Desktop text styles, so brand modes and later token changes flow through. Pure, no DOM.
  *
- * Buttons, form controls, cards, accordions, tabs and navigation are not drawn here: they are detailed families with their own
- * pages and tokens (figmaRecipes.ts, figmaFamilies.ts, figmaNavigation.ts), and the components found on the sites map onto them.
+ * Buttons, form controls, cards, accordions, tabs, navigation and the content components (ISI, safety blocks, references,
+ * clinical data, tables) are not drawn here: they are detailed families with their own pages and tokens (figmaRecipes.ts,
+ * figmaFamilies.ts, figmaNavigation.ts, figmaContent.ts), and the components found on the sites map onto them.
  */
 
 import { KIND_META, type Kind } from './discovery.ts';
@@ -75,6 +76,8 @@ export type NodeSpec =
       vectorStroke?: ColorRef;
       /** Stretch to the parent's width (auto-layout parents only). */
       fillW?: boolean;
+      /** Stretch to the parent's height, e.g. table cells taking the tallest cell's height in their row. */
+      fillH?: boolean;
       /** Square size for icons other than 24px. */
       size?: number;
     };
@@ -113,11 +116,7 @@ export const BUTTON_VARIANT: Record<string, 'Primary' | 'Secondary' | 'Tertiary'
 
 export const STATUS_LABEL: Record<ItemStatus, string> = { draft: 'Draft', review: 'In review', approved: 'Approved', rejected: 'Changes requested' };
 const LOCKED: Partial<Record<Kind, string>> = {
-  isi: 'Locked: text is placed word for word, legal type size, the same structure in every brand.',
-  safety: 'Locked: border, weight and placement are the same in every brand.',
-  references: 'Locked: numbering style and legal size.',
   'hcp-gate': 'Copy is set by the client’s compliance team.',
-  clinical: 'Data is never restyled to change emphasis: axis, baselines and footnotes are required.',
 };
 
 export interface TreeContext {
@@ -133,14 +132,10 @@ export interface TreeContext {
   buttons: Set<string>;
 }
 
-const BARS: [string, string, number, string][] = [
-  ['62%', 'Treatment', 160, 'action/primary'],
-  ['28%', 'Placebo', 72, 'control/disabled'],
-];
 const S = { display: 'Desktop/Display', h3: 'Desktop/Heading 3', h4: 'Desktop/Heading 4', body: 'Desktop/Body', bodyL: 'Desktop/Body Large', small: 'Desktop/Small', legal: 'Desktop/Legal' };
 
 /** Kinds drawn as detailed families (figmaRecipes.ts, figmaFamilies.ts) instead of a set of their own. */
-export const FAMILY_KINDS = new Set<Kind>(['button', 'input', 'dropdown', 'checkbox', 'card', 'accordion', 'tabs', 'navigation']);
+export const FAMILY_KINDS = new Set<Kind>(['button', 'input', 'dropdown', 'checkbox', 'card', 'accordion', 'tabs', 'navigation', 'isi', 'safety', 'references', 'clinical', 'table']);
 
 export function componentTree(c: Component, status: ItemStatus, x: TreeContext): TreeSet | null {
   if (FAMILY_KINDS.has(c.kind)) return null;
@@ -156,64 +151,14 @@ export function componentTree(c: Component, status: ItemStatus, x: TreeContext):
 
   let body: { props: TreeSet['props']; variants: TreeSet['variants'] };
   switch (`${c.kind}|${c.role}`) {
-    case 'table|data':
-    case 'table|comparison': {
-      const cols = c.role === 'comparison' ? ['Outcome at week 24', 'Treatment', 'Placebo'] : ['Study', 'Patients', 'Duration'];
-      const rows = c.role === 'comparison' ? [['Response rate', '62%', '28%'], ['Remission', '41%', '12%'], ['Serious infections', '2.1%', '1.8%']] : [['STUDY-1', '412', '24 weeks'], ['STUDY-2', '388', '52 weeks'], ['STUDY-3', '215', '12 weeks']];
-      const row = (cells: string[], head: boolean): NodeSpec => F({ dir: 'H', h: head ? 40 : 44, fillW: true, pad: [0, 16, 0, 16], gap: 16, fill: head ? ref('surface/subtle') : undefined, stroke: { ...border(), side: 'bottom' }, children: cells.map((t, i) => F({ dir: 'H', w: i === 0 ? 248 : 160, children: [T(t, head ? S.small : S.body, head ? 'text/muted' : 'text/primary')] })) });
-      body = one(F({ w: 640, stroke: border(), radius: x.card, children: [row(cols, true), ...rows.map((r) => row(r, false))] }));
-      break;
-    }
     case 'modal|dialog':
     case 'modal|exit': {
       const exit = c.role === 'exit';
       body = one(F({ w: 480, pad: 24, gap: 16, fill: ref('surface/page'), stroke: border(), radius: x.card, children: [T(exit ? 'You are leaving this site' : 'Request a representative', S.h3, 'text/primary', { fillW: true }), T(exit ? `The site you are going to is not run by ${x.brand}. ${x.brand} is not responsible for its content.` : 'A representative will contact you within two business days.', S.body, 'text/muted', { fillW: true }), F({ dir: 'H', gap: 8, fillW: true, main: 'MAX', children: [btn('Secondary', 'Cancel'), btn('Primary', exit ? 'Continue' : 'Send request')] })] }));
       break;
     }
-    case 'isi|pinned':
-      body = states('State', ['Collapsed', 'Expanded'], (s) =>
-        F({ w: 1440, pad: [12, 120, 12, 120], gap: 6, fill: ref('surface/page'), stroke: { ...border('border/safety', 3), side: 'top' }, radius: x.safety, children: [F({ dir: 'H', fillW: true, main: 'SPACE_BETWEEN', children: [T('IMPORTANT SAFETY INFORMATION', S.legal, 'text/primary'), T(s === 'Collapsed' ? 'Expand ▴' : 'Collapse ▾', S.legal, 'action/primary')] }), T(s === 'Collapsed' ? 'WARNING: SERIOUS INFECTIONS. Sample text: the approved ISI is placed here word for word…' : 'WARNING: SERIOUS INFECTIONS. Sample text: the client’s approved Important Safety Information is placed here word for word and is never edited by the system. It stays visible while the page scrolls.', S.legal, 'text/primary', { fillW: true })] }),
-      );
-      break;
-    case 'isi|inline':
-      body = one(F({ w: 720, gap: 8, radius: x.safety, children: [R(720, 3, 'border/safety', { name: 'Safety rule', fillW: true }), T('IMPORTANT SAFETY INFORMATION', S.legal, 'text/primary'), T('WARNING: SERIOUS INFECTIONS. Sample text: the client’s approved Important Safety Information is placed here word for word and is never edited by the system.', S.legal, 'text/primary', { fillW: true }), T('Please see full Prescribing Information, including Boxed Warning.', S.legal, 'action/primary', { fillW: true })] }));
-      break;
-    case 'safety|callout':
-      body = one(F({ w: 640, pad: 16, gap: 6, fill: ref('surface/page'), stroke: border('border/safety', 1), radius: x.safety, children: [T('Important', S.small, 'text/primary'), T('Tell your doctor about any infection before starting treatment.', S.small, 'text/primary', { fillW: true })] }));
-      break;
-    case 'safety|boxed-warning':
-      body = one(F({ w: 640, pad: 20, gap: 8, fill: ref('surface/page'), stroke: border('border/safety', 2), radius: x.safety, children: [T('WARNING: SERIOUS INFECTIONS AND MALIGNANCY', S.h4, 'text/primary', { fillW: true }), T('Sample text from the approved label. Placed word for word; structure and border are locked in every brand.', S.small, 'text/primary', { fillW: true })] }));
-      break;
-    case 'references|list':
-      body = one(F({ w: 640, gap: 4, children: [T('References', S.small, 'text/primary'), ...['Author A, et al. Phase 3 results. J Clin Med. 2025;14:120–131.', 'Author B, et al. Long-term safety. Lancet. 2024;402:88–97.', 'Data on file. 2025.'].map((r, i) => T(`${i + 1}. ${r}`, S.legal, 'text/muted', { fillW: true }))] }));
-      break;
     case 'hcp-gate|interstitial':
       body = one(F({ w: 560, pad: 32, gap: 16, fill: ref('surface/page'), stroke: border(), radius: x.card, children: [T('This site is intended for US healthcare professionals', S.h3, 'text/primary', { fillW: true }), T('The information on this site is for healthcare professionals in the United States.', S.body, 'text/muted', { fillW: true }), F({ dir: 'H', gap: 8, children: [btn('Primary', 'I am a healthcare professional'), btn('Tertiary', 'I am a patient')] })] }));
-      break;
-    case 'clinical|chart':
-      body = one(
-        F({
-          w: 560,
-          pad: 24,
-          gap: 16,
-          fill: ref('surface/page'),
-          stroke: border(),
-          radius: x.card,
-          children: [
-            T('Primary endpoint: response at week 24', S.h4, 'text/primary', { fillW: true }),
-            // Bars stand on the axis (the frame's bottom border); category labels get their own row under it.
-            F({ name: 'Bars', dir: 'H', gap: 48, cross: 'MAX', pad: [0, 24, 0, 24], stroke: { ...border('text/primary', 1), side: 'bottom' }, children: BARS.map(([v, l, h, f]) => F({ w: 96, gap: 6, cross: 'CENTER', children: [T(v, S.h4, 'text/primary'), R(72, h, f, { name: l })] })) }),
-            F({ name: 'Labels', dir: 'H', gap: 48, pad: [0, 24, 0, 24], children: BARS.map(([, l]) => F({ dir: 'H', w: 96, main: 'CENTER', children: [T(l, S.small, 'text/muted')] })) }),
-            T('n=412. p<0.001 vs placebo. Sample data: the client’s approved data goes here.', S.legal, 'text/muted', { fillW: true }),
-          ],
-        }),
-      );
-      break;
-    case 'clinical|endpoint-stat':
-      body = one(F({ w: 240, pad: 20, gap: 6, fill: ref('fill/accent'), radius: x.card, children: [T('62%', S.display, 'action/primary'), T('of patients reached the primary endpoint at week 24', S.body, 'text/primary', { fillW: true }), T('vs 28% with placebo. Sample data.', S.legal, 'text/muted', { fillW: true })] }));
-      break;
-    case 'clinical|study-design':
-      body = one(F({ dir: 'H', gap: 8, children: [['Screening', 'Up to 4 weeks'], ['Treatment', '24 weeks'], ['Follow-up', '12 weeks']].flatMap(([a, b], i) => [...(i ? [T('→', S.h4, 'text/muted')] : []), F({ w: 180, pad: 12, gap: 2, fill: ref('surface/subtle'), radius: x.card, children: [T(a as string, S.h4, 'text/primary'), T(b as string, S.small, 'text/muted')] })]) }));
       break;
     default:
       // Any role without its own drawing: a content block.

@@ -345,12 +345,13 @@ test('MVP library: brand modes, responsive components with a variant per layout,
   const color = mock.collections.find((c: Any) => c.name === 'Color');
   assert.equal(screens.children[5].explicitModes[color.id], color.modes.find((x: Any) => x.name === 'Zentavi').modeId, 'brand screen shows its brand mode');
   assert.ok(all(screens.children[0]).filter((n: Any) => n.type === 'INSTANCE').length >= 7, 'screens are built from component instances');
-  // Every proposed component is a set: core on Components, pharma on Components / Pharma, bound to the variables.
-  const pharma = mock.pages.find((p: Any) => p.name === 'Components / Pharma');
-  const boxed = pharma.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Boxed warning');
+  // Every proposed component is a set, bound to the variables: safety blocks are the Boxed Warning on the ISI page.
+  const isiPage = mock.pages.find((p: Any) => p.name === 'Components / ISI');
+  const boxed = isiPage.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Boxed Warning');
   assert.ok(boxed, 'boxed warning set');
-  const safety = mock.variables.find((v: Any) => v.name === 'border/safety');
-  assert.equal(boxed.children[0].strokes[0].boundVariables.color.id, safety.id, 'boxed warning border is border/safety');
+  const boxedBorder = mock.variables.find((v: Any) => v.name === 'boxed-warning/border');
+  assert.equal(boxed.children[0].strokes[0].boundVariables.color.id, boxedBorder.id, 'boxed warning border is its component token');
+  assert.equal((Object.values(boxedBorder.valuesByMode)[0] as Any).id, mock.variables.find((v: Any) => v.name === 'border/safety').id, '…which aliases border/safety');
   const forms = mock.pages.find((p: Any) => p.name === 'Components / Forms');
   const field = forms.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Text Input');
   assert.equal(field.children.length, 20, 'Text Input: State × Type');
@@ -405,7 +406,7 @@ test('edits made by hand in Figma: reported against the baseline, kept by update
   const primary = mock.variables.find((v: Any) => v.name === 'action/primary');
   box.strokes = [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 }, boundVariables: { color: { type: 'VARIABLE_ALIAS', id: primary.id } } }];
   box.paddingLeft = 20;
-  const boxed = mock.pages.find((p: Any) => p.name === 'Components / Pharma').children.find((n: Any) => n.name === 'Boxed warning').children[0];
+  const boxed = mock.pages.find((p: Any) => p.name === 'Components / ISI').children.find((n: Any) => n.name === 'Boxed Warning').children[0];
   boxed.appendChild(mock.figma.createRectangle());
 
   await send('check');
@@ -415,7 +416,7 @@ test('edits made by hand in Figma: reported against the baseline, kept by update
   assert.ok(keys.includes('style:Mobile/Body:size 15 → 16'));
   assert.ok(keys.includes('comp:Text Input|State=Default, Type=Default|1|stroke →Component/form/border → →Color/action/primary'), keys.join('\n'));
   assert.ok(keys.includes('comp:Text Input|State=Default, Type=Default|1|padding 12 16 12 16 → 12 16 12 20'));
-  assert.ok(changes.some((c) => c.key === 'comp:Boxed warning|State=Default||structure'), 'an added layer is a structure change');
+  assert.ok(changes.some((c) => c.key === 'comp:Boxed Warning|Device=Desktop, Type=Boxed warning||structure'), 'an added layer is a structure change');
   assert.equal(changes.length, 5, keys.join('\n'));
 
   // An update from DS Studio that has not decided on them leaves all five alone.
@@ -707,4 +708,95 @@ test('Navigation and footer families: slots shared across variants, preferred bu
   const after = Object.entries(set(S, 'Local Navigation').componentPropertyDefinitions).filter(([, v]: Any) => v.type === 'SLOT');
   assert.equal(after.length, 2);
   for (const s of find(set(S, 'Local Navigation'), (x) => x.type === 'SLOT')) assert.ok(set(S, 'Local Navigation').componentPropertyDefinitions[s.componentPropertyReferences.slotContentId], 'slots point at live properties');
+});
+
+test('Content families: the ISI tray and its slots, alerts on status colors, references, data, tables and quotes, workbooks', async () => {
+  const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
+  const m = M.sampleState('acme');
+  const d = M.sampleDiscovery('acme')!;
+  m.discovery = d;
+  m.consolidated = true;
+  const mock = mockFigma(['Inter', 'Arial']);
+  vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
+  const send = (type: string, p?: unknown) => mock.figma.ui.onmessage({ type, payload: p });
+  await send('load', JSON.parse(JSON.stringify(figmaLibrary('acme', m, d))));
+  await send('apply');
+  const result = mock.messages.find((x: Any) => x.type === 'result');
+  assert.equal(result.failed.length, 0, result.failed.map((f: Any) => f.error).join('; '));
+  assert.equal(result.warnings?.length ?? 0, 0, (result.warnings ?? []).join('; '));
+
+  const pg = (n: string) => mock.pages.find((p: Any) => p.name === n);
+  const set = (page: string, n: string) => pg(page).children.find((x: Any) => x.type === 'COMPONENT_SET' && x.name === n);
+  const tok = (n: string) => mock.variables.find((x: Any) => x.name === n);
+  const props = (s: Any) => Object.keys(s.componentPropertyDefinitions).map((k) => k.split('#')[0]).sort();
+  const find = (n: Any, f: (x: Any) => boolean, out: Any[] = []): Any[] => { if (f(n)) out.push(n); (n.children ?? []).forEach((c: Any) => find(c, f, out)); return out; };
+  const texts = (n: Any) => find(n, (x) => x.type === 'TEXT').map((x) => x.characters);
+
+  // ISI: on-page and the docked tray; the approved text goes in two slots, the boxed warning inside.
+  const I = 'Components / ISI';
+  const isi = set(I, 'ISI');
+  assert.equal(isi.children.length, 8);
+  assert.deepEqual(props(isi), ['Indication', 'Safety information']);
+  const isiSlots = find(isi, (x) => x.type === 'SLOT');
+  assert.equal(isiSlots.length, 12, 'both slots in every variant but Collapsed');
+  for (const s of isiSlots) assert.ok(isi.componentPropertyDefinitions[s.componentPropertyReferences.slotContentId], `${s.name} points at a live property`);
+  const safetySlot = isiSlots.find((s: Any) => s.name === 'Safety information');
+  assert.ok(safetySlot.children.some((c: Any) => c.type === 'INSTANCE' && c.mainComponent.parent.name === 'Boxed Warning'), 'the boxed warning sits in the ISI');
+  assert.equal(isi.children.find((c: Any) => c.name === 'Variant=Collapsed, Device=Desktop').children[0].mainComponent.name, 'Device=Desktop, Action=Expand');
+  assert.equal(isi.children.find((c: Any) => c.name === 'Variant=Default, Device=Desktop').children[0].mainComponent.name, 'Device=Desktop, Action=Both');
+  assert.equal(set(I, '_ISI Header').children.length, 5);
+
+  // Alerts: four types, the status ones on the shared System colors.
+  const alert = set('Components / Alerts', 'Alert');
+  assert.equal(alert.children.length, 8);
+  assert.deepEqual(props(alert), ['Dismiss', 'Heading', 'Message']);
+  const warn = alert.children.find((c: Any) => c.name === 'Type=Warning, Device=Desktop');
+  assert.equal(warn.fills[0].boundVariables.color.id, tok('alert/warning/bg').id);
+  assert.equal((Object.values(tok('alert/warning/bg').valuesByMode)[0] as Any).id, tok('status/warning/bg').id, 'warning aliases the shared status color');
+  assert.equal((Object.values(tok('alert/info/bg').valuesByMode)[0] as Any).id, tok('fill/accent').id, 'info follows the brand');
+
+  // References, footnotes, data callout and quotes hold their items in slots.
+  const refs = set('Components / References', 'References');
+  const refSlot = find(refs, (x) => x.type === 'SLOT')[0];
+  assert.equal(refSlot.children.length, 4);
+  assert.match(texts(refSlot.children[1])[0], /^2\. /);
+  assert.deepEqual(props(set('Components / References', 'Footnote')), ['Footnotes']);
+  const callout = set('Components / Data Callout', 'Data Callout');
+  assert.deepEqual(props(callout), ['Footnote', 'Heading', 'Items']);
+  const items = find(callout.children[0], (x) => x.type === 'SLOT')[0].children;
+  assert.deepEqual(items.map((c: Any) => texts(c)[0]), ['62%', '3 in 4', '24 wks']);
+  assert.equal(set('Components / Data Callout', '_Data Callout Item').children.length, 6);
+  const quote = set('Components / Quote', 'Quote');
+  assert.equal(quote.children.length, 12);
+  const cards = find(quote.children.find((c: Any) => c.name === 'Layout=Cards, Theme=Default, Device=Desktop'), (x) => x.type === 'SLOT')[0].children;
+  assert.deepEqual(cards.map((c: Any) => c.mainComponent.name), ['Device=Desktop, Theme=White', 'Device=Desktop, Theme=White']);
+
+  // Table rows are _Table Cell instances; Data Visualization uses the _Chart building block.
+  const table = set('Components / Table', 'Table').children.find((c: Any) => c.name === 'Device=Desktop, Style=Striped');
+  const rows = table.children[1].children;
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows.map((r: Any) => r.children[0].mainComponent.name), ['Variant=Heading, Device=Desktop', 'Variant=Body, Device=Desktop', 'Variant=Body alt, Device=Desktop', 'Variant=Body, Device=Desktop']);
+  assert.equal(rows[1].children.length, 4);
+  // Cells take the tallest cell's height, so a wrapped heading keeps the row rules aligned.
+  assert.ok(rows.every((r: Any) => r.children.every((c: Any) => c.layoutSizingVertical === 'FILL')));
+  const viz = set('Components / Data Visualization', 'Data Visualization');
+  assert.equal(viz.children.length, 12);
+  assert.ok(viz.children.every((v: Any) => find(v, (x) => x.type === 'INSTANCE' && x.mainComponent?.parent?.name === '_Chart').length === 1));
+  assert.ok(find(set('Components / Highlight', 'Highlight'), (x) => x.type === 'INSTANCE' && x.mainComponent?.parent?.name === 'Button').length > 0, 'highlight buttons are Button instances');
+
+  // A workbook per page; every text pair passes.
+  for (const [page, title] of [['ISI', 'ISI'], ['Alerts', 'Alerts'], ['References', 'References & footnotes'], ['Data Callout', 'Data Callout'], ['Highlight', 'Highlight'], ['Table', 'Table'], ['Data Visualization', 'Data Visualization'], ['Quote', 'Quote']]) {
+    const wb = pg(`Components / ${page}`).children.find((n: Any) => n.name === `${title} token architecture · Workbook`);
+    assert.ok(wb, `${title} workbook`);
+    const t = texts(wb);
+    assert.ok(t.some((x: string) => /:1 · (AA|AAA)$/.test(x)), `${title}: contrast checked`);
+    assert.ok(!t.some((x: string) => /fails AA/.test(x)), `${title}: no failing pairs: ${t.filter((x: string) => /fails/.test(x)).join(', ')}`);
+  }
+
+  // Re-applying keeps the same variants and one property per slot.
+  const ids = isi.children.map((c: Any) => c.id).join();
+  await send('load', JSON.parse(JSON.stringify(figmaLibrary('acme', m, d, 2))));
+  await send('apply');
+  assert.equal(set(I, 'ISI').children.map((c: Any) => c.id).join(), ids);
+  assert.equal(Object.values(set(I, 'ISI').componentPropertyDefinitions).filter((v: Any) => v.type === 'SLOT').length, 2);
 });

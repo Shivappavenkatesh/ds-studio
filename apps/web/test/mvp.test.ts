@@ -220,15 +220,17 @@ test('figma library: brand and layout modes, aliases resolve, a style set per la
   assert.ok(sum.componentSets.includes('Email button'));
   assert.deepEqual(sum.componentSets.slice(-5), ['Header', 'Hero', 'Card', 'ISI', 'Footer'].map((k) => `Responsive / ${k}`));
   const comps = M.components(m, m.discovery!);
-  // Button, Icon Button, Button Group and Email button, 14 sets of the other families (3 of them private building blocks), a set per other component, then the responsive kit.
-  assert.equal(sum.componentSets.length, 4 + 34 + comps.filter((c) => !FAMILY_KINDS.has(c.kind)).length + 5);
+  // Button, Icon Button, Button Group and Email button, 34 sets of the other families and navigation, 17 content sets, a set per other component, then the responsive kit.
+  assert.equal(sum.componentSets.length, 4 + 34 + 17 + comps.filter((c) => !FAMILY_KINDS.has(c.kind)).length + 5);
   assert.ok(['Text Input', 'Dropdown', 'Checkbox', 'Radio Button', 'Toggle', 'Link', 'Text Link', 'Card', 'Accordion', 'Tabs'].every((n) => sum.componentSets.includes(n)));
   assert.ok(pl.components.filter((c) => comps.find((x) => x.id === c.id)?.kind === 'input').every((c) => c.set === 'Text Input'), 'found inputs map to the Text Input family');
   assert.equal(new Set(sum.componentSets).size, sum.componentSets.length, 'no two sets share a name');
   assert.equal(pl.components.length, comps.length, 'every proposed component is indexed');
   assert.ok(pl.components.filter((c) => c.set === 'Button').length === comps.filter((c) => c.kind === 'button').length);
   const trees = ops.flatMap((o) => (o.op === 'ensureComponentTree' ? [o] : []));
-  assert.ok(trees.some((t) => t.page === 'Components / Pharma' && t.name === 'Boxed warning'));
+  assert.ok(trees.some((t) => t.page === 'Components / ISI' && t.name === 'Boxed Warning'));
+  assert.ok(comps.filter((c) => c.kind === 'isi').every((c) => pl.components.find((x) => x.id === c.id)?.set === 'ISI'), 'found ISI modules map to the ISI family');
+  assert.ok(comps.filter((c) => c.kind === 'clinical' && c.role === 'chart').every((c) => pl.components.find((x) => x.id === c.id)?.set === 'Data Visualization'));
   assert.ok(trees.every((t) => t.variants.length > 0 && /^(Draft|In review|Approved|Changes requested) · /.test(t.description ?? '')));
   const inv = pl.inverse.flatMap((b) => b.ops);
   assert.equal(inv.filter((o) => o.op === 'removeVariable').length, vars.length);
@@ -255,7 +257,7 @@ test('edits from Figma: classified and locked, accepted into the system and back
     { key: 'var:Color/border/safety@Acme Health', kind: 'variable', label: 'safety', from: '→Primitives/neutral/900', to: '→Primitives/neutral/400' },
     { key: 'style:Mobile/Body:size', kind: 'textStyle', label: 'body', from: '15', to: '16' },
     { key: 'comp:Text Input|State=Default, Type=Default|1|padding', kind: 'component', label: 'pad', from: '12 16 12 16', to: '12 16 12 20', set: 'Text Input', variant: 'State=Default, Type=Default' },
-    { key: 'comp:Boxed warning|State=Default||structure', kind: 'component', label: 'layers', from: 'F(T,T)', to: 'F(T,T,R)', set: 'Boxed warning', variant: 'State=Default' },
+    { key: 'comp:Boxed Warning|Device=Desktop, Type=Boxed warning||structure', kind: 'component', label: 'layers', from: 'F(T,T,T)', to: 'F(T,T,T,R)', set: 'Boxed Warning', variant: 'Device=Desktop, Type=Boxed warning' },
   ];
   assert.equal(mergeIncoming(m, d, incoming, 'Acme DS', 'T1'), 6);
   const by = (k: string) => m.figmaEdits!.find((e) => e.key === k)!;

@@ -102,6 +102,7 @@ interface FrameLikeNode extends BaseSceneNode {
   strokeLeftWeight: number;
   strokeRightWeight: number;
   layoutSizingHorizontal: 'FIXED' | 'HUG' | 'FILL';
+  layoutSizingVertical: 'FIXED' | 'HUG' | 'FILL';
   clipsContent: boolean;
   cornerRadius: number;
   readonly children: ReadonlyArray<SceneNode>;

@@ -81,7 +81,7 @@ type NodeSpec =
     }
   | { t: 'text'; name?: string; text: string; style: string; fill: ColorRef; w?: number; fillW?: boolean; bind?: { fontSize?: VarRef; lineHeight?: VarRef; fontFamily?: VarRef; fontWeight?: VarRef }; prop?: string; visibleProp?: string; underline?: boolean; align?: 'CENTER' }
   | { t: 'rect'; name?: string; w: number; h: number; fill?: ColorRef; radius?: RadiusRef; fillW?: boolean; stroke?: ColorRef & { weight: number; align?: 'INSIDE' | 'OUTSIDE' | 'CENTER' }; ring?: { offset: number } }
-  | { t: 'instance'; name?: string; page: string; set?: string; variant?: string; component?: string; text?: string; prop?: string; visibleProp?: string; vectorStroke?: ColorRef; fillW?: boolean; size?: number };
+  | { t: 'instance'; name?: string; page: string; set?: string; variant?: string; component?: string; text?: string; prop?: string; visibleProp?: string; vectorStroke?: ColorRef; fillW?: boolean; fillH?: boolean; size?: number };
 type FrameSpec = Extract<NodeSpec, { t: 'frame' }>;
 interface TreeVariant { name: string; root: FrameSpec }
 /** Responsive components (one variant per layout) and the screens composed from them. Mirrors apps/web/src/figma.ts. */
@@ -755,6 +755,7 @@ class Writer {
       parent.appendChild(inst);
       if (spec.size) inst.resize(spec.size, spec.size);
       if (spec.fillW) inst.layoutSizingHorizontal = 'FILL';
+      if (spec.fillH) inst.layoutSizingVertical = 'FILL';
       if (spec.vectorStroke) {
         // Icon color: the inner vector's stroke, bound to the token. Kept when the icon is swapped (same layer name).
         const paint = this.paint(spec.vectorStroke);

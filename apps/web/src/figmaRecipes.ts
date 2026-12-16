@@ -33,6 +33,10 @@ const ICON_PATHS: Record<string, string> = {
   search: 'M 17 11 C 17 14.314 14.314 17 11 17 C 7.686 17 5 14.314 5 11 C 5 7.686 7.686 5 11 5 C 14.314 5 17 7.686 17 11 Z M 15.5 15.5 L 20 20',
   play: 'M 8 5 L 19 12 L 8 19 Z',
   info: 'M 21 12 C 21 16.971 16.971 21 12 21 C 7.029 21 3 16.971 3 12 C 3 7.029 7.029 3 12 3 C 16.971 3 21 7.029 21 12 Z M 12 11 L 12 16 M 12 8 L 12 8.5',
+  alert: 'M 21 12 C 21 16.971 16.971 21 12 21 C 7.029 21 3 16.971 3 12 C 3 7.029 7.029 3 12 3 C 16.971 3 21 7.029 21 12 Z M 12 7 L 12 13 M 12 16 L 12 16.5',
+  error: 'M 21 12 C 21 16.971 16.971 21 12 21 C 7.029 21 3 16.971 3 12 C 3 7.029 7.029 3 12 3 C 16.971 3 21 7.029 21 12 Z M 9 9 L 15 15 M 15 9 L 9 15',
+  success: 'M 21 12 C 21 16.971 16.971 21 12 21 C 7.029 21 3 16.971 3 12 C 3 7.029 7.029 3 12 3 C 16.971 3 21 7.029 21 12 Z M 8 12 L 11 15 L 16 9',
+  image: 'M 3 5 L 21 5 L 21 19 L 3 19 Z M 3 16 L 9 11 L 13 15 L 16 12 L 21 17 M 15.5 8.5 L 16 8.5',
   mail: 'M 3 6 L 21 6 L 21 18 L 3 18 Z M 3 6 L 12 13 L 21 6',
   calendar: 'M 4 6 L 20 6 L 20 20 L 4 20 Z M 4 10 L 20 10 M 8 3 L 8 7 M 16 3 L 16 7',
   phone: 'M 5 4 L 9 4 L 11 9 L 8.5 10.5 C 9.5 12.5 11.5 14.5 13.5 15.5 L 15 13 L 20 15 L 20 19 C 20 19.552 19.552 20 19 20 C 10.716 20 4 13.284 4 5 C 4 4.448 4.448 4 5 4 Z',
@@ -120,8 +124,11 @@ export interface RecipeVariable {
   description?: string;
 }
 
-/** Shared state and status colors, one mode: they alias the core ramps (Primitives). */
-export function systemVariables(): RecipeVariable[] {
+/**
+ * Shared state and status colors, one mode: they alias the core ramps (Primitives). statusText names the step each
+ * status text uses (default 700): the library picks the first one that reads at AA on the status tint.
+ */
+export function systemVariables(statusText: Partial<Record<'danger' | 'warning' | 'success', string>> = {}): RecipeVariable[] {
   const v = (name: string, prim: string, description?: string): RecipeVariable => ({ collection: SYSTEM_COLLECTION, name, type: 'COLOR', valuesByMode: { Value: { alias: { collection: 'Primitives', name: prim } } }, scopes: [], ...(description ? { description } : {}) });
   return [
     v('state/disabled/bg', 'neutral/100', 'Disabled controls: not focusable, no hover.'),
@@ -133,7 +140,7 @@ export function systemVariables(): RecipeVariable[] {
     v('state/disabled/text-on-dark', 'neutral/400'),
     v('state/disabled/icon-on-dark', 'neutral/400'),
     v('state/placeholder/text', 'neutral/600', 'Placeholder text in fields: an example, never the label. 4.5:1 on white, like body text.'),
-    ...(['danger', 'warning', 'success'] as const).flatMap((s) => [v(`status/${s}/bg`, `${s}/50`), v(`status/${s}/border`, `${s}/600`), v(`status/${s}/icon`, `${s}/600`), v(`status/${s}/text`, `${s}/700`)]),
+    ...(['danger', 'warning', 'success'] as const).flatMap((s) => [v(`status/${s}/bg`, `${s}/50`), v(`status/${s}/border`, `${s}/600`), v(`status/${s}/icon`, `${s}/600`), v(`status/${s}/text`, statusText[s] ?? `${s}/700`, 'Status text and headings: the first step from 700 that reads at AA (4.5:1) on the status background.')]),
   ];
 }
 
@@ -147,6 +154,8 @@ export interface RecipeCtx {
   /** Radius per brand mode, for the workbook. */
   radii: Record<string, number>;
   types: ButtonType[];
+  /** The primitive each status text aliases (see systemVariables). */
+  statusText?: Partial<Record<'danger' | 'warning' | 'success', string>>;
   /** First-mode hex of a Color or System token, for the workbook and contrast checks. */
   hex: (collection: 'Color' | 'System', name: string) => string;
   pages: { button: string; icons: string };
@@ -197,7 +206,7 @@ export function buttonFamily(ctx: RecipeCtx): Recipe {
   const resolve = (t: Target) => ctx.hex(t[0], t[1]);
 
   // ---- system and component tokens
-  const variables: RecipeVariable[] = [...systemVariables()];
+  const variables: RecipeVariable[] = [...systemVariables(ctx.statusText)];
   for (const s of surfaces) {
     for (const type of ctx.types) {
       for (const [slot, target] of Object.entries(tables[s][type]) as [Slot, Target][]) {
