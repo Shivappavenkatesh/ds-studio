@@ -220,8 +220,8 @@ test('figma library: brand and layout modes, aliases resolve, a style set per la
   assert.ok(sum.componentSets.includes('Email button'));
   assert.deepEqual(sum.componentSets.slice(-5), ['Header', 'Hero', 'Card', 'ISI', 'Footer'].map((k) => `Responsive / ${k}`));
   const comps = M.components(m, m.discovery!);
-  // Button, Icon Button, Button Group and Email button, 34 sets of the other families and navigation, 17 content sets, a set per other component, then the responsive kit.
-  assert.equal(sum.componentSets.length, 4 + 34 + 17 + comps.filter((c) => !FAMILY_KINDS.has(c.kind)).length + 5);
+  // Button, Icon Button, Button Group and Email button, 34 sets of the other families and navigation, 17 content sets, 15 media and page-level sets, a set per other component, then the responsive kit.
+  assert.equal(sum.componentSets.length, 4 + 34 + 17 + 15 + comps.filter((c) => !FAMILY_KINDS.has(c.kind)).length + 5);
   assert.ok(['Text Input', 'Dropdown', 'Checkbox', 'Radio Button', 'Toggle', 'Link', 'Text Link', 'Card', 'Accordion', 'Tabs'].every((n) => sum.componentSets.includes(n)));
   assert.ok(pl.components.filter((c) => comps.find((x) => x.id === c.id)?.kind === 'input').every((c) => c.set === 'Text Input'), 'found inputs map to the Text Input family');
   assert.equal(new Set(sum.componentSets).size, sum.componentSets.length, 'no two sets share a name');

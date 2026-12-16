@@ -12,7 +12,8 @@
  *   Foundations page   specimen bound to the variables and styles
  *   Family pages       Button, Forms, Link, Card, Accordion, Tabs (figmaRecipes.ts, figmaFamilies.ts), Header,
  *                      Section navigation, Right Rail, Footer (figmaNavigation.ts), ISI, Alerts, References, Data Callout,
- *                      Highlight, Table, Data Visualization, Quote (figmaContent.ts): sets, tokens and a workbook each
+ *                      Highlight, Table, Data Visualization, Quote (figmaContent.ts), Image, Hero, Internal Banner,
+ *                      Carousel, Video, Location Finder, Glossary (figmaMedia.ts): sets, tokens and a workbook each
  *   Components page    a set per other proposed core component (figmaComponents.ts),
  *                      and Header, Hero, Card, ISI, Footer with a Layout variant each
  *   Components / Pharma  a set per other proposed pharma component (HCP gate)
@@ -25,6 +26,7 @@ import { buttonFamily, buttonVariantName, contrast, systemVariables, type Button
 import { FAMILY_SET_KIND, KIND_FAMILY_SET, componentFamilies } from './figmaFamilies.ts';
 import { NAV_ROLE_SET, NAV_SET_KIND, SOCIAL_COLORS, navigationFamilies } from './figmaNavigation.ts';
 import { CONTENT_SET_KIND, contentFamilies, contentSetFor } from './figmaContent.ts';
+import { mediaFamilies } from './figmaMedia.ts';
 import type { Discovery } from './discovery.ts';
 
 type Val = { hex: string } | { number: number } | { string: string } | { alias: { collection: string; name: string } };
@@ -107,7 +109,7 @@ export interface FigmaPayload {
 }
 
 export const COLL = { primitives: 'Primitives', color: 'Color', shape: 'Shape', scales: 'Scales', responsive: 'Responsive' } as const;
-export const PAGES = { foundations: 'Foundations', components: 'Components', button: 'Components / Button', forms: 'Components / Forms', link: 'Components / Link', card: 'Components / Card', accordion: 'Components / Accordion', tabs: 'Components / Tabs', header: 'Components / Header', section: 'Components / Section navigation', rightRail: 'Components / Right Rail', footer: 'Components / Footer', isi: 'Components / ISI', alerts: 'Components / Alerts', references: 'Components / References', dataCallout: 'Components / Data Callout', highlight: 'Components / Highlight', table: 'Components / Table', dataViz: 'Components / Data Visualization', quote: 'Components / Quote', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
+export const PAGES = { foundations: 'Foundations', components: 'Components', button: 'Components / Button', forms: 'Components / Forms', link: 'Components / Link', card: 'Components / Card', accordion: 'Components / Accordion', tabs: 'Components / Tabs', header: 'Components / Header', section: 'Components / Section navigation', rightRail: 'Components / Right Rail', footer: 'Components / Footer', isi: 'Components / ISI', alerts: 'Components / Alerts', references: 'Components / References', dataCallout: 'Components / Data Callout', highlight: 'Components / Highlight', table: 'Components / Table', dataViz: 'Components / Data Visualization', quote: 'Components / Quote', media: 'Components / Image', hero: 'Components / Hero', banner: 'Components / Internal Banner', carousel: 'Components / Carousel', video: 'Components / Video', locationFinder: 'Components / Location Finder', glossary: 'Components / Glossary', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
 
 const styleName = (token: string) => token.split('.').map((w) => w[0]?.toUpperCase() + w.slice(1)).join(' '); // heading.1 → Heading 1
 const varSlug = (token: string) => token.replace(/\./g, '-'); // body.large → body-large
@@ -337,8 +339,20 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
     buttonTypes: recipe.sets.some((x) => x.name === 'Button') ? buttonValues : [],
   });
   for (const v of content.variables) ops.push({ op: 'ensureVariable', ...v, valuesByMode: v.valuesByMode as Record<string, Val> });
+  // ---- media and page-level: image, hero, internal banner, carousel, video, location finder, glossary (figmaMedia.ts)
+  const familySets = new Set(families.pages.flatMap((p) => p.sets.map((s) => s.name)));
+  const mediaFam = mediaFamilies({
+    brandModes,
+    cardRadius: 8,
+    hex: (coll, name) => (coll === 'System' ? hexOf[`S:${name}`] : hexOf[name]) ?? '#FF00FF',
+    pages: { media: PAGES.media, hero: PAGES.hero, banner: PAGES.banner, carousel: PAGES.carousel, video: PAGES.video, locationFinder: PAGES.locationFinder, glossary: PAGES.glossary, icons: PAGES.icons, link: PAGES.link, button: PAGES.button, card: PAGES.card, forms: PAGES.forms },
+    buttonTypes: recipe.sets.some((x) => x.name === 'Button') ? buttonValues : [],
+    hasCard: familySets.has('Card'),
+    hasForms: familySets.has('Text Input') && familySets.has('Dropdown'),
+  });
+  for (const v of mediaFam.variables) ops.push({ op: 'ensureVariable', ...v, valuesByMode: v.valuesByMode as Record<string, Val> });
   const familyOps = new Map<string, NoKey<FigmaOp>>();
-  for (const fp of [...families.pages, ...nav.pages, ...content.pages]) {
+  for (const fp of [...families.pages, ...nav.pages, ...content.pages, ...mediaFam.pages]) {
     ops.push({ op: 'ensurePage', name: fp.page });
     for (const set of fp.sets) {
       const o: NoKey<FigmaOp> = { op: 'ensureComponentTree', ...set, description: `${STATUS_LABEL[kindStatus(FAMILY_SET_KIND[set.name] ?? NAV_SET_KIND[set.name] ?? CONTENT_SET_KIND[set.name])]} · ${set.description}` };

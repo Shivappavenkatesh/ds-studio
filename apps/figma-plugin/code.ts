@@ -81,7 +81,7 @@ type NodeSpec =
     }
   | { t: 'text'; name?: string; text: string; style: string; fill: ColorRef; w?: number; fillW?: boolean; bind?: { fontSize?: VarRef; lineHeight?: VarRef; fontFamily?: VarRef; fontWeight?: VarRef }; prop?: string; visibleProp?: string; underline?: boolean; align?: 'CENTER' }
   | { t: 'rect'; name?: string; w: number; h: number; fill?: ColorRef; radius?: RadiusRef; fillW?: boolean; stroke?: ColorRef & { weight: number; align?: 'INSIDE' | 'OUTSIDE' | 'CENTER' }; ring?: { offset: number } }
-  | { t: 'instance'; name?: string; page: string; set?: string; variant?: string; component?: string; text?: string; prop?: string; visibleProp?: string; vectorStroke?: ColorRef; fillW?: boolean; fillH?: boolean; size?: number };
+  | { t: 'instance'; name?: string; page: string; set?: string; variant?: string; component?: string; text?: string; prop?: string; visibleProp?: string; vectorStroke?: ColorRef; fillW?: boolean; fillH?: boolean; size?: number; texts?: Record<string, string> };
 type FrameSpec = Extract<NodeSpec, { t: 'frame' }>;
 interface TreeVariant { name: string; root: FrameSpec }
 /** Responsive components (one variant per layout) and the screens composed from them. Mirrors apps/web/src/figma.ts. */
@@ -780,6 +780,24 @@ class Writer {
       if (label && spec.text) {
         await figma.loadFontAsync(label.fontName);
         label.characters = spec.text;
+      }
+      // Named text layers, however deep (a result's address, a field's placeholder and helper).
+      for (const [layer, value] of Object.entries(spec.texts ?? {})) {
+        const named = (n: SceneNode): TextNode | undefined => {
+          if (n.type === 'TEXT' && n.name === layer) return n;
+          if ('children' in n) for (const c of n.children) {
+            const t = named(c);
+            if (t) return t;
+          }
+          return undefined;
+        };
+        const t = named(inst);
+        if (!t) {
+          this.warnings.push(`${spec.set ?? spec.component}: no text layer “${layer}” to set`);
+          continue;
+        }
+        await figma.loadFontAsync(t.fontName);
+        t.characters = value;
       }
       return;
     }

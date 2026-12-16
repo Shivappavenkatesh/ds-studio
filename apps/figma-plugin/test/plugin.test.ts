@@ -800,3 +800,81 @@ test('Content families: the ISI tray and its slots, alerts on status colors, ref
   assert.equal(set(I, 'ISI').children.map((c: Any) => c.id).join(), ids);
   assert.equal(Object.values(set(I, 'ISI').componentPropertyDefinitions).filter((v: Any) => v.type === 'SLOT').length, 2);
 });
+
+test('Media and page-level families: sparse hero and banner layouts, carousel slots of Cards, video building blocks, finder and glossary, workbooks', async () => {
+  const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
+  const m = M.sampleState('acme');
+  const d = M.sampleDiscovery('acme')!;
+  m.discovery = d;
+  m.consolidated = true;
+  const mock = mockFigma(['Inter', 'Arial']);
+  vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
+  const send = (type: string, p?: unknown) => mock.figma.ui.onmessage({ type, payload: p });
+  await send('load', JSON.parse(JSON.stringify(figmaLibrary('acme', m, d))));
+  await send('apply');
+  const result = mock.messages.find((x: Any) => x.type === 'result');
+  assert.equal(result.failed.length, 0, result.failed.map((f: Any) => f.error).join('; '));
+  assert.equal(result.warnings?.length ?? 0, 0, (result.warnings ?? []).join('; '));
+
+  const pg = (n: string) => mock.pages.find((p: Any) => p.name === n);
+  const set = (page: string, n: string) => pg(`Components / ${page}`).children.find((x: Any) => x.type === 'COMPONENT_SET' && x.name === n);
+  const tok = (n: string) => mock.variables.find((x: Any) => x.name === n);
+  const props = (s: Any) => Object.keys(s.componentPropertyDefinitions).map((k) => k.split('#')[0]).sort();
+  const find = (n: Any, f: (x: Any) => boolean, out: Any[] = []): Any[] => { if (f(n)) out.push(n); (n.children ?? []).forEach((c: Any) => find(c, f, out)); return out; };
+  const texts = (n: Any) => find(n, (x) => x.type === 'TEXT').map((x) => x.characters);
+  const variant = (s: Any, name: string) => s.children.find((c: Any) => c.name === name);
+  const uses = (n: Any, setName: string) => find(n, (x) => x.type === 'INSTANCE' && x.mainComponent?.parent?.name === setName);
+
+  // Hero and Internal Banner: only the layouts each device has, as in BDS.
+  const hero = set('Hero', 'Hero');
+  assert.equal(hero.children.length, 10);
+  assert.ok(!variant(hero, 'Device=Mobile, Layout=Image Right, Theme=Light') && variant(hero, 'Device=Mobile, Layout=Image Top, Theme=Dark'));
+  assert.deepEqual(props(hero), ['Buttons', 'Description', 'Disclaimer', 'Eyebrow', 'Heading']);
+  const full = variant(hero, 'Device=Desktop, Layout=Full Width Image, Theme=Dark');
+  assert.equal(full.children[0].fills[0].boundVariables.color.id, tok('hero/on-dark/panel').id, 'full-width text sits on the panel, not the photo');
+  assert.ok(uses(full, 'Button').length === 2, 'hero buttons are Button instances');
+  assert.equal(set('Internal Banner', 'Internal Banner').children.length, 12);
+
+  // Carousel: Card slides are Card instances in the Slides slot; controls are built from dots.
+  const carousel = set('Carousel', 'Carousel');
+  assert.equal(carousel.children.length, 18);
+  const slides = find(variant(carousel, 'Type=Card, Theme=White, Device=Desktop'), (x) => x.type === 'SLOT')[0];
+  assert.deepEqual(slides.children.map((c: Any) => c.mainComponent.parent.name), ['Card', 'Card', 'Card']);
+  assert.equal(uses(variant(set('Carousel', '_Carousel Controls'), 'Device=Desktop, Theme=Dark'), '_Carousel Dot').length, 5);
+  assert.equal(set('Carousel', '_Carousel Dot').children.length, 6);
+
+  // Video: the player holds the play button; the section reuses the player and the transcript.
+  const video = set('Video', 'Video');
+  assert.equal(video.children.length, 3);
+  assert.equal(uses(set('Video', '_Video Player'), '_Play Button').length, 3);
+  const right = variant(video, 'Layout=Heading Right, Device=Desktop');
+  assert.equal(uses(right, '_Video Player')[0].mainComponent.name, 'Size=Medium');
+  assert.equal(uses(right, '_Transcript').length, 1);
+
+  // Location Finder: real form fields, results in a slot; Glossary: letter index with disabled letters, terms in a slot.
+  const finder = set('Location Finder', 'Location Finder');
+  const withResults = variant(finder, 'Device=Desktop, Variant=With results');
+  assert.equal(uses(withResults, 'Text Input').length, 1);
+  assert.equal(uses(withResults, 'Dropdown').length, 1);
+  const results = find(withResults, (x) => x.type === 'SLOT')[0].children;
+  assert.deepEqual(results.map((r: Any) => find(r, (x) => x.name === 'Distance' && x.type === 'TEXT')[0].characters), ['1.2 mi', '3.8 mi', '7.5 mi'], 'each result has its own texts');
+  assert.ok(texts(uses(withResults, 'Dropdown')[0]).includes('Within 25 miles'), 'fields carry their own placeholder');
+  assert.equal(find(variant(finder, 'Device=Desktop, Variant=Without results'), (x) => x.type === 'SLOT').length, 0);
+  const glossary = set('Glossary', 'Glossary');
+  const letters = uses(variant(glossary, 'Device=Desktop'), '_Letter');
+  assert.equal(letters.length, 26);
+  assert.equal(letters.filter((l: Any) => l.mainComponent.name === 'State=Disabled').length, 4);
+  assert.ok(uses(variant(glossary, 'Device=Mobile'), 'Dropdown').length === 1, 'mobile jumps to a letter from a dropdown');
+  const terms = find(variant(glossary, 'Device=Desktop'), (x) => x.type === 'SLOT')[0].children.map((t: Any) => texts(t));
+  assert.equal(new Set(terms.map((t: string[]) => t[1])).size, 3, 'each term has its own definition');
+  assert.equal((Object.values(tok('glossary/letter-bg-disabled').valuesByMode)[0] as Any).id, tok('state/disabled/bg').id);
+
+  // A workbook per page; every text pair passes.
+  for (const page of ['Image', 'Hero', 'Internal Banner', 'Carousel', 'Video', 'Location Finder', 'Glossary']) {
+    const wb = pg(`Components / ${page}`).children.find((n: Any) => n.name === `${page} token architecture · Workbook`);
+    assert.ok(wb, `${page} workbook`);
+    const t = texts(wb);
+    assert.ok(t.some((x: string) => /:1 · (AA|AAA)$/.test(x)), `${page}: contrast checked`);
+    assert.ok(!t.some((x: string) => /fails AA/.test(x)), `${page}: no failing pairs: ${t.filter((x: string) => /fails/.test(x)).join(', ')}`);
+  }
+});

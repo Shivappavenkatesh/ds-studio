@@ -78,6 +78,8 @@ export type NodeSpec =
       fillW?: boolean;
       /** Stretch to the parent's height, e.g. table cells taking the tallest cell's height in their row. */
       fillH?: boolean;
+      /** Text by layer name, for building blocks with more than one text (a result's address, a field's helper). */
+      texts?: Record<string, string>;
       /** Square size for icons other than 24px. */
       size?: number;
     };
