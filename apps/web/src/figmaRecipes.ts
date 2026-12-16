@@ -132,6 +132,7 @@ export function systemVariables(): RecipeVariable[] {
     v('state/disabled/border-on-dark', 'neutral/500'),
     v('state/disabled/text-on-dark', 'neutral/400'),
     v('state/disabled/icon-on-dark', 'neutral/400'),
+    v('state/placeholder/text', 'neutral/600', 'Placeholder text in fields: an example, never the label. 4.5:1 on white, like body text.'),
     ...(['danger', 'warning', 'success'] as const).flatMap((s) => [v(`status/${s}/bg`, `${s}/50`), v(`status/${s}/border`, `${s}/600`), v(`status/${s}/icon`, `${s}/600`), v(`status/${s}/text`, `${s}/700`)]),
   ];
 }

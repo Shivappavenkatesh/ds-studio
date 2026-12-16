@@ -61,6 +61,7 @@ interface BaseSceneNode {
   y: number;
   readonly width: number;
   readonly height: number;
+  readonly parent: (BaseSceneNode & { clipsContent?: boolean }) | null;
   remove(): void;
 }
 
@@ -72,6 +73,8 @@ interface TextNode extends BaseSceneNode {
   lineHeight: { unit: 'PIXELS' | 'PERCENT'; value: number } | { unit: 'AUTO' };
   fills: SolidPaint[];
   textAutoResize: 'NONE' | 'WIDTH_AND_HEIGHT' | 'HEIGHT' | 'TRUNCATE';
+  textDecoration: 'NONE' | 'UNDERLINE' | 'STRIKETHROUGH';
+  textAlignHorizontal: 'LEFT' | 'CENTER' | 'RIGHT' | 'JUSTIFIED';
   layoutSizingHorizontal: 'FIXED' | 'HUG' | 'FILL';
   resize(width: number, height: number): void;
   setTextStyleIdAsync(styleId: string): Promise<void>;

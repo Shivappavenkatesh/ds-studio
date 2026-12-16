@@ -326,8 +326,9 @@ test('MVP library: brand modes, responsive components with a variant per layout,
   assert.ok(boxed, 'boxed warning set');
   const safety = mock.variables.find((v: Any) => v.name === 'border/safety');
   assert.equal(boxed.children[0].strokes[0].boundVariables.color.id, safety.id, 'boxed warning border is border/safety');
-  const field = comps.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Text field');
-  assert.deepEqual(field.children.map((c: Any) => c.name), ['State=Default', 'State=Focus', 'State=Error', 'State=Disabled']);
+  const forms = mock.pages.find((p: Any) => p.name === 'Components / Forms');
+  const field = forms.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Text Input');
+  assert.equal(field.children.length, 20, 'Text Input: State × Type');
   const dialog = comps.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Dialog');
   assert.ok(all(dialog).some((n: Any) => n.type === 'INSTANCE'), 'dialog buttons are Button instances');
   const verify = mock.messages.find((x: Any) => x.type === 'verify');
@@ -343,9 +344,9 @@ test('MVP library: brand modes, responsive components with a variant per layout,
   assert.equal(comps.children.filter((n: Any) => n.name === 'Responsive / Header').length, 1);
   assert.equal(screens.children.length, 8);
   // The project's component sets are updated in place: same sets, same variant ids, so placed instances stay linked.
-  const contentCard = comps.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Content card');
-  assert.equal(contentCard.children.map((c: Any) => c.id).join(), setIds.get('Content card'));
-  assert.equal(comps.children.filter((n: Any) => n.name === 'Content card').length, 1);
+  const dialogNow = comps.children.find((n: Any) => n.type === 'COMPONENT_SET' && n.name === 'Dialog');
+  assert.equal(dialogNow.children.map((c: Any) => c.id).join(), setIds.get('Dialog'));
+  assert.equal(comps.children.filter((n: Any) => n.name === 'Dialog').length, 1);
   await send('undo');
   assert.equal(screens.children.length, 0);
   assert.equal(mock.variables.length, 0);
@@ -373,11 +374,12 @@ test('edits made by hand in Figma: reported against the baseline, kept by update
   p600.valuesByMode[prim.modes[0].modeId] = { r: 0, g: 0.4, b: 0.8, a: 1 };
   mock.styles.find((s: Any) => s.name === 'Mobile/Body').fontSize = 16;
   const comps = mock.pages.find((p: Any) => p.name === 'Components');
-  const field = comps.children.find((n: Any) => n.name === 'Text field').children.find((c: Any) => c.name === 'State=Default');
+  const forms = mock.pages.find((p: Any) => p.name === 'Components / Forms');
+  const field = forms.children.find((n: Any) => n.name === 'Text Input').children.find((c: Any) => c.name === 'State=Default, Type=Default');
   const box = field.children[1];
   const primary = mock.variables.find((v: Any) => v.name === 'action/primary');
   box.strokes = [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 }, boundVariables: { color: { type: 'VARIABLE_ALIAS', id: primary.id } } }];
-  box.paddingLeft = 16;
+  box.paddingLeft = 20;
   const boxed = mock.pages.find((p: Any) => p.name === 'Components / Pharma').children.find((n: Any) => n.name === 'Boxed warning').children[0];
   boxed.appendChild(mock.figma.createRectangle());
 
@@ -386,8 +388,8 @@ test('edits made by hand in Figma: reported against the baseline, kept by update
   const keys = changes.map((c) => `${c.key} ${c.from} → ${c.to}`);
   assert.ok(keys.includes('var:Primitives/primary/600@Value #1F5FA8 → #0066CC'), keys.join('\n'));
   assert.ok(keys.includes('style:Mobile/Body:size 15 → 16'));
-  assert.ok(keys.includes('comp:Text field|State=Default|1|stroke →Color/border/default → →Color/action/primary'));
-  assert.ok(keys.includes('comp:Text field|State=Default|1|padding 0 12 0 12 → 0 12 0 16'));
+  assert.ok(keys.includes('comp:Text Input|State=Default, Type=Default|1|stroke →Component/form/border → →Color/action/primary'), keys.join('\n'));
+  assert.ok(keys.includes('comp:Text Input|State=Default, Type=Default|1|padding 12 16 12 16 → 12 16 12 20'));
   assert.ok(changes.some((c) => c.key === 'comp:Boxed warning|State=Default||structure'), 'an added layer is a structure change');
   assert.equal(changes.length, 5, keys.join('\n'));
 
@@ -397,8 +399,8 @@ test('edits made by hand in Figma: reported against the baseline, kept by update
   assert.equal(last('protected').changes.length, 5);
   assert.equal(p600.valuesByMode[prim.modes[0].modeId].b, 0.8, 'the edited color is kept');
   assert.equal(mock.styles.find((s: Any) => s.name === 'Mobile/Body').fontSize, 16);
-  const fieldNow = comps.children.find((n: Any) => n.name === 'Text field').children.find((c: Any) => c.name === 'State=Default');
-  assert.equal(fieldNow.children[1].paddingLeft, 16, 'the edited component is not redrawn');
+  const fieldNow = forms.children.find((n: Any) => n.name === 'Text Input').children.find((c: Any) => c.name === 'State=Default, Type=Default');
+  assert.equal(fieldNow.children[1].paddingLeft, 20, 'the edited component is not redrawn');
   assert.equal(last('verify').mismatches.length, 0, last('verify').mismatches.join('; '));
   assert.equal(last('changes').changes.length, 5, 'still reported after the update');
 
@@ -503,4 +505,95 @@ test('Button family at BDS depth: 144 variants, component tokens, typography var
   await send('apply');
   assert.equal(set('Button').children.map((c: Any) => c.id).join(), ids);
   assert.equal(page.children.filter((n: Any) => n.name === 'Button token architecture · Workbook').length, 1);
+});
+
+test('Form, link, card, accordion and tabs families: pages, component tokens, private building blocks, properties, workbooks', async () => {
+  const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
+  const m = M.sampleState('acme');
+  const d = M.sampleDiscovery('acme')!;
+  m.discovery = d;
+  m.consolidated = true;
+  const mock = mockFigma(['Inter', 'Arial']);
+  vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
+  const send = (type: string, p?: unknown) => mock.figma.ui.onmessage({ type, payload: p });
+  await send('load', JSON.parse(JSON.stringify(figmaLibrary('acme', m, d))));
+  await send('apply');
+  const result = mock.messages.find((x: Any) => x.type === 'result');
+  assert.equal(result.failed.length, 0, result.failed.map((f: Any) => f.error).join('; '));
+  const verify = mock.messages.find((x: Any) => x.type === 'verify');
+  assert.equal(verify.mismatches.length, 0, verify.mismatches.join('; '));
+  assert.equal(result.warnings?.length ?? 0, 0, (result.warnings ?? []).join('; '));
+
+  const pg = (n: string) => mock.pages.find((p: Any) => p.name === n);
+  const set = (page: string, n: string) => pg(page).children.find((x: Any) => x.type === 'COMPONENT_SET' && x.name === n);
+  const tok = (n: string) => mock.variables.find((x: Any) => x.name === n);
+  const props = (s: Any) => Object.keys(s.componentPropertyDefinitions).map((k) => k.split('#')[0]).sort();
+  const texts = (n: Any, out: Any[] = []) => { if (n.type === 'TEXT') out.push(n); (n.children ?? []).forEach((c: Any) => texts(c, out)); return out; };
+
+  // Text Input: the field border is a component token aliasing the 3:1 control border; labels use typography variables.
+  const input = set('Components / Forms', 'Text Input');
+  assert.equal(input.children.length, 20);
+  assert.deepEqual(props(input), ['Icon', 'Label', 'Label text', 'Supporting text']);
+  const def = input.children.find((c: Any) => c.name === 'State=Default, Type=Default');
+  const fieldNode = def.children[1];
+  assert.equal(fieldNode.strokes[0].boundVariables.color.id, tok('form/border').id);
+  assert.equal((Object.values(tok('form/border').valuesByMode)[0] as Any).id, tok('border/control').id);
+  const label = def.children[0].children[0];
+  assert.equal(label.boundVariables.fontSize.id, tok('body/default/size').id);
+  assert.equal(label.boundVariables.fontWeight.id, tok('font-weight/cta').id);
+  assert.ok(label.componentPropertyReferences.characters.startsWith('Label text#'));
+  const error = input.children.find((c: Any) => c.name === 'State=Error, Type=Default');
+  assert.equal(error.children[1].strokes[0].boundVariables.color.id, tok('form/border-error').id);
+  assert.equal(error.children[2].children[0].width, 16, 'error icon is 16px');
+
+  // Dropdown is built from the private option component; Checkbox focus has a ring; Toggle On moves the knob.
+  assert.ok(set('Components / Forms', '_Dropdown Option'));
+  const open = set('Components / Forms', 'Dropdown').children.find((c: Any) => c.name === 'State=Hover / Selected');
+  const options = open.children[2].children;
+  assert.ok(options.every((o: Any) => o.type === 'INSTANCE'));
+  assert.deepEqual(options.map((o: Any) => texts(o)[0].characters), ['Rheumatoid arthritis', 'Psoriatic arthritis', 'Ulcerative colitis', 'Crohn’s disease']);
+  const cbFocus = set('Components / Forms', 'Checkbox').children.find((c: Any) => c.name === 'Checked=True, State=Focus');
+  const ring = cbFocus.children[0].children[0].children.find((c: Any) => c.name === 'Focus ring');
+  assert.equal(ring.strokes[0].boundVariables.color.id, tok('form/focus-ring').id);
+  assert.equal(cbFocus.children[0].clipsContent, false, 'the row around the box does not clip the ring');
+  assert.equal(texts(open)[0].characters, 'Condition', 'the dropdown has its own label');
+  const on = set('Components / Forms', 'Toggle').children.find((c: Any) => c.name === 'Toggle=On, State=Default');
+  assert.equal(on.children[0].primaryAxisAlignItems, 'MAX');
+  assert.equal(on.children[0].fills[0].boundVariables.color.id, tok('form/toggle/track-on').id);
+  assert.equal(set('Components / Forms', 'Radio Button').children.length, 10);
+
+  // Links: 48 and 36 variants; hover underlines.
+  const link = set('Components / Link', 'Link');
+  assert.equal(link.children.length, 48);
+  assert.equal(set('Components / Link', 'Text Link').children.length, 36);
+  const hover = link.children.find((c: Any) => c.name === 'Theme=Dark, Size=Regular, State=Hover / Pressed, Icon position=Trailing');
+  assert.equal(hover.children[0].textDecoration, 'UNDERLINE');
+  assert.equal(hover.children[0].fills[0].boundVariables.color.id, tok('link/on-dark/text-hover').id);
+
+  // Card uses the Button Group; Accordion and Tabs are built from private items with their own labels.
+  const card = set('Components / Card', 'Card');
+  assert.equal(card.children.length, 8);
+  assert.ok(texts(card.children[0]).length >= 3);
+  assert.ok(card.children[0].children[2].children[0].type === 'INSTANCE', 'card actions are a Button Group');
+  assert.deepEqual(props(card), ['Body', 'Buttons', 'Caption', 'Heading']);
+  const acc = set('Components / Accordion', 'Accordion').children.find((c: Any) => c.name === 'Device=Desktop');
+  const items = acc.children[1].children;
+  assert.equal(texts(items[1])[0].characters, 'What if I miss a dose?');
+  assert.ok(items[3].componentPropertyReferences.visible.startsWith('Item 4#'));
+  const tabs = set('Components / Tabs', 'Tabs').children.find((c: Any) => c.name === 'Device=Desktop, Theme=Light');
+  assert.deepEqual(tabs.children.map((t: Any) => texts(t)[0].characters), ['Overview', 'Efficacy', 'Safety', 'Dosing', 'Resources']);
+  const active = set('Components / Tabs', '_Tab').children.find((c: Any) => c.name === 'Theme=Light, State=Active');
+  assert.equal(active.strokeBottomWeight, 3);
+  assert.equal(active.strokes[0].boundVariables.color.id, tok('tabs/on-light/indicator').id);
+
+  // A workbook per family page, with the contrast checks.
+  for (const [page, title] of [['Components / Forms', 'Form controls'], ['Components / Link', 'Links'], ['Components / Card', 'Card'], ['Components / Accordion', 'Accordion'], ['Components / Tabs', 'Tabs']]) {
+    const wb = pg(page as string).children.find((n: Any) => n.name === `${title} token architecture · Workbook`);
+    assert.ok(wb, `${title} workbook`);
+    const t = texts(wb).map((x: Any) => x.characters);
+    assert.ok(t.includes('State matrix') && t.includes('Variable & alias registry'), title as string);
+    assert.ok(t.some((x: string) => /:1 · (AA|AAA)$/.test(x)), `${title}: contrast checked`);
+  }
+  const formsWb = texts(pg('Components / Forms').children.find((n: Any) => n.name === 'Form controls token architecture · Workbook')).map((x: Any) => x.characters);
+  assert.ok(formsWb.some((x: string) => /meets 3:1/.test(x)), 'control borders are checked against 3:1');
 });

@@ -19,6 +19,7 @@
 import { RAMP_STEPS, colorPlan, components, coreTheme, layoutsOf, motionPlan, ramp, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState } from './mvp.ts';
 import { BUTTON_VARIANT, STATUS_LABEL, componentTree, fingerprint, type FrameSpec, type NodeSpec, type SetProperty, type TreeSet, type TreeVariantList } from './figmaComponents.ts';
 import { buttonFamily, buttonVariantName, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
+import { FAMILY_SET_KIND, KIND_FAMILY_SET, componentFamilies } from './figmaFamilies.ts';
 import type { Discovery } from './discovery.ts';
 
 type Val = { hex: string } | { number: number } | { string: string } | { alias: { collection: string; name: string } };
@@ -101,11 +102,13 @@ export interface FigmaPayload {
 }
 
 export const COLL = { primitives: 'Primitives', color: 'Color', shape: 'Shape', scales: 'Scales', responsive: 'Responsive' } as const;
-export const PAGES = { foundations: 'Foundations', components: 'Components', button: 'Components / Button', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
+export const PAGES = { foundations: 'Foundations', components: 'Components', button: 'Components / Button', forms: 'Components / Forms', link: 'Components / Link', card: 'Components / Card', accordion: 'Components / Accordion', tabs: 'Components / Tabs', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
 
 const styleName = (token: string) => token.split('.').map((w) => w[0]?.toUpperCase() + w.slice(1)).join(' '); // heading.1 → Heading 1
 const varSlug = (token: string) => token.replace(/\./g, '-'); // body.large → body-large
 const p = (collection: string, name: string) => ({ alias: { collection, name } });
+/** Fields follow the brand's control radius, but never rounder than 8 (a pill-shaped text area reads badly). */
+const fieldRadius = (control: number) => Math.min(control, 8);
 
 /** What the library will contain, for the Deliver screen. */
 export interface LibrarySummary {
@@ -191,6 +194,18 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
     { name: 'border/action-on-dark', values: same('base/white'), scopes: ['STROKE_COLOR'] },
     { name: 'border/focus-on-dark', values: same('base/white'), scopes: ['STROKE_COLOR'] },
     { name: 'surface/hover-on-dark', values: brandAlias(800, 'primary/800'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
+    // Controls, icons and on-dark lines the form, link, accordion and tabs tokens alias.
+    { name: 'border/control', values: same('neutral/500'), scopes: ['STROKE_COLOR'], description: 'Field, checkbox and radio borders: 3:1 against the page (WCAG 1.4.11).' },
+    { name: 'surface/control', values: same('neutral/500'), scopes: ['FRAME_FILL', 'SHAPE_FILL'], description: 'Toggle track when off.' },
+    { name: 'surface/control-hover', values: same('neutral/600'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
+    { name: 'icon/default', values: same('neutral/700'), scopes: ['STROKE_COLOR', 'SHAPE_FILL'] },
+    { name: 'icon/default-on-dark', values: same('base/white'), scopes: ['STROKE_COLOR', 'SHAPE_FILL'] },
+    { name: 'icon/action', values: brandAlias(600, 'primary/600'), scopes: ['STROKE_COLOR', 'SHAPE_FILL'] },
+    { name: 'icon/action-hover', values: brandAlias(700, 'primary/700'), scopes: ['STROKE_COLOR', 'SHAPE_FILL'] },
+    { name: 'icon/action-on-dark', values: same('base/white'), scopes: ['STROKE_COLOR', 'SHAPE_FILL'] },
+    { name: 'icon/action-hover-on-dark', values: brandAlias(100, 'primary/100'), scopes: ['STROKE_COLOR', 'SHAPE_FILL'] },
+    { name: 'text/link-hover-on-dark', values: brandAlias(100, 'primary/100'), scopes: ['TEXT_FILL'] },
+    { name: 'border/subtle-on-dark', values: brandAlias(700, 'primary/700'), scopes: ['STROKE_COLOR'] },
   ];
   const resolve = (v: Val): string => ('hex' in v ? v.hex : 'alias' in v ? (hexOf[`P:${v.alias.name}`] ?? '#FF00FF') : '#FF00FF');
   for (const s of SEM) {
@@ -201,6 +216,7 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
 
   // ---- shape (per brand) and scales
   ops.push({ op: 'ensureVariable', collection: COLL.shape, name: 'radius/control', type: 'FLOAT', valuesByMode: Object.fromEntries(ts.map((t) => [t.brand.name, { number: t.radius }])), scopes: ['CORNER_RADIUS'], description: 'Buttons, inputs, tabs' });
+  ops.push({ op: 'ensureVariable', collection: COLL.shape, name: 'radius/field', type: 'FLOAT', valuesByMode: Object.fromEntries(ts.map((t) => [t.brand.name, { number: fieldRadius(t.radius) }])), scopes: ['CORNER_RADIUS'], description: 'Fields, checkboxes, options, accordion items: the control radius, at most 8.' });
   ops.push({ op: 'ensureVariable', collection: COLL.shape, name: 'radius/card', type: 'FLOAT', valuesByMode: Object.fromEntries(ts.map((t) => [t.brand.name, { number: 8 }])), scopes: ['CORNER_RADIUS'] });
   ops.push({ op: 'ensureVariable', collection: COLL.shape, name: 'radius/safety', type: 'FLOAT', valuesByMode: Object.fromEntries(ts.map((t) => [t.brand.name, { number: 0 }])), scopes: ['CORNER_RADIUS'], description: 'Locked: ISI and safety blocks stay square in every brand.' });
   SPACE_STEPS.forEach((px, i) => ops.push({ op: 'ensureVariable', collection: COLL.scales, name: `space/${i + 1}`, type: 'FLOAT', valuesByMode: { Value: { number: px } }, scopes: ['GAP', 'WIDTH_HEIGHT'] }));
@@ -272,6 +288,29 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   ops.push({ op: 'ensureWorkbook', ...recipe.workbook });
   const buttonOp = recipe.sets[0];
 
+  // ---- form controls, links, card, accordion and tabs: a page, tokens and a workbook per family (figmaFamilies.ts)
+  const families = componentFamilies({
+    brandModes,
+    fieldRadius: fieldRadius(baseRadius),
+    cardRadius: 8,
+    fieldRadii: Object.fromEntries(ts.map((t) => [t.brand.name, fieldRadius(t.radius)])),
+    hex: (coll, name) => (coll === 'System' ? hexOf[`S:${name}`] : hexOf[name]) ?? '#FF00FF',
+    pages: { forms: PAGES.forms, link: PAGES.link, card: PAGES.card, accordion: PAGES.accordion, tabs: PAGES.tabs, icons: PAGES.icons, button: PAGES.button },
+    buttonGroup: recipe.sets.some((x) => x.name === 'Button Group'),
+  });
+  for (const v of families.variables) ops.push({ op: 'ensureVariable', ...v, valuesByMode: v.valuesByMode as Record<string, Val> });
+  const kindStatus = (kind: string | undefined) => comps.filter((c) => c.kind === kind).map((c) => statusOf(m, `c-${c.id}`)).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] ?? 'draft';
+  const familyOps = new Map<string, NoKey<FigmaOp>>();
+  for (const fp of families.pages) {
+    ops.push({ op: 'ensurePage', name: fp.page });
+    for (const set of fp.sets) {
+      const o: NoKey<FigmaOp> = { op: 'ensureComponentTree', ...set, description: `${STATUS_LABEL[kindStatus(FAMILY_SET_KIND[set.name])]} · ${set.description}` };
+      familyOps.set(set.name, o);
+      ops.push(o);
+    }
+    ops.push({ op: 'ensureWorkbook', ...fp.workbook });
+  }
+
   // ---- every other proposed component: its own set, core on Components, pharma on Components / Pharma
   const radius = (name: string, value: number) => ({ collection: COLL.shape, name, value });
   const ctx = { ref, control: radius('radius/control', baseRadius), card: radius('radius/card', 8), safety: radius('radius/safety', 0), pages: { core: PAGES.components, pharma: PAGES.pharma, buttons: PAGES.button }, brand: ts[0]?.brand.name ?? 'Brand', buttons: new Set<string>(buttonValues), buttonVariant: (t: string) => buttonVariantName(t) };
@@ -280,7 +319,8 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   if (trees.some((x) => x.tree?.page === PAGES.pharma)) ops.push({ op: 'ensurePage', name: PAGES.pharma });
   for (const { c, tree } of trees) {
     if (!tree) {
-      compIndex.push({ id: c.id, set: 'Button', fp: fingerprint([buttonOp, statusOf(m, `c-${c.id}`)]) });
+      const setName = c.kind === 'button' ? 'Button' : (KIND_FAMILY_SET[c.kind] ?? c.name);
+      compIndex.push({ id: c.id, set: setName, fp: fingerprint([c.kind === 'button' ? buttonOp : familyOps.get(setName), statusOf(m, `c-${c.id}`)]) });
       continue;
     }
     ops.push({ op: 'ensureComponentTree', ...tree });

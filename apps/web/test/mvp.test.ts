@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { aggregate, classifyPage, parseImport, sampleCapture, siteOf, type CaptureFile } from '../src/discovery.ts';
 import * as M from '../src/mvp.ts';
 import { figmaLibrary, summarize } from '../src/figma.ts';
+import { FAMILY_KINDS } from '../src/figmaComponents.ts';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const acme = () => {
@@ -219,8 +220,10 @@ test('figma library: brand and layout modes, aliases resolve, a style set per la
   assert.ok(sum.componentSets.includes('Email button'));
   assert.deepEqual(sum.componentSets.slice(-5), ['Header', 'Hero', 'Card', 'ISI', 'Footer'].map((k) => `Responsive / ${k}`));
   const comps = M.components(m, m.discovery!);
-  // Button, Icon Button, Button Group and Email button, a set per other component, then the responsive kit.
-  assert.equal(sum.componentSets.length, 4 + comps.filter((c) => c.kind !== 'button').length + 5);
+  // Button, Icon Button, Button Group and Email button, 14 sets of the other families (3 of them private building blocks), a set per other component, then the responsive kit.
+  assert.equal(sum.componentSets.length, 4 + 14 + comps.filter((c) => !FAMILY_KINDS.has(c.kind)).length + 5);
+  assert.ok(['Text Input', 'Dropdown', 'Checkbox', 'Radio Button', 'Toggle', 'Link', 'Text Link', 'Card', 'Accordion', 'Tabs'].every((n) => sum.componentSets.includes(n)));
+  assert.ok(pl.components.filter((c) => comps.find((x) => x.id === c.id)?.kind === 'input').every((c) => c.set === 'Text Input'), 'found inputs map to the Text Input family');
   assert.equal(new Set(sum.componentSets).size, sum.componentSets.length, 'no two sets share a name');
   assert.equal(pl.components.length, comps.length, 'every proposed component is indexed');
   assert.ok(pl.components.filter((c) => c.set === 'Button').length === comps.filter((c) => c.kind === 'button').length);
@@ -251,7 +254,7 @@ test('edits from Figma: classified and locked, accepted into the system and back
     { key: 'var:Color/action/primary@Zentavi', kind: 'variable', label: 'action', from: `→Primitives/brand/${zentavi.id}/600`, to: `→Primitives/brand/${zentavi.id}/700` },
     { key: 'var:Color/border/safety@Acme Health', kind: 'variable', label: 'safety', from: '→Primitives/neutral/900', to: '→Primitives/neutral/400' },
     { key: 'style:Mobile/Body:size', kind: 'textStyle', label: 'body', from: '15', to: '16' },
-    { key: 'comp:Text field|State=Default|1|padding', kind: 'component', label: 'pad', from: '0 12 0 12', to: '0 12 0 16', set: 'Text field', variant: 'State=Default' },
+    { key: 'comp:Text Input|State=Default, Type=Default|1|padding', kind: 'component', label: 'pad', from: '12 16 12 16', to: '12 16 12 20', set: 'Text Input', variant: 'State=Default, Type=Default' },
     { key: 'comp:Boxed warning|State=Default||structure', kind: 'component', label: 'layers', from: 'F(T,T)', to: 'F(T,T,R)', set: 'Boxed warning', variant: 'State=Default' },
   ];
   assert.equal(mergeIncoming(m, d, incoming, 'Acme DS', 'T1'), 6);
@@ -260,7 +263,7 @@ test('edits from Figma: classified and locked, accepted into the system and back
   assert.equal(by(incoming[1]!.key).item, `b-${zentavi.id}`, 'a brand mode belongs to that brand theme');
   assert.equal(by(incoming[2]!.key).locked, true, 'safety border is locked');
   assert.equal(by(incoming[3]!.key).item, 'f-type');
-  const field = M.components(m, d).find((c) => c.name === 'Text field')!;
+  const field = M.components(m, d).find((c) => c.kind === 'input')!;
   assert.equal(by(incoming[4]!.key).item, `c-${field.id}`);
   assert.ok(by(incoming[5]!.key).locked && by(incoming[5]!.key).structure, 'boxed warning is pharma-locked');
   assert.equal(mergeIncoming(m, d, incoming, 'Acme DS', 'T2'), 0, 'the same report adds nothing');
@@ -277,9 +280,9 @@ test('edits from Figma: classified and locked, accepted into the system and back
   const ops = lib.batches.flatMap((b) => b.ops);
   const style = ops.find((o) => o.op === 'ensureTextStyle' && o.name === 'Mobile/Body');
   assert.equal(style && style.op === 'ensureTextStyle' ? style.size : 0, 16);
-  const tf = ops.find((o) => o.op === 'ensureComponentTree' && o.name === 'Text field');
-  const pad = tf && tf.op === 'ensureComponentTree' ? (tf.variants[0]!.root.children![1] as Any).pad : null;
-  assert.deepEqual(pad, [0, 12, 0, 16], 'component edits are applied to the drawing');
+  const tf = ops.find((o) => o.op === 'ensureComponentTree' && o.name === 'Text Input');
+  const pad = tf && tf.op === 'ensureComponentTree' ? (tf.variants.find((v) => v.name === 'State=Default, Type=Default')!.root.children![1] as Any).pad : null;
+  assert.deepEqual(pad, [12, 16, 12, 20], 'component edits are applied to the drawing');
   assert.ok(lib.decided.includes(by(incoming[0]!.key).id));
 
   // Locked edits can only be reverted; rejecting marks them for the next send.

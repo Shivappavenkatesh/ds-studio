@@ -3,7 +3,8 @@
  * (see NodeSpec, mirrored in apps/figma-plugin/code.ts). Every color is a Color variable, radii are Shape variables
  * and text uses the Desktop text styles, so brand modes and later token changes flow through. Pure, no DOM.
  *
- * Buttons are not drawn here: the four button components become the Variant property of the one Button set.
+ * Buttons, form controls, cards, accordions and tabs are not drawn here: they are detailed families with their own
+ * pages and tokens (figmaRecipes.ts, figmaFamilies.ts), and the components found on the sites map onto them.
  */
 
 import { KIND_META, type Kind } from './discovery.ts';
@@ -39,6 +40,10 @@ export type NodeSpec =
       bind?: { fontSize?: VarRef; lineHeight?: VarRef; fontFamily?: VarRef; fontWeight?: VarRef };
       /** A TEXT component property of the set that edits these characters. */
       prop?: string;
+      /** BOOLEAN property of the set that shows or hides it. */
+      visibleProp?: string;
+      underline?: boolean;
+      align?: 'CENTER';
     }
   | {
       t: 'rect';
@@ -70,6 +75,8 @@ export type NodeSpec =
       vectorStroke?: ColorRef;
       /** Stretch to the parent's width (auto-layout parents only). */
       fillW?: boolean;
+      /** Square size for icons other than 24px. */
+      size?: number;
     };
 export type FrameSpec = Extract<NodeSpec, { t: 'frame' }>;
 export type TreeVariantList = { name: string; root: FrameSpec }[];
@@ -129,8 +136,11 @@ const BARS: [string, string, number, string][] = [
 ];
 const S = { display: 'Desktop/Display', h3: 'Desktop/Heading 3', h4: 'Desktop/Heading 4', body: 'Desktop/Body', bodyL: 'Desktop/Body Large', small: 'Desktop/Small', legal: 'Desktop/Legal' };
 
+/** Kinds drawn as detailed families (figmaRecipes.ts, figmaFamilies.ts) instead of a set of their own. */
+export const FAMILY_KINDS = new Set<Kind>(['button', 'input', 'dropdown', 'checkbox', 'card', 'accordion', 'tabs']);
+
 export function componentTree(c: Component, status: ItemStatus, x: TreeContext): TreeSet | null {
-  if (c.kind === 'button') return null;
+  if (FAMILY_KINDS.has(c.kind)) return null;
   const { ref } = x;
   const T = (text: string, style: string, fill: string, o: Partial<Extract<NodeSpec, { t: 'text' }>> = {}): NodeSpec => ({ t: 'text', text, style, fill: ref(fill), ...o });
   const F = (o: Omit<FrameSpec, 't'>): FrameSpec => ({ t: 'frame', ...o });
@@ -143,63 +153,6 @@ export function componentTree(c: Component, status: ItemStatus, x: TreeContext):
 
   let body: { props: TreeSet['props']; variants: TreeSet['variants'] };
   switch (`${c.kind}|${c.role}`) {
-    case 'card|feature':
-      body = states('State', ['Default', 'Hover'], (s) =>
-        F({ w: 320, pad: 24, gap: 12, fill: ref('surface/page'), stroke: border(s === 'Hover' ? 'action/primary' : 'border/default'), radius: x.card, children: [R(40, 40, 'fill/accent', { name: 'Icon', radius: x.control }), T('Once-daily dosing', S.h4, 'text/primary', { fillW: true }), T('A simple schedule that fits around the day.', S.body, 'text/muted', { fillW: true })] }),
-      );
-      break;
-    case 'card|reference':
-      body = one(F({ w: 320, pad: 16, gap: 6, fill: ref('surface/subtle'), radius: x.card, children: [T('REFERENCE', S.legal, 'text/muted'), T('Phase 3 trial results', S.h4, 'text/primary', { fillW: true }), T('Author A, et al. J Clin Med. 2025;14:120–131.', S.small, 'text/muted', { fillW: true })] }));
-      break;
-    case 'input|search':
-    case 'input|text':
-    case 'dropdown|select': {
-      const search = c.role === 'search';
-      const dropdown = c.kind === 'dropdown';
-      const values = dropdown ? (['Default', 'Open', 'Disabled'] as const) : (['Default', 'Focus', 'Error', 'Disabled'] as const);
-      body = states('State', [...values], (s) => {
-        const dis = s === 'Disabled';
-        const field = F({
-          name: 'Field',
-          dir: 'H',
-          h: 44,
-          fillW: true,
-          pad: [0, 12, 0, 12],
-          gap: 8,
-          main: dropdown ? 'SPACE_BETWEEN' : 'MIN',
-          fill: ref(dis ? 'control/disabled' : 'surface/page'),
-          stroke: s === 'Focus' || s === 'Open' ? border('action/primary', 2) : s === 'Error' ? border('action/danger', 2) : border(),
-          radius: x.control,
-          children: [...(search ? [T('⌕', S.body, dis ? 'text/disabled' : 'text/muted')] : []), T(dropdown ? 'Select a condition' : search ? 'Search the site' : 'name@clinic.org', S.body, dis ? 'text/disabled' : 'text/muted'), ...(dropdown ? [T('▾', S.body, dis ? 'text/disabled' : 'text/primary')] : [])],
-        });
-        const list = F({ name: 'Options', fillW: true, pad: 4, gap: 0, fill: ref('surface/page'), stroke: border(), radius: x.control, children: ['Rheumatoid arthritis', 'Psoriatic arthritis', 'Ulcerative colitis'].map((o, i) => F({ dir: 'H', h: 36, fillW: true, pad: [0, 8, 0, 8], fill: i === 0 ? ref('fill/accent') : undefined, radius: x.control, children: [T(o, S.body, 'text/primary')] })) });
-        return F({ w: 320, gap: 6, children: [...(search ? [] : [T(dropdown ? 'Condition' : 'Email address', S.small, dis ? 'text/disabled' : 'text/primary')]), field, ...(s === 'Open' ? [list] : []), ...(s === 'Error' ? [T('Enter a valid email address', S.small, 'action/danger')] : [])] });
-      });
-      break;
-    }
-    case 'checkbox|checkbox':
-      body = {
-        props: [{ name: 'Checked', values: ['False', 'True'] }, { name: 'State', values: ['Default', 'Disabled'] }],
-        variants: (['False', 'True'] as const).flatMap((on) =>
-          (['Default', 'Disabled'] as const).map((st) => {
-            const dis = st === 'Disabled';
-            const box = F({ name: 'Box', dir: 'H', w: 20, h: 20, main: 'CENTER', fill: on === 'True' ? ref(dis ? 'control/disabled' : 'action/primary') : ref('surface/page'), stroke: on === 'True' ? undefined : border(), radius: { ...x.control, value: 4, name: '' }, children: on === 'True' ? [T('✓', S.small, dis ? 'text/disabled' : 'action/on-primary')] : [] });
-            return { name: `Checked=${on}, State=${st}`, root: F({ dir: 'H', gap: 8, children: [box, T('I am a US healthcare professional', S.body, dis ? 'text/disabled' : 'text/primary')] }) };
-          }),
-        ),
-      };
-      break;
-    case 'tabs|pill':
-      body = one(F({ dir: 'H', gap: 4, pad: 4, fill: ref('surface/subtle'), radius: x.control, children: ['Efficacy', 'Safety', 'Dosing'].map((t, i) => F({ dir: 'H', h: 36, pad: [0, 16, 0, 16], fill: i === 0 ? ref('action/primary') : undefined, radius: x.control, children: [T(t, S.h4, i === 0 ? 'action/on-primary' : 'text/muted')] })) }));
-      break;
-    case 'tabs|underline':
-      body = one(F({ dir: 'H', gap: 24, w: 480, stroke: { ...border(), side: 'bottom' }, children: ['Efficacy', 'Safety', 'Dosing'].map((t, i) => F({ dir: 'H', h: 44, stroke: i === 0 ? { ...border('action/primary', 2), side: 'bottom' } : undefined, children: [T(t, S.h4, i === 0 ? 'action/primary' : 'text/muted')] })) }));
-      break;
-    case 'accordion|accordion':
-      body = states('State', ['Closed', 'Open'], (s) =>
-        F({ w: 560, stroke: { ...border(), side: 'bottom' }, children: [F({ dir: 'H', h: 56, fillW: true, main: 'SPACE_BETWEEN', children: [T('How is the dose adjusted?', S.h4, 'text/primary'), T(s === 'Open' ? '−' : '+', S.h3, 'action/primary')] }), ...(s === 'Open' ? [F({ fillW: true, pad: [0, 0, 16, 0], children: [T('Start at the recommended dose. Adjust only as described in the full Prescribing Information.', S.body, 'text/muted', { fillW: true })] })] : [])] }),
-      );
-      break;
     case 'table|data':
     case 'table|comparison': {
       const cols = c.role === 'comparison' ? ['Outcome at week 24', 'Treatment', 'Placebo'] : ['Study', 'Patients', 'Duration'];
@@ -276,9 +229,9 @@ export function componentTree(c: Component, status: ItemStatus, x: TreeContext):
       body = one(F({ dir: 'H', gap: 8, children: [['Screening', 'Up to 4 weeks'], ['Treatment', '24 weeks'], ['Follow-up', '12 weeks']].flatMap(([a, b], i) => [...(i ? [T('→', S.h4, 'text/muted')] : []), F({ w: 180, pad: 12, gap: 2, fill: ref('surface/subtle'), radius: x.card, children: [T(a as string, S.h4, 'text/primary'), T(b as string, S.small, 'text/muted')] })]) }));
       break;
     default:
-      // card|content and any role without its own drawing: a content card.
+      // Any role without its own drawing: a content block.
       body = states('State', ['Default', 'Hover'], (s) =>
-        F({ w: 320, gap: 0, fill: ref('surface/page'), stroke: border(s === 'Hover' ? 'action/primary' : 'border/default'), radius: x.card, children: [R(320, 160, 'surface/subtle', { name: 'Image', fillW: true }), F({ fillW: true, pad: 16, gap: 8, children: [T(c.kind === 'card' ? 'Proven in clinical trials' : KIND_META[c.kind].label, S.h4, 'text/primary', { fillW: true }), T('Efficacy data from the phase 3 program.', S.body, 'text/muted', { fillW: true }), T('Learn more →', S.small, 'action/primary')] })] }),
+        F({ w: 320, gap: 0, fill: ref('surface/page'), stroke: border(s === 'Hover' ? 'action/primary' : 'border/default'), radius: x.card, children: [R(320, 160, 'surface/subtle', { name: 'Image', fillW: true }), F({ fillW: true, pad: 16, gap: 8, children: [T(KIND_META[c.kind].label, S.h4, 'text/primary', { fillW: true }), T('Efficacy data from the phase 3 program.', S.body, 'text/muted', { fillW: true }), T('Learn more →', S.small, 'action/primary')] })] }),
       );
   }
   const pharma = c.layer === 'pharma';
