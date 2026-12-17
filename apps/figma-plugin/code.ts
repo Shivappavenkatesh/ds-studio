@@ -1753,6 +1753,27 @@ function radiusRef(w: Writer, n: FrameLikeNode | RectangleNode): string {
   const b = n.boundVariables?.[CORNERS[0]];
   return b && !Array.isArray(b) ? `→${varName(w, b.id)}` : String(n.cornerRadius);
 }
+/** A number and the variable bound over it, if any: "24", or "24→Scales/space/5". */
+function boundNum(w: Writer, n: { boundVariables?: Record<string, VariableAlias | VariableAlias[] | undefined> }, field: string, value: number): string {
+  const b = n.boundVariables?.[field];
+  return `${Math.round(value * 100) / 100}${b && !Array.isArray(b) ? `→${varName(w, b.id)}` : ''}`;
+}
+const SIDES = ['strokeTopWeight', 'strokeRightWeight', 'strokeBottomWeight', 'strokeLeftWeight'] as const;
+/** Stroke width and its border-width variable: one value, or top right bottom left when the sides differ. */
+function borderRef(w: Writer, n: FrameLikeNode | RectangleNode): string {
+  if (!n.strokes.length) return 'none';
+  const f = n as FrameLikeNode;
+  const sides = SIDES.every((k) => typeof f[k] === 'number') ? SIDES.map((k) => f[k]) : [];
+  if (sides.length && sides.some((x) => x !== sides[0])) return SIDES.map((k) => boundNum(w, n, k, f[k])).join(' ');
+  return boundNum(w, n, 'strokeWeight', n.strokeWeight);
+}
+/** The effect style by name, 'custom' for effects without a style, or 'none'. */
+function effectRef(w: Writer, n: FrameLikeNode | RectangleNode): string {
+  if (n.effectStyleId) return Array.from(w.effectStyles.values()).find((s) => s.id === n.effectStyleId)?.name ?? 'custom';
+  return n.effects?.length ? 'custom' : 'none';
+}
+/** What a baseline field is called in the change list. */
+const FIELD_LABEL: Record<string, string> = { paddingVars: 'padding tokens', gapVar: 'gap token', border: 'border width', effect: 'shadow', size: 'icon size' };
 
 /** The current value behind a baseline key, or undefined when the variable or style is gone. */
 function currentValue(w: Writer, key: string): string | undefined {
@@ -1803,6 +1824,7 @@ function setSnap(w: Writer, set: ComponentSetNode): { snap: Snap; names: Record<
       if (n.type === 'RECTANGLE') {
         snap[`${base}${path}|fill`] = paintRef(w, n.fills[0]);
         snap[`${base}${path}|radius`] = radiusRef(w, n);
+        snap[`${base}${path}|border`] = borderRef(w, n);
         return 'R';
       }
       if (n.type === 'COMPONENT_SET') return 'S';
@@ -1810,9 +1832,22 @@ function setSnap(w: Writer, set: ComponentSetNode): { snap: Snap; names: Record<
       snap[`${base}${path}|fill`] = paintRef(w, n.fills[0]);
       snap[`${base}${path}|stroke`] = n.strokes.length ? paintRef(w, n.strokes[0]) : 'none';
       snap[`${base}${path}|radius`] = radiusRef(w, n);
-      if (n.type === 'INSTANCE') return 'I';
+      if (n.type === 'INSTANCE') {
+        // Icons: their square size and the icon-size variable over it.
+        if (n.boundVariables?.width || (n.width === n.height && n.width <= 48)) snap[`${base}${path}|size`] = boundNum(w, n, 'width', n.width);
+        return 'I';
+      }
       snap[`${base}${path}|padding`] = `${n.paddingTop} ${n.paddingRight} ${n.paddingBottom} ${n.paddingLeft}`;
       snap[`${base}${path}|gap`] = String(n.itemSpacing);
+      // The tokens over padding, gap and stroke width, and the shadow: a binding removed in Figma is an edit too.
+      const tok = (field: string) => {
+        const b = n.boundVariables?.[field];
+        return b && !Array.isArray(b) ? `→${varName(w, b.id)}` : '-';
+      };
+      snap[`${base}${path}|paddingVars`] = ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'].map(tok).join(' ');
+      snap[`${base}${path}|gapVar`] = tok('itemSpacing');
+      snap[`${base}${path}|border`] = borderRef(w, n);
+      snap[`${base}${path}|effect`] = effectRef(w, n);
       return `F(${n.children.map((c, i) => walk(c, path ? `${path}/${i}` : String(i))).join(',')})`;
     };
     snap[`${base}|structure`] = walk(variant, '');
@@ -1858,7 +1893,7 @@ async function readChanges(w: Writer): Promise<FigmaChange[]> {
         if (to === from) continue;
         const [, variant = '', path = '', field = ''] = key.slice(5).split('|');
         if (field !== 'structure' && to === 'removed' && snap[`comp:${set.name}|${variant}||structure`] !== before[`comp:${set.name}|${variant}||structure`]) continue; // reported once, as a structure change
-        const layer = field === 'structure' ? 'layers' : `${path ? names[`comp:${set.name}|${variant}|${path}`] ?? path : 'frame'} ${field}`;
+        const layer = field === 'structure' ? 'layers' : `${path ? names[`comp:${set.name}|${variant}|${path}`] ?? path : 'frame'} ${FIELD_LABEL[field] ?? field}`;
         out.push({ key, kind: 'component', label: `${set.name} · ${variant} · ${layer}`, from, to, set: set.name, variant });
       }
     }

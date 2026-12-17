@@ -461,6 +461,71 @@ test('edits made by hand in Figma: reported against the baseline, kept by update
   assert.equal(last('changes').changes.length, 4);
 });
 
+test('token edits in Figma: an unbound padding, a border width, a removed shadow and an icon size reach DS Studio and come back', async () => {
+  const { mergeIncoming, acceptEdit } = await import('../../web/src/figmaEdits.ts');
+  const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
+  const m = M.sampleState('acme');
+  const d = M.sampleDiscovery('acme')!;
+  m.discovery = d;
+  m.consolidated = true;
+  const lib = (v: number) => JSON.parse(JSON.stringify(figmaLibrary('acme', m, d, v)));
+  const mock = mockFigma(['Inter', 'Arial']);
+  vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
+  const send = (type: string, p?: unknown) => mock.figma.ui.onmessage({ type, payload: p });
+  const last = (type: string) => [...mock.messages].reverse().find((x: Any) => x.type === type);
+  await send('load', lib(1));
+  await send('apply');
+  assert.equal(last('changes').changes.length, 0, 'the token fields match right after an apply');
+
+  // A designer unbinds a button's left padding, thickens a secondary border to border-width/lg,
+  // drops a modal's shadow and makes a leading icon 32px on icon-size/xl.
+  const tok = (n: string) => mock.variables.find((x: Any) => x.name === n);
+  const set = (page: string, n: string) => mock.pages.find((p: Any) => p.name === `Components / ${page}`).children.find((x: Any) => x.type === 'COMPONENT_SET' && x.name === n);
+  const variant = (s: Any, n: string) => s.children.find((c: Any) => c.name === n);
+  const button = set('Button', 'Button');
+  const regular = variant(button, 'Type=Primary, State=Default, Icon position=None, Theme=Light, Size=Regular');
+  regular.setBoundVariable('paddingLeft', null);
+  const secondary = variant(button, 'Type=Secondary, State=Default, Icon position=None, Theme=Light, Size=Regular');
+  secondary.strokeWeight = 3;
+  secondary.setBoundVariable('strokeWeight', tok('border-width/lg'));
+  const modal = set('Modal', 'Modal').children[0];
+  await modal.setEffectStyleIdAsync('');
+  const leading = variant(button, 'Type=Primary, State=Default, Icon position=Leading, Theme=Light, Size=Regular');
+  const iconAt = leading.children.findIndex((c: Any) => c.type === 'INSTANCE' && c.boundVariables?.width);
+  const icon = leading.children[iconAt];
+  icon.resize(32, 32);
+  icon.setBoundVariable('width', tok('icon-size/xl'));
+  icon.setBoundVariable('height', tok('icon-size/xl'));
+
+  await send('check');
+  const changes = last('changes').changes as Any[];
+  const line = (c: Any) => `${c.key} ${c.from} → ${c.to}`;
+  const has = (s: string) => assert.ok(changes.some((c) => line(c) === s), `${s}\n--\n${changes.map(line).join('\n')}`);
+  has(`comp:Button|${regular.name}||paddingVars →Scales/space/3 →Scales/space/5 →Scales/space/3 →Scales/space/5 → →Scales/space/3 →Scales/space/5 →Scales/space/3 -`);
+  has(`comp:Button|${secondary.name}||border 2→Scales/border-width/md → 3→Scales/border-width/lg`);
+  has(`comp:Modal|${modal.name}||effect Elevation/3 Overlay → none`);
+  has(`comp:Button|${leading.name}|${iconAt}|size 24→Scales/icon-size/lg → 32→Scales/icon-size/xl`);
+  assert.equal(changes.length, 4, changes.map(line).join('\n'));
+  assert.ok(changes.some((c) => c.label === `Modal · ${modal.name} · frame shadow`), 'labelled in words');
+
+  // DS Studio accepts all four: the next library draws them, and applying it leaves nothing open.
+  assert.equal(mergeIncoming(m, d, changes, 'Acme DS', 'T1'), 4);
+  for (const e of [...m.figmaEdits!]) assert.doesNotMatch(acceptEdit(m, d, e.id), /cannot|Locked/, e.label);
+  const next = lib(2);
+  const tree = (n: string) => next.batches.flatMap((b: Any) => b.ops).find((o: Any) => o.op === 'ensureComponentTree' && o.name === n);
+  const root = (n: string, v: string) => tree(n).variants.find((x: Any) => x.name === v).root;
+  assert.equal(root('Button', regular.name).vars.padL, undefined);
+  assert.equal(root('Button', regular.name).vars.padR.name, 'space/5');
+  assert.deepEqual([root('Button', secondary.name).stroke.weight, root('Button', secondary.name).vars.stroke.name], [3, 'border-width/lg']);
+  assert.equal(root('Modal', modal.name).effect, undefined);
+  const nextIcon = root('Button', leading.name).children[iconAt];
+  assert.deepEqual([nextIcon.size, nextIcon.sizeVar.name], [32, 'icon-size/xl']);
+  await send('load', next);
+  await send('apply');
+  assert.equal(last('changes').changes.length, 0, 'Figma and DS Studio agree again');
+  assert.equal(variant(set('Button', 'Button'), regular.name).boundVariables.paddingLeft, undefined, 'the unbound side stays unbound');
+});
+
 test('Button family at BDS depth: 144 variants, component tokens, typography variables, focus ring, icon swap, group, workbook', async () => {
   const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
   const m = M.sampleState('acme');

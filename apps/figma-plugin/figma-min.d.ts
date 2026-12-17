@@ -139,6 +139,8 @@ interface FrameLikeNode extends BaseSceneNode {
   resize(width: number, height: number): void;
   resizeWithoutConstraints(width: number, height: number): void;
   setBoundVariable(field: VariableBindableNodeField, variable: Variable | null): void;
+  readonly effectStyleId: string;
+  readonly effects: ReadonlyArray<DropShadowEffect>;
   setEffectStyleIdAsync(styleId: string): Promise<void>;
   setGridStyleIdAsync(styleId: string): Promise<void>;
   setExplicitVariableModeForCollection(collection: VariableCollection, modeId: string): void;
@@ -166,6 +168,8 @@ interface RectangleNode extends BaseSceneNode {
   constraints: { horizontal: 'MIN' | 'MAX' | 'STRETCH' | 'CENTER' | 'SCALE'; vertical: 'MIN' | 'MAX' | 'STRETCH' | 'CENTER' | 'SCALE' };
   resize(width: number, height: number): void;
   setBoundVariable(field: VariableBindableNodeField, variable: Variable | null): void;
+  readonly effectStyleId: string;
+  readonly effects: ReadonlyArray<DropShadowEffect>;
   setEffectStyleIdAsync(styleId: string): Promise<void>;
 }
 interface ComponentNode extends FrameLikeNode {

@@ -27,7 +27,7 @@
 
 import { tokenBinder } from './figmaTokenBinding.ts';
 import { BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, RESPONSIVE, containerWidth, cubicBezier, gridStyle, RAMP_STEPS, SPACE_ROLES, boxShadow, colorPlan, components, coreTheme, elevationStyle, layoutsOf, motionPlan, ramp, spaceStepFor, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState, type ShadowLayer } from './mvp.ts';
-import { BUTTON_VARIANT, STATUS_LABEL, componentTree, fingerprint, type FrameSpec, type NodeSpec, type SetProperty, type TreeSet, type TreeVariantList } from './figmaComponents.ts';
+import { BUTTON_VARIANT, STATUS_LABEL, componentTree, fingerprint, type FrameSpec, type FrameVars, type NodeSpec, type SetProperty, type TreeSet, type TreeVariantList, type VarRef } from './figmaComponents.ts';
 import { ICON_NAMES, buttonFamily, contrast, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
 import { FAMILY_SET_KIND, KIND_FAMILY_SET, componentFamilies } from './figmaFamilies.ts';
 import { NAV_ROLE_SET, NAV_SET_KIND, SOCIAL_COLORS, navigationFamilies } from './figmaNavigation.ts';
@@ -604,9 +604,31 @@ const editRadius = (v: string, prev: number) => {
   return 'alias' in x ? { collection: x.alias.collection, name: x.alias.name, value: prev } : { collection: '', name: '', value: 'number' in x ? x.number : prev };
 };
 
+/** "→Scales/space/5" → the variable; "-" → none. */
+const editVar = (v: string): VarRef | undefined => {
+  if (!v.startsWith('→')) return undefined;
+  const x = editVal(v);
+  return 'alias' in x ? x.alias : undefined;
+};
+const withVar = (vars: FrameVars | undefined, k: keyof FrameVars, v: VarRef | undefined): FrameVars => {
+  const out: FrameVars = { ...(vars ?? {}) };
+  if (v) out[k] = v;
+  else delete out[k];
+  return out;
+};
+/** "2→Scales/border-width/md" or "2": a width and its variable. Per-side values keep the widest side. */
+const editBorder = (v: string): { weight: number; v?: VarRef } | null => {
+  const sides = v.split(' ').map((x) => {
+    const [n = '', ref] = x.split('→');
+    return { weight: Number(n), v: ref ? editVar(`→${ref}`) : undefined };
+  });
+  const best = sides.filter((x) => Number.isFinite(x.weight)).sort((a, b) => b.weight - a.weight)[0];
+  return best && best.weight > 0 ? (best.v ? { weight: best.weight, v: best.v } : { weight: best.weight }) : null;
+};
+
 /**
  * Applies accepted edits to the ops: any variable mode (semantic aliases, card radius, durations…), and component
- * layers by path (fill, stroke, radius, padding, gap). Foundations edits already shaped the plans; this covers the rest.
+ * layers by path (fill, stroke, radius, padding, gap, their tokens, border width, shadow, icon size). Foundations edits already shaped the plans; this covers the rest.
  */
 function applyEdits(ops: NoKey<FigmaOp>[], edits: Edits, hexOf: Record<string, string>): void {
   const comp = Object.entries(edits).filter(([k]) => k.startsWith('comp:'));
@@ -646,7 +668,45 @@ function applyEdits(ops: NoKey<FigmaOp>[], edits: Edits, hexOf: Record<string, s
           } else if (field === 'radius') f.radius = editRadius(v, f.radius?.value ?? 0);
           else if (field === 'padding') f.pad = v.split(' ').map(Number) as [number, number, number, number];
           else if (field === 'gap') f.gap = Number(v) || 0;
+          else if (field === 'paddingVars') {
+            // One token (or none, '-') per side; written per side so a side can drop its binding.
+            const vars: FrameVars = { ...(f.vars ?? {}) };
+            const sides = [vars.padT ?? vars.padY ?? vars.pad, vars.padR ?? vars.padX ?? vars.pad, vars.padB ?? vars.padY ?? vars.pad, vars.padL ?? vars.padX ?? vars.pad];
+            delete vars.pad;
+            delete vars.padX;
+            delete vars.padY;
+            v.split(' ').forEach((x, i) => (sides[i] = editVar(x)));
+            (['padT', 'padR', 'padB', 'padL'] as const).forEach((k, i) => (sides[i] ? (vars[k] = sides[i]) : delete vars[k]));
+            f.vars = vars;
+          } else if (field === 'gapVar') f.vars = withVar(f.vars, 'gap', editVar(v));
+          else if (field === 'border') {
+            const b = editBorder(v);
+            if (b && f.stroke) {
+              f.stroke = { ...f.stroke, weight: b.weight };
+              f.vars = withVar(f.vars, 'stroke', b.v);
+            }
+          } else if (field === 'effect') {
+            if (v === 'none' || v === 'custom') delete f.effect;
+            else f.effect = v;
+          }
         } else if (node.t === 'rect' && field === 'radius') node.radius = editRadius(v, node.radius?.value ?? 0);
+        else if (node.t === 'rect' && field === 'border') {
+          const b = editBorder(v);
+          if (b && node.stroke) {
+            node.stroke = { ...node.stroke, weight: b.weight };
+            const vars = { ...(node.vars ?? {}) };
+            if (b.v) vars.stroke = b.v;
+            else delete vars.stroke;
+            node.vars = vars;
+          }
+        } else if (node.t === 'instance' && field === 'size') {
+          const b = editBorder(v);
+          if (b) {
+            node.size = b.weight;
+            if (b.v) node.sizeVar = b.v;
+            else delete node.sizeVar;
+          }
+        }
       }
     }
   }
