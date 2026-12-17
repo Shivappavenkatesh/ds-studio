@@ -39,7 +39,7 @@ export interface FrameVars {
   w?: VarRef;
 }
 export type NodeSpec =
-  | { t: 'frame'; name?: string; dir?: 'H' | 'V'; w?: number; h?: number; fillW?: boolean; pad?: number | [number, number, number, number]; gap?: number; main?: Align; cross?: 'MIN' | 'CENTER' | 'MAX'; fill?: ColorRef; stroke?: ColorRef & { weight: number; side?: 'bottom' | 'top' | 'left' }; radius?: RadiusRef; children?: NodeSpec[]; visibleProp?: string; slot?: string; /** Shows its subtree in these variable modes (a brand, a layout). */ modes?: { collection: string; mode: string }[]; /** Variables bound over the plain numbers: padding (all sides, or block/inline), gap, stroke width, fixed width. */ vars?: FrameVars; /** Effect style applied by name (an elevation level). */ effect?: string }
+  | { t: 'frame'; name?: string; dir?: 'H' | 'V'; w?: number; h?: number; fillW?: boolean; pad?: number | [number, number, number, number]; gap?: number; main?: Align; cross?: 'MIN' | 'CENTER' | 'MAX'; fill?: ColorRef; stroke?: ColorRef & { weight: number; side?: 'bottom' | 'top' | 'left' }; radius?: RadiusRef; children?: NodeSpec[]; visibleProp?: string; slot?: string; /** Shows its subtree in these variable modes (a brand, a layout). */ modes?: { collection: string; mode: string }[]; /** Variables bound over the plain numbers: padding (all sides, or block/inline), gap, stroke width, fixed width. */ vars?: FrameVars; /** Effect style applied by name (an elevation level). */ effect?: string; /** Grid style applied by name (a layout's column grid). */ grid?: string }
   | {
       t: 'text';
       name?: string;
@@ -104,6 +104,17 @@ export type NodeSpec =
       texts?: Record<string, string>;
       /** Square size for icons other than 24px. */
       size?: number;
+      /** A variable bound over the square size (icon-size). */
+      sizeVar?: VarRef;
+    }
+  | {
+      /** A drawn line: an absolute M/L/C path whose bounds are 0,0 to w,h (an easing curve). */
+      t: 'path';
+      name?: string;
+      d: string;
+      w: number;
+      h: number;
+      stroke: ColorRef & { weight: number };
     };
 export type FrameSpec = Extract<NodeSpec, { t: 'frame' }>;
 export type TreeVariantList = { name: string; root: FrameSpec }[];

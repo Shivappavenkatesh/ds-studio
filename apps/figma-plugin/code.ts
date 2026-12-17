@@ -31,6 +31,8 @@ type PluginOp =
   | { op: 'removeTextStyle'; key: string; name: string }
   | { op: 'ensureEffectStyle'; key: string; name: string; description?: string; shadows: ShadowLayer[] }
   | { op: 'removeEffectStyle'; key: string; name: string }
+  | { op: 'ensureGridStyle'; key: string; name: string; description?: string; columns: number; gutter: number; margin: number }
+  | { op: 'removeGridStyle'; key: string; name: string }
   | { op: 'removeComponentSet'; key: string; page: string; name: string }
   | ({ op: 'ensureResponsiveKit'; key: string } & KitSpec)
   | { op: 'removeResponsiveKit'; key: string; componentsPage: string; screensPage: string }
@@ -92,10 +94,14 @@ type NodeSpec =
       vars?: FrameVars;
       /** Effect style applied by name (an elevation level). */
       effect?: string;
+      /** Grid style applied by name (a layout's column grid). */
+      grid?: string;
     }
   | { t: 'text'; name?: string; text: string; style: string; fill: ColorRef; w?: number; fillW?: boolean; bind?: { fontSize?: VarRef; lineHeight?: VarRef; fontFamily?: VarRef; fontWeight?: VarRef }; prop?: string; visibleProp?: string; underline?: boolean; align?: 'CENTER'; size?: number; weight?: number; family?: string; lh?: number; mono?: boolean }
   | { t: 'rect'; name?: string; w: number; h: number; fill?: ColorRef; radius?: RadiusRef; fillW?: boolean; stroke?: ColorRef & { weight: number; align?: 'INSIDE' | 'OUTSIDE' | 'CENTER' }; ring?: { offset: number }; vars?: { w?: VarRef; h?: VarRef; stroke?: VarRef }; effect?: string }
-  | { t: 'instance'; name?: string; page: string; set?: string; variant?: string; component?: string; text?: string; prop?: string; visibleProp?: string; vectorStroke?: ColorRef; vectorFill?: boolean; fillW?: boolean; fillH?: boolean; size?: number; texts?: Record<string, string> };
+  | { t: 'instance'; name?: string; page: string; set?: string; variant?: string; component?: string; text?: string; prop?: string; visibleProp?: string; vectorStroke?: ColorRef; vectorFill?: boolean; fillW?: boolean; fillH?: boolean; size?: number; sizeVar?: VarRef; texts?: Record<string, string> }
+  /** A drawn line: an absolute M/L/C path whose bounds are 0,0 to w,h (an easing curve). */
+  | { t: 'path'; name?: string; d: string; w: number; h: number; stroke: ColorRef & { weight: number } };
 type FrameSpec = Extract<NodeSpec, { t: 'frame' }>;
 interface TreeVariant { name: string; root: FrameSpec }
 /** Responsive components (one variant per layout) and the screens composed from them. Mirrors apps/web/src/figma.ts. */
@@ -200,6 +206,7 @@ class Writer {
   variables = new Map<string, Variable>(); // `${collectionId}:${name}`
   textStyles = new Map<string, TextStyle>();
   effectStyles = new Map<string, EffectStyle>();
+  gridStyles = new Map<string, GridStyle>();
   /** Layers waiting for the set's component properties (text, swap, visibility), linked once the set exists. */
   pendingRefs: { node: SceneNode; field: 'characters' | 'mainComponent' | 'visible' | 'slotContentId'; prop: string }[] = [];
   /** The variant being drawn: slots are created on it. */
@@ -217,6 +224,7 @@ class Writer {
     for (const v of await figma.variables.getLocalVariablesAsync()) this.variables.set(`${v.variableCollectionId}:${v.name}`, v);
     for (const s of await figma.getLocalTextStylesAsync()) this.textStyles.set(s.name, s);
     for (const s of await figma.getLocalEffectStylesAsync()) this.effectStyles.set(s.name, s);
+    for (const s of await figma.getLocalGridStylesAsync()) this.gridStyles.set(s.name, s);
     this.fonts = (await figma.listAvailableFontsAsync()).map((f) => f.fontName);
   }
 
@@ -792,6 +800,18 @@ class Writer {
       }
       return;
     }
+    if (spec.t === 'path') {
+      const v = figma.createVector();
+      v.name = spec.name ?? 'Path';
+      v.vectorPaths = [{ windingRule: 'NONE', data: spec.d }];
+      v.fills = [];
+      v.strokes = [this.paint(spec.stroke)];
+      v.strokeWeight = spec.stroke.weight;
+      v.strokeCap = 'ROUND';
+      v.strokeJoin = 'ROUND';
+      parent.appendChild(v);
+      return;
+    }
     if (spec.t === 'instance') {
       const main = spec.component ? await this.findComponent(spec.page, spec.component) : (await this.findSet(spec.page, spec.set ?? ''))?.children.find((n): n is ComponentNode => n.type === 'COMPONENT' && n.name === spec.variant);
       if (!main) {
@@ -803,6 +823,7 @@ class Writer {
       if (spec.name) inst.name = spec.name;
       parent.appendChild(inst);
       if (spec.size) inst.resize(spec.size, spec.size);
+      if (spec.sizeVar) this.bindNumbers(inst, [['width', spec.sizeVar], ['height', spec.sizeVar]]);
       if (spec.fillW) inst.layoutSizingHorizontal = 'FILL';
       if (spec.fillH) inst.layoutSizingVertical = 'FILL';
       if (spec.vectorStroke) {
@@ -970,6 +991,14 @@ class Writer {
       ]);
     }
     if (spec.effect) await this.applyEffect(f, spec.effect);
+    if (spec.grid) {
+      const g = this.gridStyles.get(spec.grid);
+      if (g) await f.setGridStyleIdAsync(g.id);
+      else if (!this.warnedFonts.has(`grid:${spec.grid}`)) {
+        this.warnings.push(`Grid style ${spec.grid} not found: drawn without it`);
+        this.warnedFonts.add(`grid:${spec.grid}`);
+      }
+    }
     // Fixed size on an axis only when the spec gives one; otherwise hug the content.
     f.resize(Math.max(1, spec.w ?? f.width), Math.max(1, spec.h ?? f.height));
     const horizontal = spec.dir === 'H';
@@ -1657,6 +1686,25 @@ class Writer {
         if (op.description !== undefined) s.description = op.description;
         return;
       }
+      case 'ensureGridStyle': {
+        let s = this.gridStyles.get(op.name);
+        if (!s) {
+          s = figma.createGridStyle();
+          s.name = op.name;
+          this.gridStyles.set(op.name, s);
+        }
+        s.layoutGrids = [{ pattern: 'COLUMNS', alignment: 'STRETCH', gutterSize: op.gutter, count: op.columns, offset: op.margin, visible: true, color: { r: 0.91, g: 0.3, b: 0.24, a: 0.1 } }];
+        if (op.description !== undefined) s.description = op.description;
+        return;
+      }
+      case 'removeGridStyle': {
+        const s = this.gridStyles.get(op.name);
+        if (s) {
+          s.remove();
+          this.gridStyles.delete(op.name);
+        }
+        return;
+      }
       case 'removeEffectStyle': {
         const s = this.effectStyles.get(op.name);
         if (s) {
@@ -1874,6 +1922,8 @@ function describe(op: PluginOp): string {
     case 'removeTextStyle': return `Remove text style ${op.name}`;
     case 'ensureEffectStyle': return `Effect style ${op.name}`;
     case 'removeEffectStyle': return `Remove effect style ${op.name}`;
+    case 'ensureGridStyle': return `Grid style ${op.name}`;
+    case 'removeGridStyle': return `Remove grid style ${op.name}`;
     case 'removeComponentSet': return `Remove component set ${op.page} / ${op.name}`;
     case 'ensureResponsiveKit': return `Responsive components and screens (${op.layouts.map((l) => l.name).join(', ')})`;
     case 'removeResponsiveKit': return `Remove responsive components and screens`;
@@ -2014,6 +2064,12 @@ async function verify(payload: PluginPayload): Promise<void> {
       checked++;
       if (!s) mismatches.push(`missing effect style ${op.name}`);
       else if (s.effects.length !== op.shadows.length) mismatches.push(`${op.name}: ${s.effects.length} shadows ≠ ${op.shadows.length}`);
+    } else if (op.op === 'ensureGridStyle') {
+      const s = w.gridStyles.get(op.name);
+      const g = s?.layoutGrids[0];
+      checked++;
+      if (!s || !g) mismatches.push(`missing grid style ${op.name}`);
+      else if (g.count !== op.columns || g.gutterSize !== op.gutter || g.offset !== op.margin) mismatches.push(`${op.name}: ${g.count}/${g.gutterSize}/${g.offset} ≠ ${op.columns}/${op.gutter}/${op.margin}`);
     } else if (op.op === 'ensureTextStyle') {
       const s = w.textStyles.get(op.name);
       checked++;

@@ -551,6 +551,73 @@ export const MOTION_PLAN = [
 ];
 export const motionPlan = (edits?: Edits) => MOTION_PLAN.map((x) => ({ ...x, ms: editNum(edits, `var:Scales/${x.token.replace('.', '/')}@Value`) ?? x.ms }));
 
+/** Easing curves: Scales `easing/<name>` (string variables, for code) and DTCG cubicBezier tokens. */
+export const EASING: { name: string; curve: [number, number, number, number]; use: string }[] = [
+  { name: 'standard', curve: [0.2, 0, 0, 1], use: 'Things that move or change size while staying on screen' },
+  { name: 'enter', curve: [0, 0, 0, 1], use: 'Things arriving: they start fast and settle (decelerate)' },
+  { name: 'exit', curve: [0.3, 0, 1, 1], use: 'Things leaving: they start slow and speed away (accelerate)' },
+  { name: 'linear', curve: [0, 0, 1, 1], use: 'Opacity and color alone, progress indicators' },
+];
+export const cubicBezier = (c: readonly number[]) => `cubic-bezier(${c.join(', ')})`;
+/** Presets: a duration and an easing bundled for one job. Code gets them as DTCG transition tokens. */
+export const MOTION_PRESETS: { name: string; duration: string; easing: string; moves: string; use: string; reduced: string }[] = [
+  { name: 'micro', duration: 'fast', easing: 'standard', moves: 'Color, background, border, opacity', use: 'Hover, focus, press, toggles, checkboxes', reduced: 'Unchanged: color changes are not motion' },
+  { name: 'expand', duration: 'base', easing: 'standard', moves: 'Height; the chevron turns 180°', use: 'Accordions, the ISI tray, read more', reduced: 'Opens at once' },
+  { name: 'enter', duration: 'base', easing: 'enter', moves: 'Opacity 0 → 1, moves up 8px', use: 'Menus, dropdowns, tooltips, search suggestions', reduced: 'Fade only' },
+  { name: 'exit', duration: 'fast', easing: 'exit', moves: 'Opacity 1 → 0, moves down 4px', use: 'Anything leaving the screen', reduced: 'Fade only' },
+  { name: 'dialog', duration: 'slow', easing: 'enter', moves: 'Opacity 0 → 1, scale 0.96 → 1; the scrim fades in', use: 'Modals, the exit notice, the HCP gate', reduced: 'Fade only' },
+  { name: 'slide', duration: 'slow', easing: 'standard', moves: 'Moves sideways by one slide', use: 'Carousels, the video carousel', reduced: 'Crossfade; never advances by itself' },
+];
+/** Which preset each component uses, on which trigger. */
+export const MOTION_MAP: { component: string; trigger: string; preset: string }[] = [
+  { component: 'Button, link, icon button', trigger: 'Hover, focus, press', preset: 'micro' },
+  { component: 'Checkbox, radio, toggle', trigger: 'Select', preset: 'micro' },
+  { component: 'Tabs', trigger: 'Select a tab: the indicator moves', preset: 'micro' },
+  { component: 'Accordion, ISI tray', trigger: 'Open and close', preset: 'expand' },
+  { component: 'Dropdown, search suggestions', trigger: 'Open · close', preset: 'enter · exit' },
+  { component: 'Tooltip', trigger: 'Show after 300ms · hide', preset: 'enter · exit' },
+  { component: 'Modal, exit notice, HCP gate', trigger: 'Open · close', preset: 'dialog · exit' },
+  { component: 'Header', trigger: 'Page scrolls: the shadow appears', preset: 'micro' },
+  { component: 'Carousel, video carousel', trigger: 'Next, previous, dots', preset: 'slide' },
+];
+
+/** Icon sizes: Scales `icon-size/<name>`. Each pairs with the type step it sits beside. */
+export const ICON_SIZES: { name: string; px: number; text: string; use: string }[] = [
+  { name: 'sm', px: 16, text: 'small', use: 'Beside small text: table cells, captions, tags' },
+  { name: 'md', px: 20, text: 'body', use: 'Beside body text: links, list items, form helpers' },
+  { name: 'lg', px: 24, text: 'body.large', use: 'The default: buttons, navigation, fields, accordion chevrons' },
+  { name: 'xl', px: 32, text: 'heading.3', use: 'Feature lists, callouts, empty states' },
+];
+/** Icon groups for the library page. Icons not listed fall in Other. */
+export const ICON_GROUPS: { name: string; icons: string[] }[] = [
+  { name: 'Navigation', icons: ['arrow-right', 'arrow-left', 'chevron-down', 'chevron-up', 'chevron-right', 'chevron-left', 'caret-down', 'caret-up', 'home', 'menu', 'external-link'] },
+  { name: 'Actions', icons: ['plus', 'minus', 'close', 'check', 'download', 'search', 'play'] },
+  { name: 'Status & feedback', icons: ['info', 'alert', 'error', 'success'] },
+  { name: 'Contact & content', icons: ['mail', 'phone', 'location', 'calendar', 'image'] },
+];
+
+/** Containers: how wide content runs inside the grid. Full and wide come from the layout; text and narrow are Responsive variables. */
+export const CONTAINERS: { name: string; use: string; by?: Record<LayoutId, number> }[] = [
+  { name: 'full', use: 'Edge to edge: heroes, banners, footers, the ISI tray. What sits inside them returns to wide.' },
+  { name: 'wide', use: 'The default: the grid’s max width (layout/max-width).' },
+  { name: 'text', use: 'Long reading: articles, full ISI, references. About 75 characters a line.', by: { desktop: 720, tablet: 640, mobile: 343, email: 552 } },
+  { name: 'narrow', use: 'Forms and gates: sign-up, the HCP gate, confirmations.', by: { desktop: 480, tablet: 480, mobile: 343, email: 552 } },
+];
+/** A container's width in a layout: never wider than the grid. */
+export const containerWidth = (c: (typeof CONTAINERS)[number], l: Pick<Layout, 'id' | 'maxWidth' | 'frame'>) => (c.name === 'full' ? l.frame : c.by ? Math.min(c.by[l.id], l.maxWidth) : l.maxWidth);
+/** Layout recipes on the 12-column desktop grid, and how each collapses. */
+export const LAYOUT_RECIPES: { name: string; spans: number[]; offset?: number; tablet: string; mobile: string; use: string }[] = [
+  { name: 'Full width', spans: [12], tablet: '8 columns', mobile: '4 columns', use: 'Hero copy, ISI, references' },
+  { name: 'Main + sidebar', spans: [8, 4], tablet: 'Sidebar below main', mobile: 'Stacked', use: 'Articles with a right rail' },
+  { name: 'Halves', spans: [6, 6], tablet: '4 + 4', mobile: 'Stacked', use: 'Image and text, two options' },
+  { name: 'Thirds', spans: [4, 4, 4], tablet: '2 across, then 1', mobile: 'Stacked', use: 'Card rows, features' },
+  { name: 'Quarters', spans: [3, 3, 3, 3], tablet: '2 across', mobile: '2 across', use: 'Stats, short facts' },
+  { name: 'Centered text', spans: [8], offset: 2, tablet: '8 columns', mobile: '4 columns', use: 'Reading pages (the text container)' },
+  { name: 'Centered form', spans: [6], offset: 3, tablet: '6 columns, centered', mobile: '4 columns', use: 'Sign-up, HCP gate (the narrow container)' },
+];
+/** Figma grid style per layout: columns that stretch inside the margins. */
+export const gridStyle = (l: Pick<Layout, 'label' | 'columns'>) => `Grid/${l.label} · ${l.columns} columns`;
+
 // ---------------------------------------------------------------- channels per component
 /** Kinds that can be built in an HTML email. Forms, tabs, dialogs and gates need a browser. */
 export const EMAIL_KINDS: Kind[] = ['button', 'card', 'table', 'navigation', 'isi', 'safety', 'references', 'clinical'];
@@ -811,6 +878,10 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
       { $type: 'shadow', $description: `${e.name}: ${e.use}`, $value: e.layers ? [e.layers.key, e.layers.ambient].map((l) => ({ color: `rgba(0, 0, 0, ${l.opacity})`, offsetX: `${l.x}px`, offsetY: `${l.y}px`, blur: `${l.blur}px`, spread: `${l.spread}px` })) : [] },
     ]),
   );
+  core.easing = Object.fromEntries(EASING.map((e) => [e.name, { $type: 'cubicBezier', $value: e.curve, $description: e.use }]));
+  // Presets alias the duration and easing tokens, so a change to either flows through.
+  core.transition = Object.fromEntries(MOTION_PRESETS.map((p) => [p.name, { $type: 'transition', $description: `${p.use}. Moves: ${p.moves}. Reduced motion: ${p.reduced}`, $value: { duration: `{duration.${p.duration}}`, delay: '0ms', timingFunction: `{easing.${p.easing}}` } }]));
+  core.iconSize = Object.fromEntries(ICON_SIZES.map((x) => [x.name, { $type: 'dimension', $value: `${x.px}px`, $description: x.use }]));
   // One set per layout: the same token names, so code switches them with a media query (or the email build).
   const responsive = Object.fromEntries(
     layoutsOf(m).map((l) => [
@@ -820,7 +891,7 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
         font: { size: Object.fromEntries(TYPE_STEPS.map((t) => [t.token, { $type: 'dimension', $value: `${t.by[l.id][0]}px` }])), lineHeight: Object.fromEntries(TYPE_STEPS.map((t) => [t.token, { $type: 'dimension', $value: `${t.by[l.id][1]}px` }])), ...(l.id === 'email' ? { family: { base: { $type: 'fontFamily', $value: ['Arial', 'Helvetica', 'sans-serif'] } } } : {}) },
         // Spacing roles alias the space scale, so a scale change flows through.
         space: Object.fromEntries((['inset', 'stack', 'inline'] as const).map((g) => [g, Object.fromEntries(SPACE_ROLES.filter((r) => r.group === g).map((r) => [r.size, { $type: 'dimension', $value: `{space.${spaceStepFor(l.id, r.steps)}}`, $description: r.use }]))])),
-        layout: { columns: { $type: 'number', $value: l.columns }, gutter: { $type: 'dimension', $value: `${l.gutter}px` }, margin: { $type: 'dimension', $value: `${l.margin}px` }, maxWidth: { $type: 'dimension', $value: `${l.maxWidth}px` }, section: { $type: 'dimension', $value: `${l.section}px` }, ...(l.id === 'email' ? {} : { minViewport: { $type: 'dimension', $value: `${l.min}px` } }) },
+        layout: { columns: { $type: 'number', $value: l.columns }, gutter: { $type: 'dimension', $value: `${l.gutter}px` }, margin: { $type: 'dimension', $value: `${l.margin}px` }, maxWidth: { $type: 'dimension', $value: `${l.maxWidth}px` }, containerText: { $type: 'dimension', $value: `${containerWidth(CONTAINERS[2]!, l)}px` }, containerNarrow: { $type: 'dimension', $value: `${containerWidth(CONTAINERS[3]!, l)}px` }, section: { $type: 'dimension', $value: `${l.section}px` }, ...(l.id === 'email' ? {} : { minViewport: { $type: 'dimension', $value: `${l.min}px` } }) },
       },
     ]),
   );

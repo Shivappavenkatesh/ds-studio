@@ -21,6 +21,7 @@ function mockFigma(fontFamilies = ['Inter', 'Arial']) {
   const variables: Any[] = [];
   const styles: Any[] = [];
   const effectStyles: Any[] = [];
+  const gridStyles: Any[] = [];
   const data: Record<string, string> = {};
   const messages: Any[] = [];
   const pages: Any[] = [];
@@ -44,6 +45,8 @@ function mockFigma(fontFamilies = ['Inter', 'Arial']) {
       explicitModes: {} as Any,
       effectStyleId: '',
       async setEffectStyleIdAsync(sid: string) { this.effectStyleId = sid; },
+      gridStyleId: '',
+      async setGridStyleIdAsync(sid: string) { this.gridStyleId = sid; },
       setExplicitVariableModeForCollection(c: Any, modeId: string) { this.explicitModes[c.id] = modeId; },
       createInstance() {
         const i = frame('INSTANCE');
@@ -166,12 +169,18 @@ function mockFigma(fontFamilies = ['Inter', 'Arial']) {
       effectStyles.push(s);
       return s;
     },
+    getLocalGridStylesAsync: async () => [...gridStyles],
+    createGridStyle() {
+      const s: Any = { id: id(), name: '', description: '', layoutGrids: [], remove() { gridStyles.splice(gridStyles.indexOf(this), 1); } };
+      gridStyles.push(s);
+      return s;
+    },
     loadFontAsync: async () => {},
     listAvailableFontsAsync: async () => fonts,
     notify() {},
     closePlugin() {},
   };
-  return { figma, collections, variables, styles, effectStyles, messages, pages };
+  return { figma, collections, variables, styles, effectStyles, gridStyles, messages, pages };
 }
 
 async function setup() {
@@ -901,7 +910,7 @@ test('Foundations documentation: Color and Typography pages laid out like BDS, b
   m.consolidated = true;
   const payload = figmaLibrary('acme', m, d);
   const docOps = payload.batches.flatMap((b) => b.ops).filter((o) => o.op === 'ensureDocPage') as Any[];
-  assert.deepEqual(docOps.map((o) => o.page), ['Foundations / Color', 'Foundations / Typography', 'Foundations / Spacing', 'Foundations / Shape', 'Foundations / Elevation']);
+  assert.deepEqual(docOps.map((o) => o.page), ['Foundations / Color', 'Foundations / Typography', 'Foundations / Spacing', 'Foundations / Shape', 'Foundations / Elevation', 'Foundations / Grid & Layout', 'Foundations / Responsive', 'Foundations / Motion', 'Foundations / Iconography']);
   assert.ok(!JSON.stringify(docOps).includes('#FF00FF'), 'every documented color resolves');
   const mock = mockFigma(['Inter', 'Arial']);
   vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
@@ -1037,6 +1046,92 @@ test('Foundations documentation: Spacing, Shape and Elevation, with spacing role
   await send('undo');
   assert.equal(mock.effectStyles.length, 0, 'undo removes the effect styles');
   assert.equal(pg('Foundations / Elevation').children.length, 0);
+});
+
+test('Foundations documentation: Grid & Layout, Responsive, Motion and Iconography, with grid styles, motion and icon tokens bound', async () => {
+  const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
+  const m = M.sampleState('acme');
+  const d = M.sampleDiscovery('acme')!;
+  m.discovery = d;
+  m.consolidated = true;
+  const payload = figmaLibrary('acme', m, d);
+  const flat = payload.batches.flatMap((b) => b.ops) as Any[];
+  // The new tokens: easing strings, icon sizes, text and narrow containers per layout, a grid style per layout.
+  const v = (n: string) => flat.find((o) => o.op === 'ensureVariable' && o.name === n);
+  assert.equal(v('easing/standard').valuesByMode.Value.string, 'cubic-bezier(0.2, 0, 0, 1)');
+  assert.deepEqual(flat.filter((o) => o.op === 'ensureVariable' && o.name.startsWith('icon-size/')).map((o) => o.valuesByMode.Value.number), [16, 20, 24, 32]);
+  assert.deepEqual([v('layout/container-text').valuesByMode.Desktop.number, v('layout/container-text').valuesByMode.Mobile.number], [720, 343]);
+  assert.deepEqual(flat.filter((o) => o.op === 'ensureGridStyle').map((o) => [o.name, o.columns, o.gutter, o.margin]), [['Grid/Desktop · 12 columns', 12, 24, 120], ['Grid/Tablet · 8 columns', 8, 24, 32], ['Grid/Mobile · 4 columns', 4, 16, 16], ['Grid/Email · 2 columns', 2, 20, 24]]);
+  // The code export: easing curves, transitions aliasing duration and easing, icon sizes, containers.
+  const t = M.tokens(m, d) as Any;
+  assert.deepEqual(t.core.easing.exit.$value, [0.3, 0, 1, 1]);
+  assert.deepEqual(t.core.transition.dialog.$value, { duration: '{duration.slow}', delay: '0ms', timingFunction: '{easing.enter}' });
+  assert.equal(t.core.iconSize.lg.$value, '24px');
+  assert.equal(t.responsive.tablet.layout.containerText.$value, '640px');
+
+  const mock = mockFigma(['Inter', 'Arial']);
+  vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
+  const send = (type: string, p?: unknown) => mock.figma.ui.onmessage({ type, payload: p });
+  await send('load', JSON.parse(JSON.stringify(payload)));
+  await send('apply');
+  const result = mock.messages.find((x: Any) => x.type === 'result');
+  assert.equal(result.failed.length, 0, result.failed.map((f: Any) => f.error).join('; '));
+  assert.equal(result.warnings?.length ?? 0, 0, (result.warnings ?? []).join('; '));
+  assert.deepEqual(JSON.parse(JSON.stringify(mock.gridStyles.find((s: Any) => s.name === 'Grid/Tablet · 8 columns').layoutGrids[0])), { pattern: 'COLUMNS', alignment: 'STRETCH', gutterSize: 24, count: 8, offset: 32, visible: true, color: { r: 0.91, g: 0.3, b: 0.24, a: 0.1 } });
+
+  const pg = (n: string) => mock.pages.find((p: Any) => p.name === n);
+  const find = (n: Any, f: (x: Any) => boolean, out: Any[] = []): Any[] => { if (f(n)) out.push(n); (n.children ?? []).forEach((c: Any) => find(c, f, out)); return out; };
+  const tok = (n: string) => mock.variables.find((x: Any) => x.name === n);
+  const coll = (n: string) => mock.collections.find((c: Any) => c.name === n);
+  const names = (page: string, prefix: string) => pg(page).children.map((f: Any) => f.name.replace(prefix, ''));
+  assert.deepEqual(names('Foundations / Grid & Layout', 'Foundations · Grid & Layout · '), ['G00 Grid & breakpoints', 'G01 Containers, recipes & placement']);
+  assert.deepEqual(names('Foundations / Responsive', 'Foundations · Responsive · '), ['R00 Overview & breakpoints', 'R01 Mode switching & content adaptation']);
+  assert.deepEqual(names('Foundations / Motion', 'Foundations · Motion · '), ['M00 Overview, duration & easing', 'M01 Presets & components']);
+  assert.deepEqual(names('Foundations / Iconography', 'Foundations · Iconography · '), ['I00 Overview & library', 'I01 Sizes, keylines & touch targets']);
+  const resp = coll('Responsive');
+  const modeOf = (n: Any) => resp.modes.find((x: Any) => x.modeId === n.explicitModes[resp.id])?.name;
+
+  // Grid: true-size grids in their layout's mode, margins and gutters bound, with the layout's grid style.
+  const [g0] = pg('Foundations / Grid & Layout').children;
+  const gridId = (n: string) => mock.gridStyles.find((s: Any) => s.name === n).id;
+  for (const [layout, cols, w] of [['Tablet', 8, 768], ['Mobile', 4, 375], ['Email', 2, 600]] as const) {
+    const f = find(g0, (x) => x.name === `${layout} grid`)[0];
+    assert.equal(modeOf(f), layout);
+    assert.equal(f.width, w);
+    assert.equal(f.gridStyleId, gridId(`Grid/${layout} · ${cols} columns`));
+    assert.equal(f.boundVariables.paddingLeft.id, tok('layout/margin').id);
+    assert.equal(f.boundVariables.itemSpacing.id, tok('layout/gutter').id);
+    assert.equal(f.children.length, cols);
+  }
+
+  // Responsive: the specimen's heading and padding bound, each column in its mode.
+  const [, r1] = pg('Foundations / Responsive').children;
+  for (const layout of ['Desktop', 'Tablet', 'Mobile', 'Email']) {
+    const col = find(r1, (x) => x.name === layout && x.explicitModes?.[resp.id])[0];
+    assert.equal(modeOf(col), layout);
+    const section = find(col, (x) => x.name === 'Section')[0];
+    assert.equal(section.boundVariables.paddingTop.id, tok('space/inset/xl').id);
+    assert.equal(find(section, (x) => x.type === 'TEXT' && x.boundVariables?.fontSize?.id === tok('font-size/heading-1').id).length, 1);
+  }
+
+  // Motion: duration bars bound to the tokens; one curve per easing.
+  const [m0] = pg('Foundations / Motion').children;
+  assert.equal(find(m0, (x) => x.name === 'Bar' && x.boundVariables?.width?.id === tok('duration/slow').id && x.width === 320).length, 1);
+  assert.deepEqual(find(m0, (x) => x.type === 'VECTOR').map((x) => x.name), ['standard', 'enter', 'exit', 'linear']);
+  assert.ok(find(m0, (x) => x.type === 'VECTOR' && x.name === 'standard')[0].vectorPaths[0].data.includes(' C '));
+
+  // Iconography: every icon in the library as an instance; sizes bound to icon-size.
+  const [i0, i1] = pg('Foundations / Iconography').children;
+  const icons = mock.pages.find((p: Any) => p.name === 'Icons').children.filter((n: Any) => n.type === 'COMPONENT');
+  const library = find(i0, (x) => x.name === 'Library' || /^\d\d Library$/.test(x.name))[0] ?? i0;
+  for (const ic of icons) assert.ok(find(library, (x) => x.type === 'INSTANCE' && x.mainComponent === ic).length >= 1, `${ic.name} in the library`);
+  assert.ok(find(i1, (x) => x.type === 'INSTANCE' && x.boundVariables?.width?.id === tok('icon-size/xl').id && x.width === 32).length >= 1);
+
+  const verify = mock.messages.find((x: Any) => x.type === 'verify');
+  assert.equal(verify.mismatches.length, 0, verify.mismatches.join('; '));
+  await send('undo');
+  assert.equal(mock.gridStyles.length, 0, 'undo removes the grid styles');
+  assert.equal(pg('Foundations / Motion').children.length, 0);
 });
 
 test('Overlays, wayfinding and video collections: modal and HCP gate families, tooltip, pagination, search, list, video carousel and playlist', async () => {

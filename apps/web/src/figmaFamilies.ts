@@ -786,7 +786,7 @@ export function familyWorkbook(o: { page: string; title: string; sets: TreeSet[]
     for (const v of set.variants) {
       const seen = new Set<string>();
       const walk = (n: NodeSpec) => {
-        const refs = n.t === 'frame' ? [n.fill?.name, n.stroke?.name] : n.t === 'text' ? [n.fill.name, ...Object.values(n.bind ?? {}).map((x) => x?.name)] : n.t === 'rect' ? [n.stroke?.name, n.fill?.name] : [n.vectorStroke?.name];
+        const refs = n.t === 'frame' ? [n.fill?.name, n.stroke?.name] : n.t === 'text' ? [n.fill.name, ...Object.values(n.bind ?? {}).map((x) => x?.name)] : n.t === 'rect' ? [n.stroke?.name, n.fill?.name] : n.t === 'path' ? [n.stroke.name] : [n.vectorStroke?.name];
         for (const r of refs) if (r) seen.add(r);
         if (n.t === 'frame') for (const c of n.children ?? []) walk(c);
       };

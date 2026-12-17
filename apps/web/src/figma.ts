@@ -25,9 +25,9 @@
  *   Responsive layouts page   one screen per layout built from those components, and one per brand
  */
 
-import { BORDER_WIDTHS, ELEVATION, RAMP_STEPS, SPACE_ROLES, boxShadow, colorPlan, components, coreTheme, elevationStyle, layoutsOf, motionPlan, ramp, spaceStepFor, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState, type ShadowLayer } from './mvp.ts';
+import { BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, RESPONSIVE, containerWidth, cubicBezier, gridStyle, RAMP_STEPS, SPACE_ROLES, boxShadow, colorPlan, components, coreTheme, elevationStyle, layoutsOf, motionPlan, ramp, spaceStepFor, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState, type ShadowLayer } from './mvp.ts';
 import { BUTTON_VARIANT, STATUS_LABEL, componentTree, fingerprint, type FrameSpec, type NodeSpec, type SetProperty, type TreeSet, type TreeVariantList } from './figmaComponents.ts';
-import { buttonFamily, contrast, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
+import { ICON_NAMES, buttonFamily, contrast, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
 import { FAMILY_SET_KIND, KIND_FAMILY_SET, componentFamilies } from './figmaFamilies.ts';
 import { NAV_ROLE_SET, NAV_SET_KIND, SOCIAL_COLORS, navigationFamilies } from './figmaNavigation.ts';
 import { CONTENT_SET_KIND, contentFamilies, contentSetFor } from './figmaContent.ts';
@@ -35,6 +35,8 @@ import { mediaFamilies } from './figmaMedia.ts';
 import { PATTERN_SET_KIND, patternFamilies, patternSetFor } from './figmaPatterns.ts';
 import { foundationDocs, type DocPage } from './figmaFoundationDocs.ts';
 import { shapeDocs } from './figmaFoundationDocsShape.ts';
+import { layoutDocs } from './figmaFoundationDocsLayout.ts';
+import { KIND_META } from './discovery.ts';
 import type { Discovery } from './discovery.ts';
 
 type Val = { hex: string } | { number: number } | { string: string } | { alias: { collection: string; name: string } };
@@ -83,6 +85,8 @@ export type FigmaOp =
   | { op: 'removeWorkbook'; key: string; page: string; name: string }
   | { op: 'ensureEffectStyle'; key: string; name: string; description?: string; shadows: ShadowLayer[] }
   | { op: 'removeEffectStyle'; key: string; name: string }
+  | { op: 'ensureGridStyle'; key: string; name: string; description?: string; columns: number; gutter: number; margin: number }
+  | { op: 'removeGridStyle'; key: string; name: string }
   | { op: 'ensureTextStyle'; key: string; name: string; family: string; fallbackFamily: string; weight: number; size: number; lineHeight: number; tracking: number; description?: string }
   | { op: 'ensurePage'; key: string; name: string }
   | { op: 'ensureComponentSet'; key: string; page: string; name: string; description?: string; props: { name: string; values: string[] }[]; variants: VariantSpec[] }
@@ -121,7 +125,7 @@ export interface FigmaPayload {
 }
 
 export const COLL = { primitives: 'Primitives', color: 'Color', shape: 'Shape', scales: 'Scales', responsive: 'Responsive' } as const;
-export const PAGES = { foundations: 'Foundations', foundationsColor: 'Foundations / Color', foundationsType: 'Foundations / Typography', foundationsSpacing: 'Foundations / Spacing', foundationsShape: 'Foundations / Shape', foundationsElevation: 'Foundations / Elevation', components: 'Components', button: 'Components / Button', forms: 'Components / Forms', link: 'Components / Link', card: 'Components / Card', accordion: 'Components / Accordion', tabs: 'Components / Tabs', header: 'Components / Header', section: 'Components / Section navigation', rightRail: 'Components / Right Rail', footer: 'Components / Footer', isi: 'Components / ISI', alerts: 'Components / Alerts', references: 'Components / References', dataCallout: 'Components / Data Callout', highlight: 'Components / Highlight', table: 'Components / Table', dataViz: 'Components / Data Visualization', quote: 'Components / Quote', media: 'Components / Image', hero: 'Components / Hero', banner: 'Components / Internal Banner', carousel: 'Components / Carousel', video: 'Components / Video', locationFinder: 'Components / Location Finder', glossary: 'Components / Glossary', videoCarousel: 'Components / Video Carousel', playlist: 'Components / Video Playlist', modal: 'Components / Modal', tooltip: 'Components / Tooltip', pagination: 'Components / Pagination', search: 'Components / Search', list: 'Components / List', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
+export const PAGES = { foundations: 'Foundations', foundationsColor: 'Foundations / Color', foundationsType: 'Foundations / Typography', foundationsSpacing: 'Foundations / Spacing', foundationsShape: 'Foundations / Shape', foundationsElevation: 'Foundations / Elevation', foundationsGrid: 'Foundations / Grid & Layout', foundationsResponsive: 'Foundations / Responsive', foundationsMotion: 'Foundations / Motion', foundationsIcons: 'Foundations / Iconography', components: 'Components', button: 'Components / Button', forms: 'Components / Forms', link: 'Components / Link', card: 'Components / Card', accordion: 'Components / Accordion', tabs: 'Components / Tabs', header: 'Components / Header', section: 'Components / Section navigation', rightRail: 'Components / Right Rail', footer: 'Components / Footer', isi: 'Components / ISI', alerts: 'Components / Alerts', references: 'Components / References', dataCallout: 'Components / Data Callout', highlight: 'Components / Highlight', table: 'Components / Table', dataViz: 'Components / Data Visualization', quote: 'Components / Quote', media: 'Components / Image', hero: 'Components / Hero', banner: 'Components / Internal Banner', carousel: 'Components / Carousel', video: 'Components / Video', locationFinder: 'Components / Location Finder', glossary: 'Components / Glossary', videoCarousel: 'Components / Video Carousel', playlist: 'Components / Video Playlist', modal: 'Components / Modal', tooltip: 'Components / Tooltip', pagination: 'Components / Pagination', search: 'Components / Search', list: 'Components / List', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
 
 const styleName = (token: string) => token.split('.').map((w) => w[0]?.toUpperCase() + w.slice(1)).join(' '); // heading.1 → Heading 1
 const varSlug = (token: string) => token.replace(/\./g, '-'); // body.large → body-large
@@ -243,6 +247,9 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   SPACE_STEPS.forEach((px, i) => ops.push({ op: 'ensureVariable', collection: COLL.scales, name: `space/${i + 1}`, type: 'FLOAT', valuesByMode: { Value: { number: px } }, scopes: ['GAP', 'WIDTH_HEIGHT'] }));
   for (const b of BORDER_WIDTHS) ops.push({ op: 'ensureVariable', collection: COLL.scales, name: `border-width/${b.name}`, type: 'FLOAT', valuesByMode: { Value: { number: b.px } }, scopes: ['STROKE_FLOAT'], description: b.use });
   for (const x of MOTION_PLAN) ops.push({ op: 'ensureVariable', collection: COLL.scales, name: x.token.replace('.', '/'), type: 'FLOAT', valuesByMode: { Value: { number: x.ms } }, scopes: [], description: x.use });
+  // Easing has no Figma property to bind: string variables, for code and handoff.
+  for (const e of EASING) ops.push({ op: 'ensureVariable', collection: COLL.scales, name: `easing/${e.name}`, type: 'STRING', valuesByMode: { Value: { string: cubicBezier(e.curve) } }, scopes: [], description: e.use });
+  for (const x of ICON_SIZES) ops.push({ op: 'ensureVariable', collection: COLL.scales, name: `icon-size/${x.name}`, type: 'FLOAT', valuesByMode: { Value: { number: x.px } }, scopes: ['WIDTH_HEIGHT'], description: x.use });
 
   // ---- responsive: one mode per layout
   const per = (f: (l: Layout) => number) => Object.fromEntries(layouts.map((l) => [l.label, { number: f(l) }]));
@@ -255,10 +262,13 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   ops.push({ op: 'ensureVariable', collection: COLL.responsive, name: 'layout/margin', type: 'FLOAT', valuesByMode: per((l) => l.margin), scopes: ['GAP'] });
   ops.push({ op: 'ensureVariable', collection: COLL.responsive, name: 'layout/max-width', type: 'FLOAT', valuesByMode: per((l) => l.maxWidth), scopes: ['WIDTH_HEIGHT'] });
   ops.push({ op: 'ensureVariable', collection: COLL.responsive, name: 'layout/section', type: 'FLOAT', valuesByMode: per((l) => l.section), scopes: ['GAP'] });
+  for (const c of CONTAINERS.filter((x) => x.by)) ops.push({ op: 'ensureVariable', collection: COLL.responsive, name: `layout/container-${c.name}`, type: 'FLOAT', valuesByMode: per((l) => containerWidth(c, l)), scopes: ['WIDTH_HEIGHT'], description: c.use });
   // Spacing roles: each layout's value aliases a step of the space scale.
   for (const r of SPACE_ROLES) ops.push({ op: 'ensureVariable', collection: COLL.responsive, name: `space/${r.group}/${r.size}`, type: 'FLOAT', valuesByMode: Object.fromEntries(layouts.map((l) => [l.label, p(COLL.scales, `space/${spaceStepFor(l.id, r.steps)}`)])), scopes: ['GAP'], description: r.use });
 
   // ---- elevation: an effect style per level (level 0 has no shadow, so it can be applied to say so)
+  // ---- grid styles: one per layout, columns stretching inside the margins
+  for (const l of layouts) ops.push({ op: 'ensureGridStyle', name: gridStyle(l), description: `${l.note}. Gutter ${l.gutter}, margin ${l.margin}, frame ${l.frame} wide.`, columns: l.columns, gutter: l.gutter, margin: l.margin });
   for (const e of ELEVATION) ops.push({ op: 'ensureEffectStyle', name: elevationStyle(e), description: `${e.use}. CSS: box-shadow: ${boxShadow(e)}`, shadows: e.layers ? [e.layers.key, e.layers.ambient] : [] });
 
   // ---- text styles: one set per layout
@@ -501,6 +511,26 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
     elevation: ELEVATION.map((e) => ({ level: e.level, name: e.name, style: elevationStyle(e), use: e.use, css: boxShadow(e), layers: e.layers })),
     pages: { spacing: PAGES.foundationsSpacing, shape: PAGES.foundationsShape, elevation: PAGES.foundationsElevation },
   }));
+  // Grid & Layout, Responsive, Motion and Iconography (figmaFoundationDocsLayout.ts)
+  const grouped = new Set(ICON_GROUPS.flatMap((g) => g.icons));
+  const iconGroups = [...ICON_GROUPS.map((g) => ({ name: g.name, icons: g.icons.filter((i) => ICON_NAMES.includes(i)) })), { name: 'Other', icons: ICON_NAMES.filter((i) => !grouped.has(i)) }].filter((g) => g.icons.length);
+  docs.push(...layoutDocs({
+    color: Object.fromEntries(SEM.map((s) => [s.name, hexOf[s.name] ?? '#FF00FF'])),
+    layouts: layouts.map((l) => ({ id: l.id, label: l.label, min: l.min, frame: l.frame, columns: l.columns, gutter: l.gutter, margin: l.margin, maxWidth: l.maxWidth, section: l.section, grid: gridStyle(l), note: l.note })),
+    containers: CONTAINERS.map((c) => ({ name: c.name, use: c.use, token: c.name === 'full' ? '—' : c.name === 'wide' ? 'layout/max-width' : `layout/container-${c.name}`, widths: Object.fromEntries(layouts.map((l) => [l.label, containerWidth(c, l)])) })),
+    recipes: LAYOUT_RECIPES,
+    type: TYPE_STEPS.map((t) => ({ token: t.token, slug: varSlug(t.token), by: Object.fromEntries(layouts.map((l) => [l.label, t.by[l.id]])) })),
+    space: Object.fromEntries(SPACE_ROLES.map((r) => [`${r.group}/${r.size}`, Object.fromEntries(layouts.map((l) => [l.label, SPACE_STEPS[spaceStepFor(l.id, r.steps) - 1] ?? 0]))])),
+    components: (Object.keys(RESPONSIVE) as (keyof typeof RESPONSIVE)[]).map((k) => ({ name: KIND_META[k].label, by: Object.fromEntries(layouts.map((l) => [l.label, RESPONSIVE[k][l.id]])) })),
+    motion: {
+      durations: MOTION_PLAN.map((d) => ({ name: d.token.split('.')[1] ?? d.token, ms: d.ms, use: d.use })),
+      easing: EASING.map((e) => ({ name: e.name, curve: e.curve, css: cubicBezier(e.curve), use: e.use })),
+      presets: MOTION_PRESETS,
+      map: MOTION_MAP,
+    },
+    icons: { page: PAGES.icons, groups: iconGroups, sizes: ICON_SIZES },
+    pages: { grid: PAGES.foundationsGrid, responsive: PAGES.foundationsResponsive, motion: PAGES.foundationsMotion, icons: PAGES.foundationsIcons },
+  }));
   for (const dp of docs) {
     ops.push({ op: 'ensurePage', name: dp.page });
     ops.push({ op: 'ensureDocPage', ...dp });
@@ -529,6 +559,7 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
     else if (o.op === 'ensureFoundationsSheet') inv.push({ op: 'removeFoundationsSheet', key: ik(), page: o.page });
     else if (o.op === 'ensureTextStyle') inv.push({ op: 'removeTextStyle', key: ik(), name: o.name });
     else if (o.op === 'ensureEffectStyle') inv.push({ op: 'removeEffectStyle', key: ik(), name: o.name });
+    else if (o.op === 'ensureGridStyle') inv.push({ op: 'removeGridStyle', key: ik(), name: o.name });
     else if (o.op === 'ensureVariable') inv.push({ op: 'removeVariable', key: ik(), collection: o.collection, name: o.name });
   }
   return {
@@ -593,7 +624,7 @@ function applyEdits(ops: NoKey<FigmaOp>[], edits: Edits, hexOf: Record<string, s
         let node: NodeSpec | undefined = tv?.root;
         for (const i of path ? path.split('/') : []) node = node && node.t === 'frame' ? node.children?.[Number(i)] : undefined;
         if (!node) continue;
-        if (field === 'fill' && node.t !== 'instance') {
+        if (field === 'fill' && node.t !== 'instance' && node.t !== 'path') {
           if (v === 'none' && node.t === 'frame') delete node.fill;
           else if (v !== 'none') node.fill = editRef(v, hexOf);
         } else if (node.t === 'frame') {

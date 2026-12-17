@@ -58,6 +58,14 @@ interface EffectStyle {
   effects: ReadonlyArray<DropShadowEffect>;
   remove(): void;
 }
+type ColumnsGrid = { pattern: 'COLUMNS'; alignment: 'STRETCH'; gutterSize: number; count: number; offset: number; visible: boolean; color: RGBA };
+interface GridStyle {
+  readonly id: string;
+  name: string;
+  description: string;
+  layoutGrids: ReadonlyArray<ColumnsGrid>;
+  remove(): void;
+}
 /** Number fields a variable can be bound to. */
 type VariableBindableNodeField = 'topLeftRadius' | 'topRightRadius' | 'bottomLeftRadius' | 'bottomRightRadius' | 'width' | 'height' | 'paddingTop' | 'paddingBottom' | 'paddingLeft' | 'paddingRight' | 'itemSpacing' | 'strokeWeight' | 'strokeTopWeight' | 'strokeBottomWeight' | 'strokeLeftWeight' | 'strokeRightWeight';
 
@@ -132,6 +140,7 @@ interface FrameLikeNode extends BaseSceneNode {
   resizeWithoutConstraints(width: number, height: number): void;
   setBoundVariable(field: VariableBindableNodeField, variable: Variable | null): void;
   setEffectStyleIdAsync(styleId: string): Promise<void>;
+  setGridStyleIdAsync(styleId: string): Promise<void>;
   setExplicitVariableModeForCollection(collection: VariableCollection, modeId: string): void;
   getPluginData(key: string): string;
   setPluginData(key: string, value: string): void;
@@ -224,6 +233,8 @@ interface PluginAPI {
   createTextStyle(): TextStyle;
   getLocalEffectStylesAsync(): Promise<EffectStyle[]>;
   createEffectStyle(): EffectStyle;
+  getLocalGridStylesAsync(): Promise<GridStyle[]>;
+  createGridStyle(): GridStyle;
   loadFontAsync(font: FontName): Promise<void>;
   listAvailableFontsAsync(): Promise<{ fontName: FontName }[]>;
   notify(message: string, options?: { error?: boolean; timeout?: number }): void;
