@@ -17,7 +17,7 @@ const result = await build({
 });
 const js = result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 const template = await readFile(new URL('index.html', here), 'utf8');
-const html = template.replace('<!--APP-->', `<script>${js}</script>`);
+const html = template.replace('<!--APP-->', () => `<script>${js}</script>`); // a function, so $& and $' in the code are not replacement patterns
 await mkdir(new URL('dist/', here), { recursive: true });
 await writeFile(new URL('dist/index.html', here), html);
 console.log(`web: dist/index.html (${(html.length / 1024).toFixed(1)} KB)`);
