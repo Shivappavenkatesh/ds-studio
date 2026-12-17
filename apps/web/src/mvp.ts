@@ -520,7 +520,7 @@ export const SPACE_ROLES: { group: SpaceGroup; size: string; steps: [number, num
 /** Which of a role's two steps a layout takes. */
 export const spaceStepFor = (layout: LayoutId, steps: [number, number]) => (layout === 'mobile' || layout === 'email' ? steps[1] : steps[0]);
 
-/** Stroke widths. Components use these values; a 4px playlist marker is the one exception. */
+/** Stroke widths. Every component stroke uses one of these, bound to its variable in Figma. */
 export const BORDER_WIDTHS: { name: string; px: number; use: string }[] = [
   { name: 'sm', px: 1, use: 'Card and table outlines, dividers, field borders at rest' },
   { name: 'md', px: 2, use: 'Focus rings, selected and active outlines, secondary buttons' },

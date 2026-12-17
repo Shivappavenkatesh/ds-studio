@@ -293,7 +293,7 @@ export function patternFamilies(ctx: PatternCtx): { variables: RecipeVariable[];
             cross: 'MIN',
             radius: card,
             fill: ref(itemBg(state)),
-            ...(hover ? { stroke: stroke('playlist/focus-ring', 2) } : playing ? { stroke: stroke('playlist/indicator', 4, 'left') } : {}),
+            ...(hover ? { stroke: stroke('playlist/focus-ring', 2) } : playing ? { stroke: stroke('playlist/indicator', 3, 'left') } : {}),
             children: [
               F({ name: 'Thumbnail', dir: 'H', w: tw, h: th, main: 'CENTER', cross: 'CENTER', radius: lit(4), fill: ref('playlist/thumb'), children: [inst(VI, '_Play Button', `Size=${play}`)] }),
               F({ name: 'Text', dir: 'V', fillW: true, gap: 4, children: [...(playing ? [text('Now playing', 'playlist/now-playing', 'small', { name: 'Status', strong: true })] : []), text('How treatment works', 'playlist/item-title', 'default', { name: 'Title', strong: true, prop: 'Title', fillW: true }), text('2:45', meta, 'small', { name: 'Meta', prop: 'Meta' })] }),

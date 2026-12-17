@@ -143,7 +143,7 @@ const SCREEN_PREFIX = 'DS Studio · Screen · ';
 interface VarRef { collection: string; name: string }
 interface ShadowLayer { x: number; y: number; blur: number; spread: number; opacity: number }
 /** Variables bound over a frame's plain numbers: padding (all sides, or block/inline), gap, stroke width, fixed width. */
-interface FrameVars { pad?: VarRef; padY?: VarRef; padX?: VarRef; gap?: VarRef; stroke?: VarRef; w?: VarRef }
+interface FrameVars { pad?: VarRef; padY?: VarRef; padX?: VarRef; padT?: VarRef; padR?: VarRef; padB?: VarRef; padL?: VarRef; gap?: VarRef; stroke?: VarRef; w?: VarRef }
 type SheetSection =
   | { kind: 'ramps'; title: string; ramps: { name: string; swatches: { label: string; hex: string; variable: VarRef; pinned: boolean }[] }[] }
   | { kind: 'semantic'; title: string; collection: string; modes: string[]; tokens: { name: string; variable: VarRef; hex: Record<string, string> }[] }
@@ -986,7 +986,7 @@ class Writer {
       const side = spec.stroke?.side;
       const strokeField = side === 'bottom' ? 'strokeBottomWeight' : side === 'top' ? 'strokeTopWeight' : side === 'left' ? 'strokeLeftWeight' : 'strokeWeight';
       this.bindNumbers(f, [
-        ['paddingTop', v.padY ?? v.pad], ['paddingBottom', v.padY ?? v.pad], ['paddingLeft', v.padX ?? v.pad], ['paddingRight', v.padX ?? v.pad],
+        ['paddingTop', v.padT ?? v.padY ?? v.pad], ['paddingBottom', v.padB ?? v.padY ?? v.pad], ['paddingLeft', v.padL ?? v.padX ?? v.pad], ['paddingRight', v.padR ?? v.padX ?? v.pad],
         ['itemSpacing', v.gap], [strokeField, v.stroke],
       ]);
     }

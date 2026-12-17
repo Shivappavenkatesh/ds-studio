@@ -1134,6 +1134,62 @@ test('Foundations documentation: Grid & Layout, Responsive, Motion and Iconograp
   assert.equal(pg('Foundations / Motion').children.length, 0);
 });
 
+test('Components bound to the foundation tokens: padding, gaps, borders, icon sizes and overlay elevation', async () => {
+  const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
+  const m = M.sampleState('acme');
+  const d = M.sampleDiscovery('acme')!;
+  m.discovery = d;
+  m.consolidated = true;
+  const mock = mockFigma(['Inter', 'Arial']);
+  vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
+  const send = (type: string, p?: unknown) => mock.figma.ui.onmessage({ type, payload: p });
+  await send('load', JSON.parse(JSON.stringify(figmaLibrary('acme', m, d))));
+  await send('apply');
+  const result = mock.messages.find((x: Any) => x.type === 'result');
+  assert.equal(result.failed.length, 0, result.failed.map((f: Any) => f.error).join('; '));
+  assert.equal(result.warnings?.length ?? 0, 0, (result.warnings ?? []).join('; '));
+
+  const find = (n: Any, f: (x: Any) => boolean, out: Any[] = []): Any[] => { if (f(n)) out.push(n); (n.children ?? []).forEach((c: Any) => find(c, f, out)); return out; };
+  const tok = (n: string) => mock.variables.find((x: Any) => x.name === n);
+  const effect = (n: string) => mock.effectStyles.find((s: Any) => s.name === n).id;
+  const set = (page: string, n: string) => mock.pages.find((p: Any) => p.name === `Components / ${page}`).children.find((x: Any) => x.type === 'COMPONENT_SET' && x.name === n);
+  const components = mock.pages.filter((p: Any) => p.name.startsWith('Components'));
+  const all = (f: (x: Any) => boolean) => components.flatMap((p: Any) => find(p, f));
+  const boundTo = (field: string, name: string) => all((x) => x.boundVariables?.[field]?.id === tok(name).id);
+
+  // Buttons: block padding and the icon-to-label gap from the spacing tokens; the 20px sides are off the scale and stay plain.
+  const button = set('Button', 'Button');
+  const regular = button.children.find((v: Any) => v.name === 'Type=Primary, State=Default, Icon position=None, Theme=Light, Size=Regular');
+  assert.equal(regular.boundVariables.paddingTop.id, tok('space/3').id);
+  assert.equal(regular.boundVariables.itemSpacing.id, tok('space/inline/sm').id);
+  assert.equal(regular.boundVariables.paddingLeft, undefined);
+  assert.equal(button.children.find((v: Any) => v.name.endsWith('Size=Large')).boundVariables.paddingTop.id, tok('space/inset/md').id);
+  // Borders: 1px and 2px outlines on border-width, current-item markers on lg.
+  assert.ok(boundTo('strokeWeight', 'border-width/sm').length > 20);
+  assert.ok(boundTo('strokeWeight', 'border-width/md').length > 20);
+  assert.ok(all((x) => x.boundVariables?.strokeLeftWeight?.id === tok('border-width/lg').id).length >= 1, 'the playlist marker is 3px, on border-width/lg');
+  // Icons: on icon-size, at the size they are drawn.
+  for (const [name, px] of [['sm', 16], ['lg', 24], ['xl', 32]] as const) {
+    const icons = all((x) => x.type === 'INSTANCE' && x.boundVariables?.width?.id === tok(`icon-size/${name}`).id);
+    assert.ok(icons.length > 0 && icons.every((x) => x.width === px && x.boundVariables.height), `icon-size/${name}`);
+  }
+  // Spacing roles only where every layout agrees, so Mobile variants keep their drawn values in the default mode.
+  for (const role of ['space/inset/lg', 'space/inset/xl', 'space/stack/lg', 'space/inline/xl']) {
+    assert.equal(boundTo('paddingTop', role).length + boundTo('paddingLeft', role).length + boundTo('itemSpacing', role).length, 0, role);
+  }
+  assert.ok(boundTo('itemSpacing', 'space/inline/xs').length > 0 && boundTo('itemSpacing', 'space/stack/md').length > 0);
+  assert.ok(boundTo('paddingLeft', 'layout/margin').length > 0, 'the desktop margin');
+
+  // Elevation: dialogs Overlay, tooltips and open menus Floating, the pinned ISI Raised; the on-page ISI stays flat.
+  assert.ok(set('Modal', 'Modal').children.every((v: Any) => v.effectStyleId === effect('Elevation/3 Overlay')));
+  assert.ok(find(set('Tooltip', 'Tooltip'), (x) => x.name === 'Bubble').every((x) => x.effectStyleId === effect('Elevation/2 Floating')));
+  assert.ok(find(set('Forms', 'Dropdown'), (x) => x.name === 'Options').every((x) => x.effectStyleId === effect('Elevation/2 Floating')));
+  for (const v of set('ISI', 'ISI').children) assert.equal(v.effectStyleId, v.name.startsWith('Variant=On-page') ? '' : effect('Elevation/1 Raised'), v.name);
+
+  const verify = mock.messages.find((x: Any) => x.type === 'verify');
+  assert.equal(verify.mismatches.length, 0, verify.mismatches.join('; '));
+});
+
 test('Overlays, wayfinding and video collections: modal and HCP gate families, tooltip, pagination, search, list, video carousel and playlist', async () => {
   const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
   const m = M.sampleState('acme');

@@ -34,6 +34,11 @@ export interface FrameVars {
   padY?: VarRef;
   /** Left and right padding. */
   padX?: VarRef;
+  /** One side each, over pad, padY and padX: asymmetric padding. */
+  padT?: VarRef;
+  padR?: VarRef;
+  padB?: VarRef;
+  padL?: VarRef;
   gap?: VarRef;
   stroke?: VarRef;
   w?: VarRef;

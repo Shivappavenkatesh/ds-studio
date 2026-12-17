@@ -25,6 +25,7 @@
  *   Responsive layouts page   one screen per layout built from those components, and one per brand
  */
 
+import { tokenBinder } from './figmaTokenBinding.ts';
 import { BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, RESPONSIVE, containerWidth, cubicBezier, gridStyle, RAMP_STEPS, SPACE_ROLES, boxShadow, colorPlan, components, coreTheme, elevationStyle, layoutsOf, motionPlan, ramp, spaceStepFor, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState, type ShadowLayer } from './mvp.ts';
 import { BUTTON_VARIANT, STATUS_LABEL, componentTree, fingerprint, type FrameSpec, type NodeSpec, type SetProperty, type TreeSet, type TreeVariantList } from './figmaComponents.ts';
 import { ICON_NAMES, buttonFamily, contrast, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
@@ -330,6 +331,16 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   // The family's review status leads each description, as on every other component: the least advanced one wins.
   const order = ['rejected', 'draft', 'review', 'approved'] as const;
   const familyStatus = comps.filter((c) => c.kind === 'button').map((c) => statusOf(m, `c-${c.id}`)).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] ?? 'draft';
+  // Component padding, gaps, borders, icon sizes and overlay shadows bound to the foundation tokens (figmaTokenBinding.ts).
+  const binder = tokenBinder({
+    space: spaceSteps(),
+    roles: SPACE_ROLES.map((r) => ({ group: r.group, size: r.size, px: layouts.map((l) => spaceSteps()[spaceStepFor(l.id, r.steps) - 1] ?? 0) })),
+    borders: BORDER_WIDTHS,
+    icons: ICON_SIZES,
+    margin: layouts.find((l) => l.id === 'desktop')?.margin ?? 120,
+    elevation: { 1: elevationStyle(ELEVATION[1]!), 2: elevationStyle(ELEVATION[2]!), 3: elevationStyle(ELEVATION[3]!) },
+  });
+  recipe.sets = recipe.sets.map(binder.set);
   for (const set of recipe.sets) ops.push({ op: 'ensureComponentTree', ...set, description: `${STATUS_LABEL[familyStatus]} · Buttons. ${set.description}` });
   ops.push({ op: 'ensureWorkbook', ...recipe.workbook });
   const buttonOp = recipe.sets[0];
@@ -393,7 +404,7 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   const familyOps = new Map<string, NoKey<FigmaOp>>();
   for (const fp of [...families.pages, ...nav.pages, ...content.pages, ...mediaFam.pages, ...patterns.pages]) {
     ops.push({ op: 'ensurePage', name: fp.page });
-    for (const set of fp.sets) {
+    for (const set of fp.sets.map(binder.set)) {
       const o: NoKey<FigmaOp> = { op: 'ensureComponentTree', ...set, description: `${STATUS_LABEL[kindStatus(FAMILY_SET_KIND[set.name] ?? NAV_SET_KIND[set.name] ?? CONTENT_SET_KIND[set.name] ?? PATTERN_SET_KIND[set.name])]} · ${set.description}` };
       familyOps.set(set.name, o);
       ops.push(o);
@@ -405,7 +416,7 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   const radius = (name: string, value: number) => ({ collection: COLL.shape, name, value });
   const ctx = { ref, control: radius('radius/control', baseRadius), card: radius('radius/card', 8), safety: radius('radius/safety', 0), pages: { core: PAGES.components, pharma: PAGES.pharma } };
   const compIndex: FigmaPayload['components'] = [];
-  const trees = comps.map((c) => ({ c, tree: componentTree(c, statusOf(m, `c-${c.id}`), ctx) }));
+  const trees = comps.map((c) => { const t = componentTree(c, statusOf(m, `c-${c.id}`), ctx); return { c, tree: t ? binder.set(t) : t }; });
   if (trees.some((x) => x.tree?.page === PAGES.pharma)) ops.push({ op: 'ensurePage', name: PAGES.pharma });
   for (const { c, tree } of trees) {
     if (!tree) {
