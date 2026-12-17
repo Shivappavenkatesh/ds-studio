@@ -29,7 +29,7 @@ export interface VarRef {
   name: string;
 }
 export type NodeSpec =
-  | { t: 'frame'; name?: string; dir?: 'H' | 'V'; w?: number; h?: number; fillW?: boolean; pad?: number | [number, number, number, number]; gap?: number; main?: Align; cross?: 'MIN' | 'CENTER' | 'MAX'; fill?: ColorRef; stroke?: ColorRef & { weight: number; side?: 'bottom' | 'top' | 'left' }; radius?: RadiusRef; children?: NodeSpec[]; visibleProp?: string; slot?: string }
+  | { t: 'frame'; name?: string; dir?: 'H' | 'V'; w?: number; h?: number; fillW?: boolean; pad?: number | [number, number, number, number]; gap?: number; main?: Align; cross?: 'MIN' | 'CENTER' | 'MAX'; fill?: ColorRef; stroke?: ColorRef & { weight: number; side?: 'bottom' | 'top' | 'left' }; radius?: RadiusRef; children?: NodeSpec[]; visibleProp?: string; slot?: string; /** Shows its subtree in these variable modes (a brand, a layout). */ modes?: { collection: string; mode: string }[] }
   | {
       t: 'text';
       name?: string;
@@ -46,6 +46,12 @@ export type NodeSpec =
       visibleProp?: string;
       underline?: boolean;
       align?: 'CENTER';
+      /** Documentation text with no text style (style ''): drawn in this family, size, weight and line height. */
+      size?: number;
+      weight?: number;
+      family?: string;
+      lh?: number;
+      mono?: boolean;
     }
   | {
       t: 'rect';

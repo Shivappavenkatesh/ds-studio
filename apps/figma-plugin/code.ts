@@ -18,6 +18,8 @@ type PluginOp =
   | { op: 'ensureVariable'; key: string; collection: string; name: string; type: 'COLOR' | 'FLOAT' | 'STRING'; valuesByMode: Record<string, OpValue>; scopes: string[]; description?: string }
   | { op: 'ensureIcons'; key: string; page: string; icons: IconSpec[]; color: ColorRef }
   | ({ op: 'ensureWorkbook'; key: string } & WorkbookSpec)
+  | ({ op: 'ensureDocPage'; key: string } & DocPageSpec)
+  | { op: 'removeDocPage'; key: string; page: string; prefix: string }
   | { op: 'removeIcons'; key: string; page: string }
   | { op: 'removeWorkbook'; key: string; page: string; name: string }
   | { op: 'ensureTextStyle'; key: string; name: string; family: string; fallbackFamily: string; weight: number; size: number; lineHeight: number; tracking: number; description?: string }
@@ -52,6 +54,11 @@ interface IconSpec { name: string; path: string; x: number; y: number }
 type Cell = string | { text: string; swatch?: string; mono?: boolean; tone?: 'ok' | 'warn' | 'bad'; bind?: VarRef };
 interface Worksheet { col: 0 | 1; title: string; intro: string; columns: string[]; widths: number[]; rows: Cell[][]; note?: string }
 interface WorkbookSpec { page: string; name: string; kicker: string; title: string; intro: string; sheets: Worksheet[] }
+/** A foundations documentation page, laid out like BDS. Mirrors apps/web/src/figmaFoundationDocs.ts. */
+type DocBlock = { k: 'nodes'; node: FrameSpec } | { k: 'table'; columns: string[]; widths: number[]; rows: Cell[][]; note?: string } | { k: 'text'; text: string };
+interface DocSection { title: string; intro?: string; aside?: string; blocks: DocBlock[] }
+interface DocFrame { name: string; kicker: string; title: string; intro: string; sections: DocSection[] }
+interface DocPageSpec { page: string; prefix: string; band: ColorRef; accent: ColorRef; frames: DocFrame[] }
 /**
  * A component drawn as a small tree of auto-layout frames, text and rectangles, every color bound to a Color variable,
  * radii to Shape and text to the text styles. Mirrors NodeSpec in apps/web/src/figma.ts.
@@ -78,8 +85,10 @@ type NodeSpec =
       visibleProp?: string;
       /** Drawn as a slot bound to this SLOT property of the set: instances replace its content. */
       slot?: string;
+      /** Shows its subtree in these variable modes (a brand, a layout). */
+      modes?: { collection: string; mode: string }[];
     }
-  | { t: 'text'; name?: string; text: string; style: string; fill: ColorRef; w?: number; fillW?: boolean; bind?: { fontSize?: VarRef; lineHeight?: VarRef; fontFamily?: VarRef; fontWeight?: VarRef }; prop?: string; visibleProp?: string; underline?: boolean; align?: 'CENTER' }
+  | { t: 'text'; name?: string; text: string; style: string; fill: ColorRef; w?: number; fillW?: boolean; bind?: { fontSize?: VarRef; lineHeight?: VarRef; fontFamily?: VarRef; fontWeight?: VarRef }; prop?: string; visibleProp?: string; underline?: boolean; align?: 'CENTER'; size?: number; weight?: number; family?: string; lh?: number; mono?: boolean }
   | { t: 'rect'; name?: string; w: number; h: number; fill?: ColorRef; radius?: RadiusRef; fillW?: boolean; stroke?: ColorRef & { weight: number; align?: 'INSIDE' | 'OUTSIDE' | 'CENTER' }; ring?: { offset: number } }
   | { t: 'instance'; name?: string; page: string; set?: string; variant?: string; component?: string; text?: string; prop?: string; visibleProp?: string; vectorStroke?: ColorRef; vectorFill?: boolean; fillW?: boolean; fillH?: boolean; size?: number; texts?: Record<string, string> };
 type FrameSpec = Extract<NodeSpec, { t: 'frame' }>;
@@ -707,9 +716,37 @@ class Writer {
   }
 
   /** Draws one tree node. Frames are auto-layout; colors, radii and text styles are bound wherever a variable exists. */
+  /** Documentation text: no text style, a given family (Inter by default), size, weight and line height. */
+  async docText(spec: Extract<NodeSpec, { t: 'text' }>): Promise<TextNode> {
+    // A brand family the file lacks falls back to Inter. Not a warning: the Typography page says so on the canvas.
+    const font = spec.mono ? await this.monoFont() : this.resolveFont(spec.family ?? 'Inter', 'Inter', spec.weight ?? 400).font;
+    await figma.loadFontAsync(font);
+    const t = figma.createText();
+    t.fontName = font;
+    t.characters = spec.text;
+    t.fontSize = spec.size ?? 14;
+    t.lineHeight = { unit: 'PIXELS', value: spec.lh ?? Math.round((spec.size ?? 14) * 1.45) };
+    t.fills = [this.paint(spec.fill)];
+    if (spec.name) t.name = spec.name;
+    if (spec.w) {
+      t.textAutoResize = 'HEIGHT';
+      t.resize(spec.w, t.height);
+    }
+    return t;
+  }
+
+  private mono: FontName | null = null;
+  async monoFont(): Promise<FontName> {
+    if (!this.mono) {
+      const fam = ['Roboto Mono', 'JetBrains Mono', 'IBM Plex Mono', 'Source Code Pro', 'Courier New'].find((f) => this.fonts.some((x) => x.family === f && x.style === 'Regular'));
+      this.mono = fam ? { family: fam, style: 'Regular' } : this.resolveFont('Inter', 'Inter', 400).font;
+    }
+    return this.mono;
+  }
+
   async buildNode(spec: NodeSpec, parent: FrameLikeNode): Promise<void> {
     if (spec.t === 'text') {
-      const t = await this.styledText(spec.text, spec.style, this.paint(spec.fill), spec.w, spec.name);
+      const t = spec.style ? await this.styledText(spec.text, spec.style, this.paint(spec.fill), spec.w, spec.name) : await this.docText(spec);
       parent.appendChild(t);
       if (spec.fillW) {
         t.textAutoResize = 'HEIGHT';
@@ -880,6 +917,12 @@ class Writer {
     } else f.strokes = [];
     f.cornerRadius = spec.radius?.value ?? 0;
     this.bindRadius(f, spec.radius?.collection ?? '', spec.radius?.name ?? '');
+    for (const m of spec.modes ?? []) {
+      const c = this.collections.get(m.collection);
+      const mode = c?.modes.find((x) => x.name === m.mode);
+      if (c && mode) f.setExplicitVariableModeForCollection(c, mode.modeId);
+      else this.warnings.push(`Mode ${m.collection} / ${m.mode} not found: shown in the default mode`);
+    }
     // Fixed size on an axis only when the spec gives one; otherwise hug the content.
     f.resize(Math.max(1, spec.w ?? f.width), Math.max(1, spec.h ?? f.height));
     const horizontal = spec.dir === 'H';
@@ -1160,21 +1203,18 @@ class Writer {
     }
   }
 
-  async ensureWorkbook(op: WorkbookSpec): Promise<void> {
-    const page = (await this.page(op.page)) as PageNode;
-    for (const n of page.children.slice()) if (n.name === op.name) n.remove();
+  /** A table of cells: a dark header row, zebra rows; swatches bound to their variable, tones for verdicts. */
+  async drawTable(columns: string[], widths: number[], rows: Cell[][], headFill?: SolidPaint): Promise<FrameNode> {
     const paintOf = (hex: string): SolidPaint => ({ type: 'SOLID', color: hexToRgb(hex) });
     const ink = paintOf('#17181C');
-    const muted = paintOf('#5C5F66');
     const white = paintOf('#FFFFFF');
-    const head = paintOf('#1D3B32');
+    const head = headFill ?? paintOf('#1D3B32');
     const zebra = paintOf('#F6F7F9');
     const line = paintOf('#E4E6EA');
     const tones: Record<string, SolidPaint> = { ok: paintOf('#067647'), warn: paintOf('#B54708'), bad: paintOf('#B42318') };
-    const monoFamily = ['Roboto Mono', 'JetBrains Mono', 'IBM Plex Mono', 'Source Code Pro', 'Courier New'].find((f) => this.fonts.some((x) => x.family === f && x.style === 'Regular'));
-    const monoFont: FontName = monoFamily ? { family: monoFamily, style: 'Regular' } : this.resolveFont('Inter', 'Inter', 400).font;
+    const monoFont = await this.monoFont();
     await figma.loadFontAsync(monoFont);
-    const text = async (chars: string, size: number, weight: number, fill: SolidPaint, width?: number, mono = false): Promise<TextNode> => {
+    const text = async (chars: string, size: number, weight: number, fill: SolidPaint, width: number, mono: boolean): Promise<TextNode> => {
       let t: TextNode;
       if (mono) {
         t = figma.createText();
@@ -1183,6 +1223,59 @@ class Writer {
         t.fontSize = size;
         t.fills = [fill];
       } else t = await this.label(chars, size, weight, fill);
+      t.textAutoResize = 'HEIGHT';
+      t.resize(width, t.height);
+      return t;
+    };
+    const table = this.stack('VERTICAL', 0);
+    table.name = 'Table';
+    const row = async (cells: Cell[], header: boolean, n: number) => {
+      const r = this.stack('HORIZONTAL', 0);
+      r.counterAxisAlignItems = 'MIN';
+      r.fills = header ? [head] : n % 2 ? [zebra] : [];
+      for (const [j, cell] of cells.entries()) {
+        const w = widths[j] ?? 120;
+        const c = this.stack('HORIZONTAL', 6, 0);
+        c.paddingLeft = c.paddingRight = 10;
+        c.paddingTop = c.paddingBottom = 8;
+        c.resize(w, 20);
+        c.primaryAxisSizingMode = 'FIXED';
+        c.counterAxisSizingMode = 'AUTO'; // resize() fixes both axes: let the row grow with wrapped text
+        const cl = typeof cell === 'string' ? { text: cell } : cell;
+        if ('swatch' in cl && cl.swatch) {
+          const sw = figma.createRectangle();
+          sw.resize(14, 14);
+          sw.cornerRadius = 3;
+          sw.fills = [cl.bind ? this.paint({ collection: cl.bind.collection, name: cl.bind.name, hex: cl.swatch }) : paintOf(cl.swatch)];
+          sw.strokes = [line];
+          sw.strokeWeight = 1;
+          c.appendChild(sw);
+        }
+        const tone = 'tone' in cl && cl.tone ? tones[cl.tone] : undefined;
+        c.appendChild(await text(cl.text, header ? 11 : 12, header || tone ? 600 : 400, header ? white : tone ?? ink, w - 20 - ('swatch' in cl && cl.swatch ? 20 : 0), !header && 'mono' in cl && !!cl.mono));
+        r.appendChild(c);
+      }
+      table.appendChild(r);
+    };
+    await row(columns, true, 0);
+    for (const [n, cells] of rows.entries()) {
+      await row(cells, false, n);
+      if (n % 20 === 19) await tick();
+    }
+    return table;
+  }
+
+  async ensureWorkbook(op: WorkbookSpec): Promise<void> {
+    const page = (await this.page(op.page)) as PageNode;
+    for (const n of page.children.slice()) if (n.name === op.name) n.remove();
+    const paintOf = (hex: string): SolidPaint => ({ type: 'SOLID', color: hexToRgb(hex) });
+    const ink = paintOf('#17181C');
+    const muted = paintOf('#5C5F66');
+    const white = paintOf('#FFFFFF');
+    const line = paintOf('#E4E6EA');
+    const accent = paintOf('#067647');
+    const text = async (chars: string, size: number, weight: number, fill: SolidPaint, width?: number): Promise<TextNode> => {
+      const t = await this.label(chars, size, weight, fill);
       if (width) {
         t.textAutoResize = 'HEIGHT';
         t.resize(width, t.height);
@@ -1194,7 +1287,7 @@ class Writer {
     root.fills = [white];
     root.cornerRadius = 24;
     page.appendChild(root);
-    root.appendChild(await text(op.kicker, 13, 600, tones.ok as SolidPaint));
+    root.appendChild(await text(op.kicker, 13, 600, accent));
     root.appendChild(await text(op.title, 44, 600, ink));
     root.appendChild(await text(op.intro, 18, 400, muted));
     const index = this.stack('HORIZONTAL', 24);
@@ -1218,41 +1311,7 @@ class Writer {
       card.appendChild(await text(`${String(i + 1).padStart(2, '0')} / WORKSHEET`, 11, 600, muted));
       card.appendChild(await text(sh.title, 26, 600, ink));
       card.appendChild(await text(sh.intro, 13, 400, muted, width));
-      const table = this.stack('VERTICAL', 0);
-      table.name = 'Table';
-      const row = async (cells: Cell[], header: boolean, n: number) => {
-        const r = this.stack('HORIZONTAL', 0);
-        r.counterAxisAlignItems = 'MIN';
-        r.fills = header ? [head] : n % 2 ? [zebra] : [];
-        for (const [j, cell] of cells.entries()) {
-          const w = sh.widths[j] ?? 120;
-          const c = this.stack('HORIZONTAL', 6, 0);
-          c.paddingLeft = c.paddingRight = 10;
-          c.paddingTop = c.paddingBottom = 8;
-          c.resize(w, 20);
-          c.primaryAxisSizingMode = 'FIXED';
-          c.counterAxisSizingMode = 'AUTO'; // resize() fixes both axes: let the row grow with wrapped text
-          const cl = typeof cell === 'string' ? { text: cell } : cell;
-          if ('swatch' in cl && cl.swatch) {
-            const sw = figma.createRectangle();
-            sw.resize(14, 14);
-            sw.cornerRadius = 3;
-            sw.fills = [cl.bind ? this.paint({ collection: cl.bind.collection, name: cl.bind.name, hex: cl.swatch }) : paintOf(cl.swatch)];
-            sw.strokes = [line];
-            sw.strokeWeight = 1;
-            c.appendChild(sw);
-          }
-          const tone = 'tone' in cl && cl.tone ? tones[cl.tone] : undefined;
-          c.appendChild(await text(cl.text, header ? 11 : 12, header || tone ? 600 : 400, header ? white : tone ?? ink, w - 20 - ('swatch' in cl && cl.swatch ? 20 : 0), !header && 'mono' in cl && !!cl.mono));
-          r.appendChild(c);
-        }
-        table.appendChild(r);
-      };
-      await row(sh.columns, true, 0);
-      for (const [n, cells] of sh.rows.entries()) {
-        await row(cells, false, n);
-        if (n % 20 === 19) await tick();
-      }
+      const table = await this.drawTable(sh.columns, sh.widths, sh.rows);
       card.appendChild(table);
       if (sh.note) card.appendChild(await text(sh.note, 12, 400, muted, width));
       (cols[sh.col] ?? (cols[0] as FrameNode)).appendChild(card);
@@ -1263,6 +1322,106 @@ class Writer {
     root.y = 0;
   }
 
+  /**
+   * A documentation page drawn like the BDS foundations: per frame a header band in the brand's dark surface, then
+   * numbered section cards holding tables and drawn examples (node trees bound to the variables and text styles).
+   * A projection, like the foundations sheet: the frames with the op's prefix are redrawn each time.
+   */
+  async ensureDocPage(op: DocPageSpec): Promise<void> {
+    const page = (await this.page(op.page)) as PageNode;
+    for (const n of page.children.slice()) if (n.name.indexOf(op.prefix) === 0) n.remove();
+    const paintOf = (hex: string): SolidPaint => ({ type: 'SOLID', color: hexToRgb(hex) });
+    const ink = paintOf('#17181C');
+    const muted = paintOf('#5C5F66');
+    const white = paintOf('#FFFFFF');
+    const band = this.paint(op.band);
+    const accent = this.paint(op.accent);
+    const text = async (chars: string, size: number, weight: number, fill: SolidPaint, width?: number): Promise<TextNode> => {
+      const t = await this.label(chars, size, weight, fill);
+      t.lineHeight = { unit: 'PIXELS', value: Math.round(size * (size >= 28 ? 1.2 : 1.5)) };
+      if (width) {
+        t.textAutoResize = 'HEIGHT';
+        t.resize(width, t.height);
+      }
+      return t;
+    };
+    const fixedWidth = (f: FrameNode, w: number) => {
+      f.resize(w, Math.max(1, f.height));
+      if (f.layoutMode === 'VERTICAL') {
+        f.counterAxisSizingMode = 'FIXED';
+        f.primaryAxisSizingMode = 'AUTO';
+      } else {
+        f.primaryAxisSizingMode = 'FIXED';
+        f.counterAxisSizingMode = 'AUTO';
+      }
+    };
+    let x = 0;
+    for (const fr of op.frames) {
+      this.onDetail(`${op.page}: ${fr.title}`);
+      await tick();
+      const root = this.stack('VERTICAL', 0);
+      root.name = fr.name;
+      root.fills = [paintOf('#F2F3F5')];
+      page.appendChild(root);
+      fixedWidth(root, 1440);
+      const header = this.stack('VERTICAL', 16);
+      header.name = 'Header';
+      header.paddingTop = 72;
+      header.paddingBottom = 72;
+      header.paddingLeft = header.paddingRight = 120;
+      header.fills = [band];
+      root.appendChild(header);
+      fixedWidth(header, 1440);
+      header.appendChild(await text(fr.kicker.toUpperCase(), 13, 700, accent));
+      header.appendChild(await text(fr.title, 48, 700, white, 960));
+      header.appendChild(await text(fr.intro, 18, 400, white, 760));
+      const body = this.stack('VERTICAL', 32);
+      body.name = 'Body';
+      body.paddingTop = 48;
+      body.paddingBottom = 96;
+      body.paddingLeft = body.paddingRight = 120;
+      root.appendChild(body);
+      fixedWidth(body, 1440);
+      for (const [i, sec] of fr.sections.entries()) {
+        const card = this.stack('VERTICAL', 20, 40);
+        card.name = `${String(i + 1).padStart(2, '0')} ${sec.title}`;
+        card.fills = [white];
+        card.cornerRadius = 16;
+        body.appendChild(card);
+        fixedWidth(card, 1200);
+        const titleRow = this.stack('HORIZONTAL', 24);
+        titleRow.name = 'Title';
+        titleRow.primaryAxisAlignItems = 'SPACE_BETWEEN';
+        card.appendChild(titleRow);
+        fixedWidth(titleRow, 1120);
+        const left = this.stack('HORIZONTAL', 12);
+        const chip = this.stack('HORIZONTAL', 0);
+        chip.paddingLeft = chip.paddingRight = 8;
+        chip.paddingTop = chip.paddingBottom = 2;
+        chip.cornerRadius = 4;
+        chip.fills = [band];
+        chip.appendChild(await text(String(i + 1).padStart(2, '0'), 13, 700, white));
+        left.appendChild(chip);
+        left.appendChild(await text(sec.title, 28, 700, ink));
+        titleRow.appendChild(left);
+        if (sec.aside) titleRow.appendChild(await text(sec.aside, 12, 400, muted));
+        if (sec.intro) card.appendChild(await text(sec.intro, 15, 400, muted, 1120));
+        for (const b of sec.blocks) {
+          await tick();
+          if (b.k === 'nodes') await this.buildNode(b.node, card);
+          else if (b.k === 'text') card.appendChild(await text(b.text, 14, 400, muted, 1120));
+          else {
+            card.appendChild(await this.drawTable(b.columns, b.widths, b.rows, band));
+            if (b.note) card.appendChild(await text(b.note, 12, 400, muted, 1120));
+          }
+        }
+      }
+      root.x = x;
+      root.y = 0;
+      x += 1440 + 160;
+    }
+  }
+
   async apply(op: PluginOp): Promise<void> {
     switch (op.op) {
       case 'ensureIcons': {
@@ -1271,6 +1430,15 @@ class Writer {
       }
       case 'ensureWorkbook': {
         await this.ensureWorkbook(op);
+        return;
+      }
+      case 'ensureDocPage': {
+        await this.ensureDocPage(op);
+        return;
+      }
+      case 'removeDocPage': {
+        const pg = await this.page(op.page, false);
+        if (pg) for (const n of pg.children.slice()) if (n.name.indexOf(op.prefix) === 0) n.remove();
         return;
       }
       case 'removeIcons': {
@@ -1643,6 +1811,8 @@ function describe(op: PluginOp): string {
     case 'ensureComponentTree': return `Component set ${op.page} / ${op.name} (${op.variants.length} variants)`;
     case 'ensureIcons': return `${op.icons.length} icons on ${op.page}`;
     case 'ensureWorkbook': return `Workbook “${op.name}” (${op.sheets.length} worksheets)`;
+    case 'ensureDocPage': return `${op.page} (${op.frames.length} frames)`;
+    case 'removeDocPage': return `Remove documentation frames from ${op.page}`;
     case 'removeIcons': return `Remove icons from ${op.page}`;
     case 'removeWorkbook': return `Remove workbook “${op.name}”`;
   }
@@ -1669,7 +1839,7 @@ async function runBatches(batches: PluginBatch[], label: string): Promise<void> 
       const what = describe(op);
       w.onDetail = (detail) => progress(done + skipped, batch.index + 1, detail);
       // Report before slow ops and every few fast ones, then yield so the UI repaints.
-      if (op.op === 'ensureComponentSet' || op.op === 'ensureComponentTree' || op.op === 'ensureIcons' || op.op === 'ensureWorkbook' || op.op === 'ensureFoundationsSheet' || op.op === 'ensureResponsiveKit' || op.op === 'ensureTextStyle' || (done + skipped) % 10 === 0) {
+      if (op.op === 'ensureComponentSet' || op.op === 'ensureComponentTree' || op.op === 'ensureIcons' || op.op === 'ensureWorkbook' || op.op === 'ensureDocPage' || op.op === 'ensureFoundationsSheet' || op.op === 'ensureResponsiveKit' || op.op === 'ensureTextStyle' || (done + skipped) % 10 === 0) {
         progress(done + skipped, batch.index + 1, what);
         await tick();
       }
@@ -1802,6 +1972,12 @@ async function verify(payload: PluginPayload): Promise<void> {
       const page = await w.page(op.page, false);
       checked++;
       if (!page || !page.children.some((n) => n.name === op.name)) mismatches.push(`missing workbook “${op.name}” on ${op.page}`);
+    } else if (op.op === 'ensureDocPage') {
+      const page = await w.page(op.page, false);
+      for (const f of op.frames) {
+        checked++;
+        if (!page || !page.children.some((n) => n.name === f.name)) mismatches.push(`missing “${f.name}” on ${op.page}`);
+      }
     } else if (op.op === 'ensureComponentTree') {
       const set = await w.findSet(op.page, op.name);
       checked++;

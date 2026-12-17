@@ -882,6 +882,77 @@ test('Media and page-level families: sparse hero and banner layouts, carousel sl
   }
 });
 
+test('Foundations documentation: Color and Typography pages laid out like BDS, bound to the library, redrawn not duplicated', async () => {
+  const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
+  const m = M.sampleState('acme');
+  const d = M.sampleDiscovery('acme')!;
+  m.discovery = d;
+  m.consolidated = true;
+  const payload = figmaLibrary('acme', m, d);
+  const docOps = payload.batches.flatMap((b) => b.ops).filter((o) => o.op === 'ensureDocPage') as Any[];
+  assert.deepEqual(docOps.map((o) => o.page), ['Foundations / Color', 'Foundations / Typography']);
+  assert.ok(!JSON.stringify(docOps).includes('#FF00FF'), 'every documented color resolves');
+  const mock = mockFigma(['Inter', 'Arial']);
+  vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
+  const send = (type: string, p?: unknown) => mock.figma.ui.onmessage({ type, payload: p });
+  await send('load', JSON.parse(JSON.stringify(payload)));
+  await send('apply');
+  const result = mock.messages.find((x: Any) => x.type === 'result');
+  assert.equal(result.failed.length, 0, result.failed.map((f: Any) => f.error).join('; '));
+  assert.equal(result.warnings?.length ?? 0, 0, (result.warnings ?? []).join('; '));
+
+  const pg = (n: string) => mock.pages.find((p: Any) => p.name === n);
+  const find = (n: Any, f: (x: Any) => boolean, out: Any[] = []): Any[] => { if (f(n)) out.push(n); (n.children ?? []).forEach((c: Any) => find(c, f, out)); return out; };
+  const texts = (n: Any) => find(n, (x) => x.type === 'TEXT').map((x) => x.characters);
+  const tok = (n: string) => mock.variables.find((x: Any) => x.name === n);
+  const color = pg('Foundations / Color');
+  assert.deepEqual(color.children.map((f: Any) => f.name.replace('Foundations · Color · ', '')), ['C00 Overview', 'C01 Brand palettes', 'C02 Primitive ramps', 'C03 Semantic roles', 'C04 Contrast matrix']);
+  const [overview, palettes, , semantic, matrix] = color.children;
+  // Header band in the brand's dark surface; numbered section cards.
+  assert.equal(overview.children[0].fills[0].boundVariables.color.id, tok('surface/brand-dark').id);
+  assert.ok(find(overview, (x) => x.name === '01 One design for every brand').length === 1);
+  // One card per brand, each showing its own Color and Shape mode.
+  const coll = (n: string) => mock.collections.find((c: Any) => c.name === n);
+  for (const brand of ['Acme Health', 'Zentavi', 'Orvessa', 'Calibrin']) {
+    const card = find(overview, (x) => x.type === 'FRAME' && x.name === brand && x.explicitModes?.[coll('Color').id])[0];
+    assert.ok(card, `${brand} card`);
+    assert.equal(card.explicitModes[coll('Color').id], coll('Color').modes.find((x: Any) => x.name === brand).modeId);
+    assert.equal(card.explicitModes[coll('Shape').id], coll('Shape').modes.find((x: Any) => x.name === brand).modeId);
+    assert.ok(find(card, (x) => x.name === 'Primary')[0].boundVariables.topLeftRadius, 'button radius bound to Shape');
+  }
+  // The alias chain ends at the Button's component token.
+  assert.ok(find(overview, (x) => x.fills?.[0]?.boundVariables?.color?.id === tok('button/on-light/primary/bg').id).length >= 1);
+  // Brand ramps bound to their primitives; tables list the roles each step feeds.
+  const boundTo = (x: Any) => mock.variables.find((v: Any) => v.id === x.fills?.[0]?.boundVariables?.color?.id)?.name ?? '';
+  assert.ok(find(palettes, (x) => x.type === 'RECTANGLE' && /^brand\/.+\/600$/.test(boundTo(x))).length >= 4, 'a 600 swatch per brand, bound to its primitive');
+  assert.ok(texts(palettes).some((t: string) => t.includes('action/primary')), 'roles fed by the 600 step');
+  // Semantic roles: swatches bound to Color; one hex column per brand.
+  assert.ok(find(semantic, (x) => x.fills?.[0]?.boundVariables?.color?.id === tok('text/link').id).length >= 1);
+  assert.ok(texts(semantic).includes('Orvessa'));
+  // Contrast: a computed summary and per-pair verdicts.
+  assert.match(texts(matrix).join('\n'), /\d+ of \d+ checks pass/);
+  assert.ok(texts(matrix).some((t: string) => /^\d+\.\d:1 · (AA|AAA)/.test(t)));
+
+  const type = pg('Foundations / Typography');
+  assert.deepEqual(type.children.map((f: Any) => f.name.replace('Foundations · Typography · ', '')), ['T00 Overview & typefaces', 'T01 Type scale', 'T02 Weight, leading, tracking & measure']);
+  const styleOf = (n: string) => mock.styles.find((s: Any) => s.name === n).id;
+  const scale = type.children[1];
+  for (const s of ['Desktop/Display', 'Mobile/Heading 1', 'Email/Legal']) assert.ok(find(scale, (x) => x.textStyleId === styleOf(s)).length === 1, `${s} specimen`);
+  assert.ok(texts(scale).some((t: string) => t.startsWith('.ds-display { font-size: clamp(')), 'fluid display type');
+  const typoMode = coll('Typography');
+  assert.ok(find(type.children[0], (x) => x.explicitModes?.[typoMode.id]).length === 4, 'a typeface card per brand, in its Typography mode');
+
+  const verify = mock.messages.find((x: Any) => x.type === 'verify');
+  assert.equal(verify.mismatches.length, 0, verify.mismatches.join('; '));
+  // A new version redraws the frames instead of adding more; undo removes them.
+  await send('load', JSON.parse(JSON.stringify(figmaLibrary('acme', m, d, 2))));
+  await send('apply');
+  assert.equal(color.children.length, 5);
+  assert.equal(type.children.length, 3);
+  await send('undo');
+  assert.equal(color.children.length + type.children.length, 0);
+});
+
 test('Overlays, wayfinding and video collections: modal and HCP gate families, tooltip, pagination, search, list, video carousel and playlist', async () => {
   const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
   const m = M.sampleState('acme');

@@ -10,6 +10,7 @@
  *   Responsive   layout modes  Desktop / Tablet / Mobile (+ Email): type sizes, grid, section spacing
  *   Text styles  "<Layout>/<Step>", e.g. Mobile/Heading 1 (email styles use Arial)
  *   Foundations page   specimen bound to the variables and styles
+ *   Foundations / Color, Foundations / Typography   documentation laid out like BDS (figmaFoundationDocs.ts)
  *   Family pages       Button, Forms, Link, Card, Accordion, Tabs (figmaRecipes.ts, figmaFamilies.ts), Header,
  *                      Section navigation, Right Rail, Footer (figmaNavigation.ts), ISI, Alerts, References, Data Callout,
  *                      Highlight, Table, Data Visualization, Quote (figmaContent.ts), Image, Hero, Internal Banner,
@@ -30,6 +31,7 @@ import { NAV_ROLE_SET, NAV_SET_KIND, SOCIAL_COLORS, navigationFamilies } from '.
 import { CONTENT_SET_KIND, contentFamilies, contentSetFor } from './figmaContent.ts';
 import { mediaFamilies } from './figmaMedia.ts';
 import { PATTERN_SET_KIND, patternFamilies, patternSetFor } from './figmaPatterns.ts';
+import { foundationDocs, type DocPage } from './figmaFoundationDocs.ts';
 import type { Discovery } from './discovery.ts';
 
 type Val = { hex: string } | { number: number } | { string: string } | { alias: { collection: string; name: string } };
@@ -72,6 +74,8 @@ export type FigmaOp =
   | { op: 'ensureVariable'; key: string; collection: string; name: string; type: 'COLOR' | 'FLOAT' | 'STRING'; valuesByMode: Record<string, Val>; scopes: string[]; description?: string }
   | { op: 'ensureIcons'; key: string; page: string; icons: IconSpec[]; color: Ref }
   | ({ op: 'ensureWorkbook'; key: string } & Workbook)
+  | ({ op: 'ensureDocPage'; key: string } & DocPage)
+  | { op: 'removeDocPage'; key: string; page: string; prefix: string }
   | { op: 'removeIcons'; key: string; page: string }
   | { op: 'removeWorkbook'; key: string; page: string; name: string }
   | { op: 'ensureTextStyle'; key: string; name: string; family: string; fallbackFamily: string; weight: number; size: number; lineHeight: number; tracking: number; description?: string }
@@ -112,7 +116,7 @@ export interface FigmaPayload {
 }
 
 export const COLL = { primitives: 'Primitives', color: 'Color', shape: 'Shape', scales: 'Scales', responsive: 'Responsive' } as const;
-export const PAGES = { foundations: 'Foundations', components: 'Components', button: 'Components / Button', forms: 'Components / Forms', link: 'Components / Link', card: 'Components / Card', accordion: 'Components / Accordion', tabs: 'Components / Tabs', header: 'Components / Header', section: 'Components / Section navigation', rightRail: 'Components / Right Rail', footer: 'Components / Footer', isi: 'Components / ISI', alerts: 'Components / Alerts', references: 'Components / References', dataCallout: 'Components / Data Callout', highlight: 'Components / Highlight', table: 'Components / Table', dataViz: 'Components / Data Visualization', quote: 'Components / Quote', media: 'Components / Image', hero: 'Components / Hero', banner: 'Components / Internal Banner', carousel: 'Components / Carousel', video: 'Components / Video', locationFinder: 'Components / Location Finder', glossary: 'Components / Glossary', videoCarousel: 'Components / Video Carousel', playlist: 'Components / Video Playlist', modal: 'Components / Modal', tooltip: 'Components / Tooltip', pagination: 'Components / Pagination', search: 'Components / Search', list: 'Components / List', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
+export const PAGES = { foundations: 'Foundations', foundationsColor: 'Foundations / Color', foundationsType: 'Foundations / Typography', components: 'Components', button: 'Components / Button', forms: 'Components / Forms', link: 'Components / Link', card: 'Components / Card', accordion: 'Components / Accordion', tabs: 'Components / Tabs', header: 'Components / Header', section: 'Components / Section navigation', rightRail: 'Components / Right Rail', footer: 'Components / Footer', isi: 'Components / ISI', alerts: 'Components / Alerts', references: 'Components / References', dataCallout: 'Components / Data Callout', highlight: 'Components / Highlight', table: 'Components / Table', dataViz: 'Components / Data Visualization', quote: 'Components / Quote', media: 'Components / Image', hero: 'Components / Hero', banner: 'Components / Internal Banner', carousel: 'Components / Carousel', video: 'Components / Video', locationFinder: 'Components / Location Finder', glossary: 'Components / Glossary', videoCarousel: 'Components / Video Carousel', playlist: 'Components / Video Playlist', modal: 'Components / Modal', tooltip: 'Components / Tooltip', pagination: 'Components / Pagination', search: 'Components / Search', list: 'Components / List', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
 
 const styleName = (token: string) => token.split('.').map((w) => w[0]?.toUpperCase() + w.slice(1)).join(' '); // heading.1 → Heading 1
 const varSlug = (token: string) => token.replace(/\./g, '-'); // body.large → body-large
@@ -454,6 +458,26 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
     },
   });
 
+  // ---- foundations documentation: Color and Typography pages, laid out like BDS (figmaFoundationDocs.ts)
+  const docs = foundationDocs({
+    brands: ts.map((t) => ({ name: t.brand.name, id: t.brand.id, primary: t.primary, font: t.heading, radius: t.radius })),
+    ramps: cp.ramps.map((r) => ({ id: r.id, name: r.name, base: r.base, steps: r.steps })),
+    rampSteps: RAMP_STEPS,
+    brandSteps,
+    prim: Object.fromEntries(Object.entries(hexOf).filter(([k]) => k.startsWith('P:')).map(([k, v]) => [k.slice(2), v])),
+    semantic: SEM.map((s) => ({ name: s.name, ...(s.description ? { description: s.description } : {}), values: Object.fromEntries(brandModes.map((b) => { const v = s.values[b] as Val; return [b, { ...('alias' in v ? { alias: v.alias.name } : {}), hex: resolve(v) }]; })) })),
+    system: systemVariables(statusText).map((v) => { const val = v.valuesByMode.Value; return { name: v.name, alias: val && 'alias' in val ? val.alias.name : '', hex: hexOf[`S:${v.name}`] ?? '#FF00FF' }; }),
+    buttonToken: buttonValues.includes('Primary') && recipe.sets.some((x) => x.name === 'Button') ? 'button/on-light/primary/bg' : null,
+    type: TYPE_STEPS.map((t) => ({ token: t.token, style: styleName(t.token), weight: t.weight === 'Semi Bold' ? 600 : 400, by: Object.fromEntries(layouts.map((l) => [l.label, t.by[l.id]])) })),
+    layouts: layouts.map((l) => ({ id: l.id, label: l.label, min: l.min, frame: l.frame })),
+    coreFont: font,
+    pages: { color: PAGES.foundationsColor, type: PAGES.foundationsType },
+  });
+  for (const dp of docs) {
+    ops.push({ op: 'ensurePage', name: dp.page });
+    ops.push({ op: 'ensureDocPage', ...dp });
+  }
+
   // ---- accepted Figma edits, and component sets the team keeps as drawn in Figma
   applyEdits(ops, m.edits ?? {}, hexOf);
   const owned = new Set(m.figmaOwned ?? []);
@@ -473,6 +497,7 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
     else if (o.op === 'ensureComponentSet' || o.op === 'ensureComponentTree') inv.push({ op: 'removeComponentSet', key: ik(), page: o.page, name: o.name });
     else if (o.op === 'ensureIcons') inv.push({ op: 'removeIcons', key: ik(), page: o.page });
     else if (o.op === 'ensureWorkbook') inv.push({ op: 'removeWorkbook', key: ik(), page: o.page, name: o.name });
+    else if (o.op === 'ensureDocPage') inv.push({ op: 'removeDocPage', key: ik(), page: o.page, prefix: o.prefix });
     else if (o.op === 'ensureFoundationsSheet') inv.push({ op: 'removeFoundationsSheet', key: ik(), page: o.page });
     else if (o.op === 'ensureTextStyle') inv.push({ op: 'removeTextStyle', key: ik(), name: o.name });
     else if (o.op === 'ensureVariable') inv.push({ op: 'removeVariable', key: ik(), collection: o.collection, name: o.name });
