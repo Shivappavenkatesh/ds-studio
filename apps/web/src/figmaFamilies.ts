@@ -764,7 +764,7 @@ export function componentFamilies(ctx: FamilyCtx): Families {
       [tab, tabMobile, tabs],
       ['tabs'],
       [
-        ['_Tab', 'Padding / gap', '12 px vertical / 20 px horizontal / 8 px', 'Literal', 'Hug width'],
+        ['_Tab', 'Padding / gap', '12 px vertical / 24 px horizontal / 8 px', 'Variables', 'space/3, space/5, space/inline/sm; hug width'],
         ['_Tab', 'Line', 'Divider 2 px · indicator 3 px, bottom', 'Literal geometry', 'Paints bound to divider / indicator'],
         ['_Tab', 'Label', mono('Typography / body/default'), 'Variables', 'Regular; Active is bold (font-weight/cta)'],
         ['_Tab Mobile', 'Layout', '342 px wide, 12 / 24 padding, line on the left', 'Literal', 'Stacked list'],
