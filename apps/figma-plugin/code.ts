@@ -29,6 +29,8 @@ type PluginOp =
   | { op: 'removeFoundationsSheet'; key: string; page: string }
   | { op: 'removeVariable'; key: string; collection: string; name: string }
   | { op: 'removeTextStyle'; key: string; name: string }
+  | { op: 'ensureEffectStyle'; key: string; name: string; description?: string; shadows: ShadowLayer[] }
+  | { op: 'removeEffectStyle'; key: string; name: string }
   | { op: 'removeComponentSet'; key: string; page: string; name: string }
   | ({ op: 'ensureResponsiveKit'; key: string } & KitSpec)
   | { op: 'removeResponsiveKit'; key: string; componentsPage: string; screensPage: string }
@@ -87,9 +89,12 @@ type NodeSpec =
       slot?: string;
       /** Shows its subtree in these variable modes (a brand, a layout). */
       modes?: { collection: string; mode: string }[];
+      vars?: FrameVars;
+      /** Effect style applied by name (an elevation level). */
+      effect?: string;
     }
   | { t: 'text'; name?: string; text: string; style: string; fill: ColorRef; w?: number; fillW?: boolean; bind?: { fontSize?: VarRef; lineHeight?: VarRef; fontFamily?: VarRef; fontWeight?: VarRef }; prop?: string; visibleProp?: string; underline?: boolean; align?: 'CENTER'; size?: number; weight?: number; family?: string; lh?: number; mono?: boolean }
-  | { t: 'rect'; name?: string; w: number; h: number; fill?: ColorRef; radius?: RadiusRef; fillW?: boolean; stroke?: ColorRef & { weight: number; align?: 'INSIDE' | 'OUTSIDE' | 'CENTER' }; ring?: { offset: number } }
+  | { t: 'rect'; name?: string; w: number; h: number; fill?: ColorRef; radius?: RadiusRef; fillW?: boolean; stroke?: ColorRef & { weight: number; align?: 'INSIDE' | 'OUTSIDE' | 'CENTER' }; ring?: { offset: number }; vars?: { w?: VarRef; h?: VarRef; stroke?: VarRef }; effect?: string }
   | { t: 'instance'; name?: string; page: string; set?: string; variant?: string; component?: string; text?: string; prop?: string; visibleProp?: string; vectorStroke?: ColorRef; vectorFill?: boolean; fillW?: boolean; fillH?: boolean; size?: number; texts?: Record<string, string> };
 type FrameSpec = Extract<NodeSpec, { t: 'frame' }>;
 interface TreeVariant { name: string; root: FrameSpec }
@@ -130,6 +135,9 @@ const KIT_NOTES: Record<string, string> = {
 };
 const SCREEN_PREFIX = 'DS Studio · Screen · ';
 interface VarRef { collection: string; name: string }
+interface ShadowLayer { x: number; y: number; blur: number; spread: number; opacity: number }
+/** Variables bound over a frame's plain numbers: padding (all sides, or block/inline), gap, stroke width, fixed width. */
+interface FrameVars { pad?: VarRef; padY?: VarRef; padX?: VarRef; gap?: VarRef; stroke?: VarRef; w?: VarRef }
 type SheetSection =
   | { kind: 'ramps'; title: string; ramps: { name: string; swatches: { label: string; hex: string; variable: VarRef; pinned: boolean }[] }[] }
   | { kind: 'semantic'; title: string; collection: string; modes: string[]; tokens: { name: string; variable: VarRef; hex: Record<string, string> }[] }
@@ -191,6 +199,7 @@ class Writer {
   collections = new Map<string, VariableCollection>();
   variables = new Map<string, Variable>(); // `${collectionId}:${name}`
   textStyles = new Map<string, TextStyle>();
+  effectStyles = new Map<string, EffectStyle>();
   /** Layers waiting for the set's component properties (text, swap, visibility), linked once the set exists. */
   pendingRefs: { node: SceneNode; field: 'characters' | 'mainComponent' | 'visible' | 'slotContentId'; prop: string }[] = [];
   /** The variant being drawn: slots are created on it. */
@@ -207,6 +216,7 @@ class Writer {
     for (const c of await figma.variables.getLocalVariableCollectionsAsync()) this.collections.set(c.name, c);
     for (const v of await figma.variables.getLocalVariablesAsync()) this.variables.set(`${v.variableCollectionId}:${v.name}`, v);
     for (const s of await figma.getLocalTextStylesAsync()) this.textStyles.set(s.name, s);
+    for (const s of await figma.getLocalEffectStylesAsync()) this.effectStyles.set(s.name, s);
     this.fonts = (await figma.listAvailableFontsAsync()).map((f) => f.fontName);
   }
 
@@ -772,6 +782,8 @@ class Writer {
       r.cornerRadius = spec.radius?.value ?? 0;
       if (spec.radius?.name) this.bindRadius(r, spec.radius.collection, spec.radius.name);
       parent.appendChild(r);
+      if (spec.vars) this.bindNumbers(r, [['width', spec.vars.w], ['height', spec.vars.h], ['strokeWeight', spec.vars.stroke]]);
+      if (spec.effect) await this.applyEffect(r, spec.effect);
       if (spec.fillW) r.layoutSizingHorizontal = 'FILL';
       if (spec.ring) {
         // Out of the auto layout, `offset` px around the parent on every side, stretching with it.
@@ -857,6 +869,31 @@ class Writer {
     if (spec.visibleProp) this.pendingRefs.push({ node: f, field: 'visible', prop: spec.visibleProp });
   }
 
+  /** Binds number variables (padding, gap, stroke width, size) over the values already set; a missing variable leaves the value and warns once. */
+  bindNumbers(node: FrameLikeNode | RectangleNode, binds: [VariableBindableNodeField, VarRef | undefined][]): void {
+    for (const [field, ref] of binds) {
+      if (!ref) continue;
+      const v = this.findVar(ref.collection, ref.name);
+      if (!v) {
+        if (!this.warnedFonts.has(`var:${ref.collection}/${ref.name}`)) this.warnings.push(`Variable ${ref.collection}/${ref.name} not found: kept the plain value`);
+        this.warnedFonts.add(`var:${ref.collection}/${ref.name}`);
+        continue;
+      }
+      node.setBoundVariable(field, v);
+    }
+  }
+
+  /** Applies a local effect style by name. */
+  async applyEffect(node: FrameLikeNode | RectangleNode, name: string): Promise<void> {
+    const s = this.effectStyles.get(name);
+    if (!s) {
+      if (!this.warnedFonts.has(`effect:${name}`)) this.warnings.push(`Effect style ${name} not found: drawn without it`);
+      this.warnedFonts.add(`effect:${name}`);
+      return;
+    }
+    await node.setEffectStyleIdAsync(s.id);
+  }
+
   /** Binds typography variables on a text node, as BDS binds its labels; the font for the bound family and weight is loaded first. */
   async bindType(t: TextNode, bind: { fontSize?: VarRef; lineHeight?: VarRef; fontFamily?: VarRef; fontWeight?: VarRef }): Promise<void> {
     const first = (ref?: VarRef): VariableValue | undefined => {
@@ -923,11 +960,22 @@ class Writer {
       if (c && mode) f.setExplicitVariableModeForCollection(c, mode.modeId);
       else this.warnings.push(`Mode ${m.collection} / ${m.mode} not found: shown in the default mode`);
     }
+    if (spec.vars) {
+      const v = spec.vars;
+      const side = spec.stroke?.side;
+      const strokeField = side === 'bottom' ? 'strokeBottomWeight' : side === 'top' ? 'strokeTopWeight' : side === 'left' ? 'strokeLeftWeight' : 'strokeWeight';
+      this.bindNumbers(f, [
+        ['paddingTop', v.padY ?? v.pad], ['paddingBottom', v.padY ?? v.pad], ['paddingLeft', v.padX ?? v.pad], ['paddingRight', v.padX ?? v.pad],
+        ['itemSpacing', v.gap], [strokeField, v.stroke],
+      ]);
+    }
+    if (spec.effect) await this.applyEffect(f, spec.effect);
     // Fixed size on an axis only when the spec gives one; otherwise hug the content.
     f.resize(Math.max(1, spec.w ?? f.width), Math.max(1, spec.h ?? f.height));
     const horizontal = spec.dir === 'H';
     f.primaryAxisSizingMode = (horizontal ? spec.w : spec.h) !== undefined ? 'FIXED' : 'AUTO';
     f.counterAxisSizingMode = (horizontal ? spec.h : spec.w) !== undefined ? 'FIXED' : 'AUTO';
+    if (spec.vars?.w && spec.w !== undefined) this.bindNumbers(f, [['width', spec.vars.w]]);
     for (const c of spec.children ?? []) await this.buildNode(c, f);
     if (spec.fillW && (f.type === 'FRAME' || f.type === 'SLOT')) f.layoutSizingHorizontal = 'FILL';
     // Focus rings: sized once the frame has its final size, then stretch with it.
@@ -1598,6 +1646,25 @@ class Writer {
         }
         return;
       }
+      case 'ensureEffectStyle': {
+        let s = this.effectStyles.get(op.name);
+        if (!s) {
+          s = figma.createEffectStyle();
+          s.name = op.name;
+          this.effectStyles.set(op.name, s);
+        }
+        s.effects = op.shadows.map((l): DropShadowEffect => ({ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: l.opacity }, offset: { x: l.x, y: l.y }, radius: l.blur, spread: l.spread, visible: true, blendMode: 'NORMAL' }));
+        if (op.description !== undefined) s.description = op.description;
+        return;
+      }
+      case 'removeEffectStyle': {
+        const s = this.effectStyles.get(op.name);
+        if (s) {
+          s.remove();
+          this.effectStyles.delete(op.name);
+        }
+        return;
+      }
       case 'removeTextStyle': {
         const s = this.textStyles.get(op.name);
         if (s) {
@@ -1805,6 +1872,8 @@ function describe(op: PluginOp): string {
     case 'removeFoundationsSheet': return `Remove foundations frames from ${op.page}`;
     case 'removeVariable': return `Remove variable ${op.collection} / ${op.name}`;
     case 'removeTextStyle': return `Remove text style ${op.name}`;
+    case 'ensureEffectStyle': return `Effect style ${op.name}`;
+    case 'removeEffectStyle': return `Remove effect style ${op.name}`;
     case 'removeComponentSet': return `Remove component set ${op.page} / ${op.name}`;
     case 'ensureResponsiveKit': return `Responsive components and screens (${op.layouts.map((l) => l.name).join(', ')})`;
     case 'removeResponsiveKit': return `Remove responsive components and screens`;
@@ -1940,6 +2009,11 @@ async function verify(payload: PluginPayload): Promise<void> {
           if (!target || typeof actual !== 'object' || !('type' in actual) || actual.id !== target.id) mismatches.push(`${op.name} (${mode}) is not aliased to ${val.alias.name}`);
         }
       }
+    } else if (op.op === 'ensureEffectStyle') {
+      const s = w.effectStyles.get(op.name);
+      checked++;
+      if (!s) mismatches.push(`missing effect style ${op.name}`);
+      else if (s.effects.length !== op.shadows.length) mismatches.push(`${op.name}: ${s.effects.length} shadows ≠ ${op.shadows.length}`);
     } else if (op.op === 'ensureTextStyle') {
       const s = w.textStyles.get(op.name);
       checked++;

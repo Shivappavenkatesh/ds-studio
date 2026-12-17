@@ -28,8 +28,18 @@ export interface VarRef {
   collection: string;
   name: string;
 }
+export interface FrameVars {
+  pad?: VarRef;
+  /** Top and bottom padding. */
+  padY?: VarRef;
+  /** Left and right padding. */
+  padX?: VarRef;
+  gap?: VarRef;
+  stroke?: VarRef;
+  w?: VarRef;
+}
 export type NodeSpec =
-  | { t: 'frame'; name?: string; dir?: 'H' | 'V'; w?: number; h?: number; fillW?: boolean; pad?: number | [number, number, number, number]; gap?: number; main?: Align; cross?: 'MIN' | 'CENTER' | 'MAX'; fill?: ColorRef; stroke?: ColorRef & { weight: number; side?: 'bottom' | 'top' | 'left' }; radius?: RadiusRef; children?: NodeSpec[]; visibleProp?: string; slot?: string; /** Shows its subtree in these variable modes (a brand, a layout). */ modes?: { collection: string; mode: string }[] }
+  | { t: 'frame'; name?: string; dir?: 'H' | 'V'; w?: number; h?: number; fillW?: boolean; pad?: number | [number, number, number, number]; gap?: number; main?: Align; cross?: 'MIN' | 'CENTER' | 'MAX'; fill?: ColorRef; stroke?: ColorRef & { weight: number; side?: 'bottom' | 'top' | 'left' }; radius?: RadiusRef; children?: NodeSpec[]; visibleProp?: string; slot?: string; /** Shows its subtree in these variable modes (a brand, a layout). */ modes?: { collection: string; mode: string }[]; /** Variables bound over the plain numbers: padding (all sides, or block/inline), gap, stroke width, fixed width. */ vars?: FrameVars; /** Effect style applied by name (an elevation level). */ effect?: string }
   | {
       t: 'text';
       name?: string;
@@ -64,6 +74,9 @@ export type NodeSpec =
       stroke?: ColorRef & { weight: number; align?: 'INSIDE' | 'OUTSIDE' | 'CENTER' };
       /** Drawn outside the parent's auto layout, `offset` px around it on every side, stretching with it (focus rings). */
       ring?: { offset: number };
+      /** Variables bound over the plain numbers: width, height, stroke width. */
+      vars?: { w?: VarRef; h?: VarRef; stroke?: VarRef };
+      effect?: string;
     }
   | {
       t: 'instance';

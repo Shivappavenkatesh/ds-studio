@@ -6,11 +6,13 @@
  *   Primitives   1 mode        core ramps + a short ramp per brand (hidden from pickers)
  *   Color        brand modes   semantic colors; each brand mode aliases its own primitives
  *   Shape        brand modes   control and card radius
- *   Scales       1 mode        space and motion
- *   Responsive   layout modes  Desktop / Tablet / Mobile (+ Email): type sizes, grid, section spacing
+ *   Scales       1 mode        space, border widths and motion
+ *   Responsive   layout modes  Desktop / Tablet / Mobile (+ Email): type sizes, grid, section spacing, spacing roles
+ *   Effect styles  "Elevation/<level> <name>": shadows for the four elevation levels
  *   Text styles  "<Layout>/<Step>", e.g. Mobile/Heading 1 (email styles use Arial)
  *   Foundations page   specimen bound to the variables and styles
- *   Foundations / Color, Foundations / Typography   documentation laid out like BDS (figmaFoundationDocs.ts)
+ *   Foundations / Color, Typography, Spacing, Shape, Elevation   documentation laid out like BDS
+ *                      (figmaFoundationDocs.ts, figmaFoundationDocsShape.ts)
  *   Family pages       Button, Forms, Link, Card, Accordion, Tabs (figmaRecipes.ts, figmaFamilies.ts), Header,
  *                      Section navigation, Right Rail, Footer (figmaNavigation.ts), ISI, Alerts, References, Data Callout,
  *                      Highlight, Table, Data Visualization, Quote (figmaContent.ts), Image, Hero, Internal Banner,
@@ -23,7 +25,7 @@
  *   Responsive layouts page   one screen per layout built from those components, and one per brand
  */
 
-import { RAMP_STEPS, colorPlan, components, coreTheme, layoutsOf, motionPlan, ramp, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState } from './mvp.ts';
+import { BORDER_WIDTHS, ELEVATION, RAMP_STEPS, SPACE_ROLES, boxShadow, colorPlan, components, coreTheme, elevationStyle, layoutsOf, motionPlan, ramp, spaceStepFor, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState, type ShadowLayer } from './mvp.ts';
 import { BUTTON_VARIANT, STATUS_LABEL, componentTree, fingerprint, type FrameSpec, type NodeSpec, type SetProperty, type TreeSet, type TreeVariantList } from './figmaComponents.ts';
 import { buttonFamily, contrast, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
 import { FAMILY_SET_KIND, KIND_FAMILY_SET, componentFamilies } from './figmaFamilies.ts';
@@ -32,6 +34,7 @@ import { CONTENT_SET_KIND, contentFamilies, contentSetFor } from './figmaContent
 import { mediaFamilies } from './figmaMedia.ts';
 import { PATTERN_SET_KIND, patternFamilies, patternSetFor } from './figmaPatterns.ts';
 import { foundationDocs, type DocPage } from './figmaFoundationDocs.ts';
+import { shapeDocs } from './figmaFoundationDocsShape.ts';
 import type { Discovery } from './discovery.ts';
 
 type Val = { hex: string } | { number: number } | { string: string } | { alias: { collection: string; name: string } };
@@ -78,6 +81,8 @@ export type FigmaOp =
   | { op: 'removeDocPage'; key: string; page: string; prefix: string }
   | { op: 'removeIcons'; key: string; page: string }
   | { op: 'removeWorkbook'; key: string; page: string; name: string }
+  | { op: 'ensureEffectStyle'; key: string; name: string; description?: string; shadows: ShadowLayer[] }
+  | { op: 'removeEffectStyle'; key: string; name: string }
   | { op: 'ensureTextStyle'; key: string; name: string; family: string; fallbackFamily: string; weight: number; size: number; lineHeight: number; tracking: number; description?: string }
   | { op: 'ensurePage'; key: string; name: string }
   | { op: 'ensureComponentSet'; key: string; page: string; name: string; description?: string; props: { name: string; values: string[] }[]; variants: VariantSpec[] }
@@ -116,7 +121,7 @@ export interface FigmaPayload {
 }
 
 export const COLL = { primitives: 'Primitives', color: 'Color', shape: 'Shape', scales: 'Scales', responsive: 'Responsive' } as const;
-export const PAGES = { foundations: 'Foundations', foundationsColor: 'Foundations / Color', foundationsType: 'Foundations / Typography', components: 'Components', button: 'Components / Button', forms: 'Components / Forms', link: 'Components / Link', card: 'Components / Card', accordion: 'Components / Accordion', tabs: 'Components / Tabs', header: 'Components / Header', section: 'Components / Section navigation', rightRail: 'Components / Right Rail', footer: 'Components / Footer', isi: 'Components / ISI', alerts: 'Components / Alerts', references: 'Components / References', dataCallout: 'Components / Data Callout', highlight: 'Components / Highlight', table: 'Components / Table', dataViz: 'Components / Data Visualization', quote: 'Components / Quote', media: 'Components / Image', hero: 'Components / Hero', banner: 'Components / Internal Banner', carousel: 'Components / Carousel', video: 'Components / Video', locationFinder: 'Components / Location Finder', glossary: 'Components / Glossary', videoCarousel: 'Components / Video Carousel', playlist: 'Components / Video Playlist', modal: 'Components / Modal', tooltip: 'Components / Tooltip', pagination: 'Components / Pagination', search: 'Components / Search', list: 'Components / List', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
+export const PAGES = { foundations: 'Foundations', foundationsColor: 'Foundations / Color', foundationsType: 'Foundations / Typography', foundationsSpacing: 'Foundations / Spacing', foundationsShape: 'Foundations / Shape', foundationsElevation: 'Foundations / Elevation', components: 'Components', button: 'Components / Button', forms: 'Components / Forms', link: 'Components / Link', card: 'Components / Card', accordion: 'Components / Accordion', tabs: 'Components / Tabs', header: 'Components / Header', section: 'Components / Section navigation', rightRail: 'Components / Right Rail', footer: 'Components / Footer', isi: 'Components / ISI', alerts: 'Components / Alerts', references: 'Components / References', dataCallout: 'Components / Data Callout', highlight: 'Components / Highlight', table: 'Components / Table', dataViz: 'Components / Data Visualization', quote: 'Components / Quote', media: 'Components / Image', hero: 'Components / Hero', banner: 'Components / Internal Banner', carousel: 'Components / Carousel', video: 'Components / Video', locationFinder: 'Components / Location Finder', glossary: 'Components / Glossary', videoCarousel: 'Components / Video Carousel', playlist: 'Components / Video Playlist', modal: 'Components / Modal', tooltip: 'Components / Tooltip', pagination: 'Components / Pagination', search: 'Components / Search', list: 'Components / List', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
 
 const styleName = (token: string) => token.split('.').map((w) => w[0]?.toUpperCase() + w.slice(1)).join(' '); // heading.1 → Heading 1
 const varSlug = (token: string) => token.replace(/\./g, '-'); // body.large → body-large
@@ -236,6 +241,7 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   ops.push({ op: 'ensureVariable', collection: COLL.shape, name: 'radius/card', type: 'FLOAT', valuesByMode: Object.fromEntries(ts.map((t) => [t.brand.name, { number: 8 }])), scopes: ['CORNER_RADIUS'] });
   ops.push({ op: 'ensureVariable', collection: COLL.shape, name: 'radius/safety', type: 'FLOAT', valuesByMode: Object.fromEntries(ts.map((t) => [t.brand.name, { number: 0 }])), scopes: ['CORNER_RADIUS'], description: 'Locked: ISI and safety blocks stay square in every brand.' });
   SPACE_STEPS.forEach((px, i) => ops.push({ op: 'ensureVariable', collection: COLL.scales, name: `space/${i + 1}`, type: 'FLOAT', valuesByMode: { Value: { number: px } }, scopes: ['GAP', 'WIDTH_HEIGHT'] }));
+  for (const b of BORDER_WIDTHS) ops.push({ op: 'ensureVariable', collection: COLL.scales, name: `border-width/${b.name}`, type: 'FLOAT', valuesByMode: { Value: { number: b.px } }, scopes: ['STROKE_FLOAT'], description: b.use });
   for (const x of MOTION_PLAN) ops.push({ op: 'ensureVariable', collection: COLL.scales, name: x.token.replace('.', '/'), type: 'FLOAT', valuesByMode: { Value: { number: x.ms } }, scopes: [], description: x.use });
 
   // ---- responsive: one mode per layout
@@ -249,6 +255,11 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   ops.push({ op: 'ensureVariable', collection: COLL.responsive, name: 'layout/margin', type: 'FLOAT', valuesByMode: per((l) => l.margin), scopes: ['GAP'] });
   ops.push({ op: 'ensureVariable', collection: COLL.responsive, name: 'layout/max-width', type: 'FLOAT', valuesByMode: per((l) => l.maxWidth), scopes: ['WIDTH_HEIGHT'] });
   ops.push({ op: 'ensureVariable', collection: COLL.responsive, name: 'layout/section', type: 'FLOAT', valuesByMode: per((l) => l.section), scopes: ['GAP'] });
+  // Spacing roles: each layout's value aliases a step of the space scale.
+  for (const r of SPACE_ROLES) ops.push({ op: 'ensureVariable', collection: COLL.responsive, name: `space/${r.group}/${r.size}`, type: 'FLOAT', valuesByMode: Object.fromEntries(layouts.map((l) => [l.label, p(COLL.scales, `space/${spaceStepFor(l.id, r.steps)}`)])), scopes: ['GAP'], description: r.use });
+
+  // ---- elevation: an effect style per level (level 0 has no shadow, so it can be applied to say so)
+  for (const e of ELEVATION) ops.push({ op: 'ensureEffectStyle', name: elevationStyle(e), description: `${e.use}. CSS: box-shadow: ${boxShadow(e)}`, shadows: e.layers ? [e.layers.key, e.layers.ambient] : [] });
 
   // ---- text styles: one set per layout
   for (const l of layouts) {
@@ -459,7 +470,7 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   });
 
   // ---- foundations documentation: Color and Typography pages, laid out like BDS (figmaFoundationDocs.ts)
-  const docs = foundationDocs({
+  const docs: DocPage[] = foundationDocs({
     brands: ts.map((t) => ({ name: t.brand.name, id: t.brand.id, primary: t.primary, font: t.heading, radius: t.radius })),
     ramps: cp.ramps.map((r) => ({ id: r.id, name: r.name, base: r.base, steps: r.steps })),
     rampSteps: RAMP_STEPS,
@@ -473,6 +484,23 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
     coreFont: font,
     pages: { color: PAGES.foundationsColor, type: PAGES.foundationsType },
   });
+  // Spacing, Shape and Elevation (figmaFoundationDocsShape.ts)
+  docs.push(...shapeDocs({
+    brands: ts.map((t) => ({ name: t.brand.name })),
+    color: Object.fromEntries(SEM.map((s) => [s.name, hexOf[s.name] ?? '#FF00FF'])),
+    space: SPACE_STEPS,
+    roles: SPACE_ROLES.map((r) => ({ group: r.group, size: r.size, use: r.use, step: Object.fromEntries(layouts.map((l) => [l.label, spaceStepFor(l.id, r.steps)])) })),
+    layouts: layouts.map((l) => ({ id: l.id, label: l.label, section: l.section })),
+    radii: [
+      { name: 'radius/control', values: Object.fromEntries(ts.map((t) => [t.brand.name, t.radius])), use: 'Buttons, tabs, chips', rule: 'The brand’s own corner' },
+      { name: 'radius/field', values: Object.fromEntries(ts.map((t) => [t.brand.name, fieldRadius(t.radius)])), use: 'Fields, checkboxes, options, accordion items', rule: 'The control radius, at most 8' },
+      { name: 'radius/card', values: Object.fromEntries(ts.map((t) => [t.brand.name, 8])), use: 'Cards, panels, modals, menus', rule: 'Fixed at 8' },
+      { name: 'radius/safety', values: Object.fromEntries(ts.map((t) => [t.brand.name, 0])), use: 'ISI, boxed warnings, safety blocks', rule: 'Locked at 0 in every brand' },
+    ],
+    borders: BORDER_WIDTHS,
+    elevation: ELEVATION.map((e) => ({ level: e.level, name: e.name, style: elevationStyle(e), use: e.use, css: boxShadow(e), layers: e.layers })),
+    pages: { spacing: PAGES.foundationsSpacing, shape: PAGES.foundationsShape, elevation: PAGES.foundationsElevation },
+  }));
   for (const dp of docs) {
     ops.push({ op: 'ensurePage', name: dp.page });
     ops.push({ op: 'ensureDocPage', ...dp });
@@ -500,6 +528,7 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
     else if (o.op === 'ensureDocPage') inv.push({ op: 'removeDocPage', key: ik(), page: o.page, prefix: o.prefix });
     else if (o.op === 'ensureFoundationsSheet') inv.push({ op: 'removeFoundationsSheet', key: ik(), page: o.page });
     else if (o.op === 'ensureTextStyle') inv.push({ op: 'removeTextStyle', key: ik(), name: o.name });
+    else if (o.op === 'ensureEffectStyle') inv.push({ op: 'removeEffectStyle', key: ik(), name: o.name });
     else if (o.op === 'ensureVariable') inv.push({ op: 'removeVariable', key: ik(), collection: o.collection, name: o.name });
   }
   return {

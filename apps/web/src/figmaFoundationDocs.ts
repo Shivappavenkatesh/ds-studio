@@ -58,25 +58,25 @@ export interface FoundationCtx {
   pages: { color: string; type: string };
 }
 
-const W = 1120; // inside a section card
-const C = (name: string, hex: string): ColorRef => ({ collection: 'Color', name, hex });
-const S = (name: string, hex: string): ColorRef => ({ collection: 'System', name, hex });
-const Pr = (name: string, hex: string): ColorRef => ({ collection: 'Primitives', name, hex });
-const plain = (hex: string): ColorRef => ({ collection: '', name: '', hex });
-const INK = plain('#17181C');
-const MUTED = plain('#5C5F66');
-const LINE = plain('#E4E6EA');
-const SOFT = plain('#F6F7F9');
-const txt = (text: string, size: number, weight: number, fill: ColorRef, o: Partial<Extract<NodeSpec, { t: 'text' }>> = {}): NodeSpec => ({ t: 'text', text, style: '', fill, size, weight, ...o });
-const styled = (text: string, style: string, fill: ColorRef, w?: number): NodeSpec => ({ t: 'text', text, style, fill, ...(w ? { w } : {}) });
-const fr = (o: Omit<FrameSpec, 't'>): FrameSpec => ({ t: 'frame', ...o });
-const dot = (fill: ColorRef, size = 24): NodeSpec => ({ t: 'rect', w: size, h: size, fill, radius: { collection: '', name: '', value: size / 2 }, stroke: { ...LINE, weight: 1 } });
-const cssVar = (group: string, name: string) => `--ds-${group}-${name.replace(/\//g, '-')}`;
+export const W = 1120; // inside a section card
+export const C = (name: string, hex: string): ColorRef => ({ collection: 'Color', name, hex });
+export const S = (name: string, hex: string): ColorRef => ({ collection: 'System', name, hex });
+export const Pr = (name: string, hex: string): ColorRef => ({ collection: 'Primitives', name, hex });
+export const plain = (hex: string): ColorRef => ({ collection: '', name: '', hex });
+export const INK = plain('#17181C');
+export const MUTED = plain('#5C5F66');
+export const LINE = plain('#E4E6EA');
+export const SOFT = plain('#F6F7F9');
+export const txt = (text: string, size: number, weight: number, fill: ColorRef, o: Partial<Extract<NodeSpec, { t: 'text' }>> = {}): NodeSpec => ({ t: 'text', text, style: '', fill, size, weight, ...o });
+export const styled = (text: string, style: string, fill: ColorRef, w?: number): NodeSpec => ({ t: 'text', text, style, fill, ...(w ? { w } : {}) });
+export const fr = (o: Omit<FrameSpec, 't'>): FrameSpec => ({ t: 'frame', ...o });
+export const dot = (fill: ColorRef, size = 24): NodeSpec => ({ t: 'rect', w: size, h: size, fill, radius: { collection: '', name: '', value: size / 2 }, stroke: { ...LINE, weight: 1 } });
+export const cssVar = (group: string, name: string) => `--ds-${group}-${name.replace(/\//g, '-')}`;
 /** Rows of at most `per` items, `gap` apart. */
-const grid = (items: NodeSpec[], per: number, gap = 16, name = 'Grid'): FrameSpec =>
+export const grid = (items: NodeSpec[], per: number, gap = 16, name = 'Grid'): FrameSpec =>
   fr({ name, dir: 'V', gap, children: Array.from({ length: Math.ceil(items.length / per) }, (_, r) => fr({ dir: 'H', gap, cross: 'MIN', children: items.slice(r * per, r * per + per) })) });
-const widthFor = (per: number, gap = 16) => Math.floor((W - gap * (per - 1)) / per);
-const verdict = (ratio: number, need: number): Cell => ({ text: `${ratio.toFixed(1)}:1 · ${ratio >= 7 && need === 4.5 ? 'AAA' : ratio >= need ? (need === 3 ? 'AA (3:1)' : 'AA') : 'fails'}`, tone: ratio >= need ? 'ok' : 'bad' });
+export const widthFor = (per: number, gap = 16) => Math.floor((W - gap * (per - 1)) / per);
+export const verdict = (ratio: number, need: number): Cell => ({ text: `${ratio.toFixed(1)}:1 · ${ratio >= 7 && need === 4.5 ? 'AAA' : ratio >= need ? (need === 3 ? 'AA (3:1)' : 'AA') : 'fails'}`, tone: ratio >= need ? 'ok' : 'bad' });
 
 // What each role is for: the "Use" column of the semantic tables.
 const USE: Record<string, string> = {

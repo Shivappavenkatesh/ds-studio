@@ -490,6 +490,60 @@ export function spacePlan(d: Discovery, edits?: Edits) {
   return { found: d.spacing, steps: spaceSteps(edits).map((px, i) => ({ token: `space.${i + 1}`, px, replaces: d.spacing.filter((s) => nearest(s.px, SPACE_STEPS) === SPACE_STEPS[i]).length })) };
 }
 
+/**
+ * Spacing by job: padding inside a surface (inset), gaps between stacked items (stack) and between items in a row
+ * (inline). Each value is a step of the space scale (1-based), [wide, narrow]: Desktop and Tablet take the first,
+ * Mobile and Email the second. Page sections use layout/section, which is set per layout.
+ */
+export type SpaceGroup = 'inset' | 'stack' | 'inline';
+export const SPACE_ROLES: { group: SpaceGroup; size: string; steps: [number, number]; use: string }[] = [
+  { group: 'inset', size: 'xs', steps: [1, 1], use: 'Tags and badges' },
+  { group: 'inset', size: 'sm', steps: [2, 2], use: 'Inputs, small buttons, chips' },
+  { group: 'inset', size: 'md', steps: [4, 4], use: 'Alerts, list items, table cells' },
+  { group: 'inset', size: 'lg', steps: [5, 4], use: 'Cards' },
+  { group: 'inset', size: 'xl', steps: [6, 5], use: 'Large cards, accordion panels' },
+  { group: 'inset', size: '2xl', steps: [7, 6], use: 'Modals, hero panels, the HCP gate' },
+  { group: 'stack', size: 'xs', steps: [1, 1], use: 'Label to field, icon to text' },
+  { group: 'stack', size: 'sm', steps: [2, 2], use: 'Related items in a group' },
+  { group: 'stack', size: 'md', steps: [4, 4], use: 'Paragraphs, form rows' },
+  { group: 'stack', size: 'lg', steps: [5, 4], use: 'Heading to content' },
+  { group: 'stack', size: 'xl', steps: [6, 5], use: 'Between content blocks' },
+  { group: 'stack', size: '2xl', steps: [7, 6], use: 'Between sub-sections' },
+  { group: 'stack', size: '3xl', steps: [8, 7], use: 'Between major blocks inside a section' },
+  { group: 'inline', size: 'xs', steps: [1, 1], use: 'Icon to label' },
+  { group: 'inline', size: 'sm', steps: [2, 2], use: 'Chips and tags in a row' },
+  { group: 'inline', size: 'md', steps: [3, 3], use: 'Buttons in a group' },
+  { group: 'inline', size: 'lg', steps: [4, 4], use: 'Navigation items' },
+  { group: 'inline', size: 'xl', steps: [5, 4], use: 'Card grid gap' },
+  { group: 'inline', size: '2xl', steps: [6, 5], use: 'Between unrelated groups in a row' },
+];
+/** Which of a role's two steps a layout takes. */
+export const spaceStepFor = (layout: LayoutId, steps: [number, number]) => (layout === 'mobile' || layout === 'email' ? steps[1] : steps[0]);
+
+/** Stroke widths. Components use these values; a 4px playlist marker is the one exception. */
+export const BORDER_WIDTHS: { name: string; px: number; use: string }[] = [
+  { name: 'sm', px: 1, use: 'Card and table outlines, dividers, field borders at rest' },
+  { name: 'md', px: 2, use: 'Focus rings, selected and active outlines, secondary buttons' },
+  { name: 'lg', px: 3, use: 'Current-item indicators: navigation, in-page links' },
+];
+
+/** Elevation: how far a surface sits above the page. Each raised level is a soft key shadow plus a tight ambient one, in black. */
+export interface ShadowLayer {
+  x: number;
+  y: number;
+  blur: number;
+  spread: number;
+  opacity: number;
+}
+export const ELEVATION: { level: number; name: string; use: string; layers: { key: ShadowLayer; ambient: ShadowLayer } | null }[] = [
+  { level: 0, name: 'Flat', use: 'Page content, inline cards, fields, table cells: separated by a border, not a shadow', layers: null },
+  { level: 1, name: 'Raised', use: 'Card on hover, the header once the page scrolls, the pinned ISI tray', layers: { key: { x: 0, y: 2, blur: 6, spread: 0, opacity: 0.1 }, ambient: { x: 0, y: 1, blur: 2, spread: 0, opacity: 0.06 } } },
+  { level: 2, name: 'Floating', use: 'Menus, dropdowns, search suggestions, tooltips', layers: { key: { x: 0, y: 6, blur: 16, spread: 0, opacity: 0.12 }, ambient: { x: 0, y: 2, blur: 4, spread: 0, opacity: 0.06 } } },
+  { level: 3, name: 'Overlay', use: 'Modals, the exit notice and the HCP gate, over a scrim', layers: { key: { x: 0, y: 16, blur: 40, spread: 0, opacity: 0.18 }, ambient: { x: 0, y: 4, blur: 12, spread: 0, opacity: 0.08 } } },
+];
+export const elevationStyle = (e: { level: number; name: string }) => `Elevation/${e.level} ${e.name}`;
+export const boxShadow = (e: (typeof ELEVATION)[number]) => (e.layers ? [e.layers.key, e.layers.ambient].map((l) => `${l.x}px ${l.y}px ${l.blur}px ${l.spread}px rgba(0, 0, 0, ${l.opacity})`).join(', ') : 'none');
+
 export const MOTION_PLAN = [
   { token: 'duration.fast', ms: 120, use: 'Hover, focus, small state changes' },
   { token: 'duration.base', ms: 200, use: 'Accordions, tabs, ISI tray expand' },
@@ -750,6 +804,13 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
   core.font = { size: Object.fromEntries(TYPE_STEPS.map((t) => [t.token, { $type: 'dimension', $value: `${t.px}px` }])), family: { base: { $type: 'fontFamily', $value: m.edits?.['font:heading'] || (d.fonts[0]?.family ?? 'Inter') } } };
   core.space = Object.fromEntries(SPACE_STEPS.map((px, i) => [String(i + 1), { $type: 'dimension', $value: `${px}px` }]));
   core.duration = Object.fromEntries(MOTION_PLAN.map((x) => [x.token.split('.')[1], { $type: 'duration', $value: `${x.ms}ms` }]));
+  core.borderWidth = Object.fromEntries(BORDER_WIDTHS.map((b) => [b.name, { $type: 'dimension', $value: `${b.px}px`, $description: b.use }]));
+  core.shadow = Object.fromEntries(
+    ELEVATION.map((e) => [
+      String(e.level),
+      { $type: 'shadow', $description: `${e.name}: ${e.use}`, $value: e.layers ? [e.layers.key, e.layers.ambient].map((l) => ({ color: `rgba(0, 0, 0, ${l.opacity})`, offsetX: `${l.x}px`, offsetY: `${l.y}px`, blur: `${l.blur}px`, spread: `${l.spread}px` })) : [] },
+    ]),
+  );
   // One set per layout: the same token names, so code switches them with a media query (or the email build).
   const responsive = Object.fromEntries(
     layoutsOf(m).map((l) => [
@@ -757,6 +818,8 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
       {
         $description: l.note,
         font: { size: Object.fromEntries(TYPE_STEPS.map((t) => [t.token, { $type: 'dimension', $value: `${t.by[l.id][0]}px` }])), lineHeight: Object.fromEntries(TYPE_STEPS.map((t) => [t.token, { $type: 'dimension', $value: `${t.by[l.id][1]}px` }])), ...(l.id === 'email' ? { family: { base: { $type: 'fontFamily', $value: ['Arial', 'Helvetica', 'sans-serif'] } } } : {}) },
+        // Spacing roles alias the space scale, so a scale change flows through.
+        space: Object.fromEntries((['inset', 'stack', 'inline'] as const).map((g) => [g, Object.fromEntries(SPACE_ROLES.filter((r) => r.group === g).map((r) => [r.size, { $type: 'dimension', $value: `{space.${spaceStepFor(l.id, r.steps)}}`, $description: r.use }]))])),
         layout: { columns: { $type: 'number', $value: l.columns }, gutter: { $type: 'dimension', $value: `${l.gutter}px` }, margin: { $type: 'dimension', $value: `${l.margin}px` }, maxWidth: { $type: 'dimension', $value: `${l.maxWidth}px` }, section: { $type: 'dimension', $value: `${l.section}px` }, ...(l.id === 'email' ? {} : { minViewport: { $type: 'dimension', $value: `${l.min}px` } }) },
       },
     ]),

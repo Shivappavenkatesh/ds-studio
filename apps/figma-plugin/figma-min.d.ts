@@ -42,6 +42,25 @@ interface TextStyle {
   remove(): void;
 }
 
+interface DropShadowEffect {
+  type: 'DROP_SHADOW';
+  color: RGBA;
+  offset: { x: number; y: number };
+  radius: number;
+  spread?: number;
+  visible: boolean;
+  blendMode: 'NORMAL';
+}
+interface EffectStyle {
+  readonly id: string;
+  name: string;
+  description: string;
+  effects: ReadonlyArray<DropShadowEffect>;
+  remove(): void;
+}
+/** Number fields a variable can be bound to. */
+type VariableBindableNodeField = 'topLeftRadius' | 'topRightRadius' | 'bottomLeftRadius' | 'bottomRightRadius' | 'width' | 'height' | 'paddingTop' | 'paddingBottom' | 'paddingLeft' | 'paddingRight' | 'itemSpacing' | 'strokeWeight' | 'strokeTopWeight' | 'strokeBottomWeight' | 'strokeLeftWeight' | 'strokeRightWeight';
+
 interface SolidPaint {
   type: 'SOLID';
   color: { r: number; g: number; b: number };
@@ -111,7 +130,8 @@ interface FrameLikeNode extends BaseSceneNode {
   appendChild(child: SceneNode): void;
   resize(width: number, height: number): void;
   resizeWithoutConstraints(width: number, height: number): void;
-  setBoundVariable(field: 'topLeftRadius' | 'topRightRadius' | 'bottomLeftRadius' | 'bottomRightRadius' | 'width' | 'height', variable: Variable | null): void;
+  setBoundVariable(field: VariableBindableNodeField, variable: Variable | null): void;
+  setEffectStyleIdAsync(styleId: string): Promise<void>;
   setExplicitVariableModeForCollection(collection: VariableCollection, modeId: string): void;
   getPluginData(key: string): string;
   setPluginData(key: string, value: string): void;
@@ -136,7 +156,8 @@ interface RectangleNode extends BaseSceneNode {
   layoutPositioning: 'AUTO' | 'ABSOLUTE';
   constraints: { horizontal: 'MIN' | 'MAX' | 'STRETCH' | 'CENTER' | 'SCALE'; vertical: 'MIN' | 'MAX' | 'STRETCH' | 'CENTER' | 'SCALE' };
   resize(width: number, height: number): void;
-  setBoundVariable(field: 'topLeftRadius' | 'topRightRadius' | 'bottomLeftRadius' | 'bottomRightRadius' | 'width' | 'height', variable: Variable | null): void;
+  setBoundVariable(field: VariableBindableNodeField, variable: Variable | null): void;
+  setEffectStyleIdAsync(styleId: string): Promise<void>;
 }
 interface ComponentNode extends FrameLikeNode {
   readonly type: 'COMPONENT';
@@ -201,6 +222,8 @@ interface PluginAPI {
   showUI(html: string, options?: { width?: number; height?: number; themeColors?: boolean; title?: string }): void;
   getLocalTextStylesAsync(): Promise<TextStyle[]>;
   createTextStyle(): TextStyle;
+  getLocalEffectStylesAsync(): Promise<EffectStyle[]>;
+  createEffectStyle(): EffectStyle;
   loadFontAsync(font: FontName): Promise<void>;
   listAvailableFontsAsync(): Promise<{ fontName: FontName }[]>;
   notify(message: string, options?: { error?: boolean; timeout?: number }): void;
