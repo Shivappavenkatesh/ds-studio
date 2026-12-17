@@ -526,11 +526,13 @@ test('Button family at BDS depth: 144 variants, component tokens, typography var
   for (const t of ['Variant coverage', 'State matrix', 'Layout & typography', 'Variable & alias registry', 'Audit notes', 'button/on-light/primary/bg-hover']) assert.ok(texts.includes(t), t);
   assert.ok(texts.some((t) => /:1 · (AA|AAA)$/.test(t)), 'contrast is checked');
 
-  // Re-applying updates in place: same variant ids.
+  // Re-applying updates in place: same variant ids, and the same icon vectors, so the colors instances set on them survive.
   const ids = button.children.map((c: Any) => c.id).join();
+  const vectors = icons.map((c: Any) => c.children[0].id).join();
   await send('load', JSON.parse(JSON.stringify(figmaLibrary('acme', m, d, 2))));
   await send('apply');
   assert.equal(set('Button').children.map((c: Any) => c.id).join(), ids);
+  assert.equal(icons.map((c: Any) => c.children.length === 1 && c.children[0].id).join(), vectors);
   assert.equal(page.children.filter((n: Any) => n.name === 'Button token architecture · Workbook').length, 1);
 });
 
@@ -913,6 +915,7 @@ test('Overlays, wayfinding and video collections: modal and HCP gate families, t
   const exit = variant(modal, 'Type=Exit, Device=Desktop');
   assert.equal(uses(exit, '_Modal Close').length, 1);
   assert.deepEqual(uses(exit, 'Button').map((b: Any) => texts(b)[0]), ['Stay on this site', 'Continue'], 'primary last on Desktop');
+  assert.equal(texts(exit)[0], 'You are leaving this site', 'each type keeps its own heading');
   assert.deepEqual(uses(variant(modal, 'Type=Exit, Device=Mobile'), 'Button').map((b: Any) => texts(b)[0]), ['Continue', 'Stay on this site'], 'primary first when stacked');
   const gate = set('Modal', 'HCP Gate');
   assert.equal(uses(gate, '_Modal Close').length, 0, 'the gate has no close button');
@@ -920,6 +923,10 @@ test('Overlays, wayfinding and video collections: modal and HCP gate families, t
 
   // Tooltip: every arrow position, both themes, both line counts.
   assert.equal(set('Tooltip', 'Tooltip').children.length, 24);
+  const tip = variant(set('Tooltip', 'Tooltip'), 'Theme=Dark, Arrow=Top left, Lines=Multiple');
+  assert.match(texts(tip)[0] ?? '', /one or two sentences/, 'Multiple keeps its longer text');
+  const caret = find(tip, (x) => x.type === 'VECTOR')[0];
+  assert.equal(caret.fills[0].boundVariables.color.id, tok('tooltip/dark/bg').id, 'the caret is a solid shape in the bubble color');
 
   // Pagination: sparse states per type; the current page is filled; Search Results reuses it.
   const item = set('Pagination', '_Pagination Item');

@@ -447,6 +447,7 @@ export function mediaFamilies(ctx: MediaCtx): { variables: RecipeVariable[]; pag
   };
   matrixRow('video', ['_Video Player', 'Duration'], { bg: 'video/badge-bg', text: 'video/badge-text' });
   const TR_STATES = ['Default', 'Hover / Focus', 'Expanded'] as const;
+  const TRANSCRIPT = 'Dr. Lee: When you start treatment, your nurse will walk you through your first dose. After that, you can take it at home every four weeks.';
   const transcript: TreeSet = {
     page: VI,
     name: '_Transcript',
@@ -460,12 +461,12 @@ export function mediaFamilies(ctx: MediaCtx): { variables: RecipeVariable[]; pag
         const open = state === 'Expanded';
         const hover = state === 'Hover / Focus';
         const bar = F({ name: 'Bar', dir: 'H', fillW: true, pad: [12, 16, 12, 16], gap: 12, cross: 'CENTER', children: [text('Video transcript', 'video/transcript-text', 'default', { name: 'Label', strong: true, fillW: true }), icon(open ? 'chevron-up' : 'chevron-down', 'video/transcript-icon')] });
-        const body = text('Dr. Lee: When you start treatment, your nurse will walk you through your first dose. After that, you can take it at home every four weeks.', 'video/transcript-text', 'small', { name: 'Transcript', fillW: true, prop: 'Transcript' });
+        const body = text(TRANSCRIPT, 'video/transcript-text', 'small', { name: 'Transcript', fillW: true, prop: 'Transcript' });
         if (device === 'Desktop') matrixRow('video', ['_Transcript', state], { bg: hover ? 'video/transcript-bg-hover' : 'video/transcript-bg', text: 'video/transcript-text', icon: 'video/transcript-icon', ...(hover ? { ring: 'video/focus-ring' } : {}) });
         return { name: `State=${state}, Device=${device}`, root: F({ dir: 'V', w: device === 'Desktop' ? 588 : 342, radius: lit(4), fill: ref(hover ? 'video/transcript-bg-hover' : 'video/transcript-bg'), ...(hover ? { stroke: stroke('video/focus-ring', 2) } : {}), children: open ? [bar, F({ name: 'Panel', dir: 'V', fillW: true, pad: [0, 16, 16, 16], children: [body] })] : [bar] }) };
       }),
     ),
-    properties: [{ name: 'Transcript', type: 'TEXT', value: 'Dr. Lee: When you start treatment…' }],
+    properties: [{ name: 'Transcript', type: 'TEXT', value: TRANSCRIPT }],
     grid: { cols: ['Device'] },
     captions: true,
   };

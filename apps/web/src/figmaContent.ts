@@ -530,7 +530,7 @@ export function contentFamilies(ctx: ContentCtx): { variables: RecipeVariable[];
         const bg = head ? 'table/heading-bg' : variant === 'Body alt' ? 'table/body-bg-alt' : 'table/body-bg';
         const tok = head ? 'table/heading-text' : 'table/text';
         if (device === 'Desktop') matrixRow('table', ['_Table Cell', variant], { bg, border: 'table/border', text: tok });
-        return { name: `Variant=${variant}, Device=${device}`, root: F({ dir: 'H', w: device === 'Desktop' ? 238 : 171, pad: device === 'Desktop' ? [16, 24, 16, 24] : [12, 16, 12, 16], fill: ref(bg), stroke: stroke('table/border', 1, 'bottom'), children: [text(head ? 'Heading' : 'Cell', tok, 'small', { name: 'Text', prop: 'Text', strong: head, fillW: true })] }) };
+        return { name: `Variant=${variant}, Device=${device}`, root: F({ dir: 'H', w: device === 'Desktop' ? 238 : 171, pad: device === 'Desktop' ? [16, 24, 16, 24] : [12, 16, 12, 16], fill: ref(bg), stroke: stroke('table/border', 1, 'bottom'), children: [text('Cell', tok, 'small', { name: 'Text', prop: 'Text', strong: head, fillW: true })] }) };
       }),
     ),
     properties: [{ name: 'Text', type: 'TEXT', value: 'Cell' }],

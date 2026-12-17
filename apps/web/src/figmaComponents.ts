@@ -75,6 +75,8 @@ export type NodeSpec =
       visibleProp?: string;
       /** Paints the instance's inner "Vector" stroke (icon color), bound to a token. */
       vectorStroke?: ColorRef;
+      /** Fills the vector with the same token as its stroke: solid shapes such as a tooltip's caret. */
+      vectorFill?: boolean;
       /** Stretch to the parent's width (auto-layout parents only). */
       fillW?: boolean;
       /** Stretch to the parent's height, e.g. table cells taking the tallest cell's height in their row. */

@@ -398,7 +398,7 @@ export function patternFamilies(ctx: PatternCtx): { variables: RecipeVariable[];
             radius: card,
             fill: ref('modal/bg'),
             children: [
-              F({ name: 'Header', dir: 'H', fillW: true, gap: 16, cross: 'MIN', children: [styled(heading, 'Heading 3', 'modal/heading', device, { name: 'Heading', prop: 'Heading', fillW: true }), inst(MO, '_Modal Close', 'State=Default')] }),
+              F({ name: 'Header', dir: 'H', fillW: true, gap: 16, cross: 'MIN', children: [styled(heading, 'Heading 3', 'modal/heading', device, { name: 'Heading', fillW: true }), inst(MO, '_Modal Close', 'State=Default')] }),
               text(body, 'modal/text', 'default', { name: 'Body', fillW: true }),
               ...(type === 'Exit' ? [text('You are going to: www.example-foundation.org', 'modal/meta', 'small', { name: 'Destination', fillW: true, visibleProp: 'Destination' })] : []),
               F({ name: 'Footer', dir: 'V', fillW: true, pad: [8, 0, 0, 0], children: [actions(device, ok, cancel)] }),
@@ -407,7 +407,7 @@ export function patternFamilies(ctx: PatternCtx): { variables: RecipeVariable[];
         };
       }),
     ),
-    properties: [{ name: 'Heading', type: 'TEXT', value: 'Request a representative' }, { name: 'Destination', type: 'BOOLEAN', value: true }],
+    properties: [{ name: 'Destination', type: 'BOOLEAN', value: true }],
     grid: { cols: ['Device'] },
     captions: true,
     backdrop: scrim,
@@ -436,7 +436,7 @@ export function patternFamilies(ctx: PatternCtx): { variables: RecipeVariable[];
             text('For healthcare professionals', 'hcp-gate/eyebrow', 'small', { name: 'Eyebrow', strong: true, fillW: true }),
             styled('This site is intended for US healthcare professionals', 'Heading 3', 'hcp-gate/heading', device, { name: 'Heading', fillW: true }),
             text('The information on this site is for healthcare professionals in the United States. Are you a healthcare professional?', 'hcp-gate/text', 'default', { name: 'Body', fillW: true }),
-            F({ name: 'Footer', dir: 'V', fillW: true, pad: [8, 0, 0, 0], children: [actions(device, 'Yes, I am a healthcare professional', 'No, take me to the patient site', 'MIN')] }),
+            F({ name: 'Footer', dir: 'V', fillW: true, pad: [8, 0, 0, 0], children: [actions(device, 'I am a healthcare professional', 'No, take me to the patient site', 'MIN')] }),
           ],
         }),
       };
@@ -473,13 +473,13 @@ export function patternFamilies(ctx: PatternCtx): { variables: RecipeVariable[];
         (['Single', 'Multiple'] as const).map((lines) => {
           const p = `tooltip/${theme.toLowerCase()}/`;
           const multi = lines === 'Multiple';
-          const bubble = F({ name: 'Bubble', dir: 'H', ...(multi ? { w: 260 } : {}), pad: [8, 12, 8, 12], radius: card, fill: ref(`${p}bg`), ...(theme === 'Light' ? { stroke: stroke(`${p}border`, 1) } : {}), children: [text(multi ? 'A short note that explains the term, in one or two sentences.' : 'Every four weeks', `${p}text`, 'small', { name: 'Text', prop: 'Text', ...(multi ? { fillW: true } : {}) })] });
-          const tip = F({ name: 'Arrow', dir: 'H', fillW: true, h: 6, pad: [0, 12, 0, 12], main: align, children: [icon(top ? 'caret-up' : 'caret-down', theme === 'Light' ? `${p}border` : `${p}bg`)] });
+          const bubble = F({ name: 'Bubble', dir: 'H', ...(multi ? { w: 260 } : {}), pad: [8, 12, 8, 12], radius: card, fill: ref(`${p}bg`), ...(theme === 'Light' ? { stroke: stroke(`${p}border`, 1) } : {}), children: [text(multi ? 'A short note that explains the term, in one or two sentences.' : 'Every four weeks', `${p}text`, 'small', { name: 'Text', ...(multi ? { fillW: true } : {}) })] });
+          const tip = F({ name: 'Arrow', dir: 'H', fillW: true, h: 6, pad: [0, 12, 0, 12], main: align, children: [icon(top ? 'caret-up' : 'caret-down', theme === 'Light' ? `${p}border` : `${p}bg`, 24, { vectorFill: true })] });
           return { name: `Theme=${theme}, Arrow=${name}, Lines=${lines}`, root: F({ dir: 'V', children: top ? [tip, bubble] : [bubble, tip] }) };
         }),
       ),
     ),
-    properties: [{ name: 'Text', type: 'TEXT', value: 'Every four weeks' }],
+    properties: [],
     grid: { cols: ['Lines'] },
     captions: true,
   };
@@ -573,12 +573,12 @@ export function patternFamilies(ctx: PatternCtx): { variables: RecipeVariable[];
             radius: field,
             fill: ref('search/bg'),
             stroke: border,
-            children: [text(filled ? 'dosing schedule' : 'Search, e.g. dosing', filled ? 'search/text' : 'search/placeholder', 'default', { name: 'Value', prop: 'Value', fillW: true }), ...(filled ? [icon('close', 'search/icon', 24, { name: 'Clear' })] : []), icon('search', 'search/icon', 24, { name: 'Submit' })],
+            children: [text(filled ? 'dosing schedule' : 'Search, e.g. dosing', filled ? 'search/text' : 'search/placeholder', 'default', { name: 'Value', fillW: true }), ...(filled ? [icon('close', 'search/icon', 24, { name: 'Clear' })] : []), icon('search', 'search/icon', 24, { name: 'Submit' })],
           }),
         };
       }),
     ),
-    properties: [{ name: 'Value', type: 'TEXT', value: 'Search, e.g. dosing' }],
+    properties: [],
     grid: { cols: ['Device'] },
     captions: true,
   };

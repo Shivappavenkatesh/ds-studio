@@ -232,6 +232,13 @@ test('figma library: brand and layout modes, aliases resolve, a style set per la
   assert.ok(comps.filter((c) => c.kind === 'isi').every((c) => pl.components.find((x) => x.id === c.id)?.set === 'ISI'), 'found ISI modules map to the ISI family');
   assert.ok(comps.filter((c) => c.kind === 'clinical' && c.role === 'chart').every((c) => pl.components.find((x) => x.id === c.id)?.set === 'Data Visualization'));
   assert.ok(trees.every((t) => t.variants.length > 0 && /^(Draft|In review|Approved|Changes requested) · /.test(t.description ?? '')));
+  // Figma shows a TEXT property's default in every layer linked to it, so each linked layer must already say exactly that.
+  const unlinked = trees.flatMap((t) => {
+    const defaults = new Map((t.properties ?? []).filter((p) => p.type === 'TEXT').map((p) => [p.name, String(p.value)]));
+    const walk = (n: Any, v: string): string[] => [...(n.t === 'text' && n.prop && defaults.get(n.prop) !== n.text ? [`${t.name} ${v} ${n.name}: "${n.text}" ≠ ${n.prop}`] : []), ...((n.children ?? []) as Any[]).flatMap((c) => walk(c, v))];
+    return t.variants.flatMap((v) => walk(v.root, v.name));
+  });
+  assert.deepEqual(unlinked, [], 'linked text matches its property default');
   const inv = pl.inverse.flatMap((b) => b.ops);
   assert.equal(inv.filter((o) => o.op === 'removeVariable').length, vars.length);
   assert.equal(inv.filter((o) => o.op === 'removeTextStyle').length, styles.length);

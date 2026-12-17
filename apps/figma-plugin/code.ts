@@ -81,7 +81,7 @@ type NodeSpec =
     }
   | { t: 'text'; name?: string; text: string; style: string; fill: ColorRef; w?: number; fillW?: boolean; bind?: { fontSize?: VarRef; lineHeight?: VarRef; fontFamily?: VarRef; fontWeight?: VarRef }; prop?: string; visibleProp?: string; underline?: boolean; align?: 'CENTER' }
   | { t: 'rect'; name?: string; w: number; h: number; fill?: ColorRef; radius?: RadiusRef; fillW?: boolean; stroke?: ColorRef & { weight: number; align?: 'INSIDE' | 'OUTSIDE' | 'CENTER' }; ring?: { offset: number } }
-  | { t: 'instance'; name?: string; page: string; set?: string; variant?: string; component?: string; text?: string; prop?: string; visibleProp?: string; vectorStroke?: ColorRef; fillW?: boolean; fillH?: boolean; size?: number; texts?: Record<string, string> };
+  | { t: 'instance'; name?: string; page: string; set?: string; variant?: string; component?: string; text?: string; prop?: string; visibleProp?: string; vectorStroke?: ColorRef; vectorFill?: boolean; fillW?: boolean; fillH?: boolean; size?: number; texts?: Record<string, string> };
 type FrameSpec = Extract<NodeSpec, { t: 'frame' }>;
 interface TreeVariant { name: string; root: FrameSpec }
 /** Responsive components (one variant per layout) and the screens composed from them. Mirrors apps/web/src/figma.ts. */
@@ -760,7 +760,10 @@ class Writer {
         // Icon color: the inner vector's stroke, bound to the token. Kept when the icon is swapped (same layer name).
         const paint = this.paint(spec.vectorStroke);
         const walk = (n: SceneNode): void => {
-          if (n.type === 'VECTOR' && n.name === 'Vector') n.strokes = [paint];
+          if (n.type === 'VECTOR' && n.name === 'Vector') {
+            n.strokes = [paint];
+            if (spec.vectorFill) n.fills = [paint];
+          }
           if ('children' in n) for (const c of n.children) walk(c);
         };
         walk(inst);
@@ -1126,8 +1129,7 @@ class Writer {
     const paint = this.paint(op.color);
     for (const [i, icon] of op.icons.entries()) {
       let c = page.children.find((n): n is ComponentNode => n.type === 'COMPONENT' && n.name === icon.name);
-      if (c) for (const ch of c.children.slice()) ch.remove();
-      else {
+      if (!c) {
         c = figma.createComponent();
         page.appendChild(c);
       }
@@ -1136,15 +1138,20 @@ class Writer {
       c.fills = [];
       c.clipsContent = false;
       c.description = '24px line icon, 2px round stroke. Its color comes from the component it sits in.';
-      const v = figma.createVector();
-      v.name = 'Vector';
+      // Redraw the existing vector in place: replacing it would drop the color every instance in the file sets on it.
+      let v = c.children.find((n): n is VectorNode => n.type === 'VECTOR' && n.name === 'Vector');
+      for (const ch of c.children.slice()) if (ch !== v) ch.remove();
+      if (!v) {
+        v = figma.createVector();
+        v.name = 'Vector';
+        c.appendChild(v);
+      }
       v.vectorPaths = [{ windingRule: 'NONE', data: icon.path }];
       v.fills = [];
       v.strokes = [paint];
       v.strokeWeight = 2;
       v.strokeCap = 'ROUND';
       v.strokeJoin = 'ROUND';
-      c.appendChild(v);
       v.x = icon.x;
       v.y = icon.y;
       v.constraints = { horizontal: 'SCALE', vertical: 'SCALE' };
