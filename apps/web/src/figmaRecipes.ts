@@ -414,15 +414,15 @@ function buttonWorkbook(ctx: RecipeCtx, sets: TreeSet[], variables: RecipeVariab
     ['Text buttons', 'Large height', '56 px', 'Derived', '24 px line height + 2 × 16 px padding'],
     ['Text buttons', 'Padding · regular', '12 px vertical / 24 px horizontal', 'Variables', 'space/3 and space/5; the same in every brand'],
     ['Text buttons', 'Padding · large', '16 px vertical / 24 px horizontal', 'Variables', 'space/inset/md and space/5; the same in every brand'],
-    ['Text buttons', 'Icon size / gap', '24 × 24 / 8 px', 'Literal / instance', 'Leading or trailing; None omits the icon'],
+    ['Text buttons', 'Icon size / gap', '24 × 24 / 8 px', 'Variables / instance', 'Leading or trailing; None omits the icon'],
     ['All buttons', 'Corner radius', mono('Shape / radius/control'), 'Variable (per brand)', radii],
     ['Text buttons', 'Regular label', mono('Typography / button/default/size · line-height'), 'Variables', '16 / 24, family font/body, weight font-weight/cta (700)'],
     ['Text buttons', 'Large label', mono('Typography / button/large/size · line-height'), 'Variables', '18 / 24, same family and weight'],
-    ['Secondary', 'Border', '2 px inside', 'Literal geometry', 'Paint is bound; see the state matrix'],
-    ['All buttons', 'Focus ring', '2 px outside, 4 px offset', 'Literal geometry', `Radius ${ctx.radius + 4} px (control radius + 4); stretches with the button`],
+    ['Secondary', 'Border', '2 px inside', 'Variables', 'Paint is bound; see the state matrix'],
+    ['All buttons', 'Focus ring', '2 px outside, 4 px offset', 'Mixed', `Radius ${ctx.radius + 4} px (control radius + 4); stretches with the button`],
     ['Icon Button', 'Size / padding', '48 × 48 / 12 px', 'Derived', '24 px icon, full 48 px touch target'],
-    ['Button Group · Desktop', 'Direction / gap / width', 'Horizontal / 24 px / hug', 'Literal', 'Children use their own Regular size'],
-    ['Button Group · Mobile', 'Direction / gap / width', 'Vertical / 16 px / 343 px', 'Literal', 'Children fill the width, Large size'],
+    ['Button Group · Desktop', 'Direction / gap / width', 'Horizontal / 24 px / hug', 'Variables', 'Children use their own Regular size'],
+    ['Button Group · Mobile', 'Direction / gap / width', 'Vertical / 16 px / 343 px', 'Mixed', 'Children fill the width, Large size'],
   ];
 
   const registry: Cell[][] = [];
@@ -455,7 +455,7 @@ function buttonWorkbook(ctx: RecipeCtx, sets: TreeSet[], variables: RecipeVariab
     sheets: [
       { col: 0, title: 'Variant coverage', intro: `${sets.length} component sets on the Button page. “Light” and “Dark” are variant axes, not variable modes.`, columns: ['#', 'Component set', 'Variants', 'Variant axes and options', 'Additional property'], widths: [40, 160, 80, 520, 280], rows: coverage },
       { col: 0, title: 'State matrix', intro: 'Read each cell as button/on-{surface}/{type}/{cell}, except focus-ring: button/on-{surface}/focus-ring. “—” means no paint or layer. Contrast is the label on its background (or on the page / dark surface when the button has none).', columns: ['#', 'Surface', 'Type', 'State', 'Background', 'Border', 'Label', 'Icon', 'Focus ring', 'Label contrast'], widths: [40, 70, 90, 130, 120, 150, 140, 130, 100, 150], rows: matrix },
-      { col: 0, title: 'Layout & typography', intro: 'Geometry separately from color. Literal means the value is set on the component, not bound to a variable.', columns: ['Component', 'Property', 'Value', 'Source', 'Implementation note'], widths: [170, 170, 290, 150, 300], rows: layout },
+      { col: 0, title: 'Layout & typography', intro: 'Geometry separately from color. Variables: bound to the spacing, border-width and icon-size tokens. Mixed: spacing and borders bound, widths and heights set on the component. Literal: set on the component, not bound to a variable.', columns: ['Component', 'Property', 'Value', 'Source', 'Implementation note'], widths: [170, 170, 290, 150, 300], rows: layout },
       { col: 0, title: 'Audit notes', intro: 'Scope and exceptions to keep in view when implementing the button family.', columns: ['#', 'Topic', 'What to know'], widths: [40, 170, 870], rows: audit },
       { col: 1, title: 'Variable & alias registry', intro: `${variables.length} variables: ${variables.filter((v) => v.collection === COMPONENT_COLLECTION).length} component tokens, ${variables.filter((v) => v.collection === SYSTEM_COLLECTION).length} system tokens and ${variables.filter((v) => v.collection === TYPOGRAPHY_COLLECTION).length} typography variables. Swatches are bound to the documented variable, so they show the brand mode of the frame they sit in.`, columns: ['#', 'Variable path', 'Collection', 'Immediate alias target', 'Resolved value', 'Usage'], widths: [40, 330, 110, 290, 120, 150], rows: registry },
     ],

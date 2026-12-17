@@ -684,17 +684,17 @@ export function componentFamilies(ctx: FamilyCtx): Families {
       [option, textInput, dropdown, checkbox, radio, toggle],
       ['form', 'dropdown'],
       [
-        ['Text Input', 'Width / layout', '342 px (fills its column in use); vertical, 8 px gap', 'Literal', 'Label, field, supporting text or error'],
+        ['Text Input', 'Width / layout', '342 px (fills its column in use); vertical, 8 px gap', 'Mixed', 'Label, field, supporting text or error'],
         ['Text Input', 'Field height', '52 px · Text Area 108 px', 'Derived', '24 px line + 12 px padding + 2 px border, top and bottom'],
-        ['Text Input', 'Field padding / gap', '12 px vertical / 16 px horizontal / 8 px', 'Literal', 'Trailing icon 24 px'],
+        ['Text Input', 'Field padding / gap', '12 px vertical / 16 px horizontal / 8 px', 'Variables', 'Trailing icon 24 px'],
         ['All fields', 'Corner radius', mono('Shape / radius/field'), 'Variable (per brand)', fieldRadii],
-        ['All fields', 'Border', '2 px inside', 'Literal geometry', 'Default, hover, active, error and disabled paints are bound'],
+        ['All fields', 'Border', '2 px inside', 'Variables', 'Default, hover, active, error and disabled paints are bound'],
         ['Labels', 'Type', mono('Typography / body/default · font-weight/cta'), 'Variables', '16 / 24 bold; required “*” in form/required'],
         ['Values, options', 'Type', mono('Typography / body/default · font-weight/regular'), 'Variables', '16 / 24 regular'],
         ['Supporting, error', 'Type', mono('Typography / body/small'), 'Variables', '14 / 22; error row has a 16 px info icon'],
-        ['Checkbox / Radio', 'Control', '24 × 24, 2 px border; mark 20 px / dot 12 px', 'Literal', 'Focus ring 2 px, 2 px outside'],
-        ['Toggle', 'Track / knob', '44 × 24 track, 4 px padding, 16 px knob', 'Literal', 'On moves the knob to the end'],
-        ['Dropdown', 'Options list', '8 px padding, options 40 px tall (8 / 12 padding)', 'Literal', 'Built from _Dropdown Option instances'],
+        ['Checkbox / Radio', 'Control', '24 × 24, 2 px border; mark 20 px / dot 12 px', 'Mixed', 'Focus ring 2 px, 2 px outside'],
+        ['Toggle', 'Track / knob', '44 × 24 track, 4 px padding, 16 px knob', 'Mixed', 'On moves the knob to the end'],
+        ['Dropdown', 'Options list', '8 px padding, options 40 px tall (8 / 12 padding)', 'Mixed', 'Built from _Dropdown Option instances'],
       ],
       [
         ['Labels', 'Every field has a visible label. Placeholder text is an example, never the label.'],
@@ -710,11 +710,11 @@ export function componentFamilies(ctx: FamilyCtx): Families {
       [link, textLink],
       ['link', 'text-link'],
       [
-        ['Link', 'Layout', 'Horizontal, hug; gap 8 px (Small 4 px)', 'Literal', 'Optional leading or trailing icon'],
+        ['Link', 'Layout', 'Horizontal, hug; gap 8 px (Small 4 px)', 'Variables', 'Optional leading or trailing icon'],
         ['Link', 'Regular / Small label', mono('Typography / body/default · body/small · font-weight/cta'), 'Variables', '16 / 24 and 14 / 22, bold'],
         ['Link', 'Icon', '24 px (Small 16 px)', 'Instance', 'Icon property swaps it; color stays bound'],
         ['Text Link', 'Label', mono('Typography / body/* · font-weight/regular'), 'Variables', 'Large is underlined; Small underlines on hover'],
-        ['Both', 'Focus ring', '2 px, 4 px outside (Text Link 2 px)', 'Literal geometry', 'Radius 4 px'],
+        ['Both', 'Focus ring', '2 px, 4 px outside (Text Link 2 px)', 'Mixed', 'Radius 4 px'],
       ],
       [
         ['Link or button', 'Links go somewhere; buttons do something. Never style a link as a button to make it louder.'],
@@ -732,7 +732,7 @@ export function componentFamilies(ctx: FamilyCtx): Families {
         ['Card', 'Width', 'Desktop 384 px · Mobile 343 px', 'Literal', 'Fills its grid column in use'],
         ['Card', 'Corner radius / border', mono('Shape / radius/card · 1 px card/border'), 'Variable / literal', 'Image is clipped by the card'],
         ['Card', 'Media', 'Image 200 px (Mobile 180 px) · Avatar 80 px', 'Literal', 'Image placeholder bound to card/media'],
-        ['Card', 'Content padding / gap', '24 px sides, 8 px gap', 'Literal', 'Caption, heading (Heading 4), body'],
+        ['Card', 'Content padding / gap', '24 px sides, 8 px gap', 'Variables', 'Caption, heading (Heading 4), body'],
         ['Card', 'Actions', 'Button Group instance, 24 px padding', 'Instance', 'Mobile stacks full width'],
       ],
       [
@@ -747,9 +747,9 @@ export function componentFamilies(ctx: FamilyCtx): Families {
       [item, accordion],
       ['accordion'],
       [
-        ['_Accordion Item', 'Header', '12 / 16 padding, 12 px gap, Heading 4 title, 24 px chevron', 'Literal', 'Hover / Focus also draws the ring 2 px outside'],
-        ['_Accordion Item', 'Expanded', '2 px accordion/border-active around header and panel', 'Literal geometry', 'Panel 16 px padding'],
-        ['Accordion', 'Container', 'Desktop 1136 px, 48 px padding · Mobile 390 px, 32 / 24 padding', 'Literal', 'Items 8 px apart'],
+        ['_Accordion Item', 'Header', '12 / 16 padding, 12 px gap, Heading 4 title, 24 px chevron', 'Variables', 'Hover / Focus also draws the ring 2 px outside'],
+        ['_Accordion Item', 'Expanded', '2 px accordion/border-active around header and panel', 'Variables', 'Panel 16 px padding'],
+        ['Accordion', 'Container', 'Desktop 1136 px, 48 px padding · Mobile 390 px, 32 / 24 padding', 'Mixed', 'Items 8 px apart'],
         ['All', 'Corner radius', mono('Shape / radius/field'), 'Variable (per brand)', fieldRadii],
       ],
       [
@@ -765,9 +765,9 @@ export function componentFamilies(ctx: FamilyCtx): Families {
       ['tabs'],
       [
         ['_Tab', 'Padding / gap', '12 px vertical / 24 px horizontal / 8 px', 'Variables', 'space/3, space/5, space/inline/sm; hug width'],
-        ['_Tab', 'Line', 'Divider 2 px · indicator 3 px, bottom', 'Literal geometry', 'Paints bound to divider / indicator'],
+        ['_Tab', 'Line', 'Divider 2 px · indicator 3 px, bottom', 'Variables', 'Paints bound to divider / indicator'],
         ['_Tab', 'Label', mono('Typography / body/default'), 'Variables', 'Regular; Active is bold (font-weight/cta)'],
-        ['_Tab Mobile', 'Layout', '342 px wide, 12 / 24 padding, line on the left', 'Literal', 'Stacked list'],
+        ['_Tab Mobile', 'Layout', '342 px wide, 12 / 24 padding, line on the left', 'Mixed', 'Stacked list'],
         ['Tabs', 'Count', '3 to 5 tabs', 'Properties', 'Tab 4 and Tab 5 turn off'],
       ],
       [
@@ -813,7 +813,7 @@ export function familyWorkbook(o: { page: string; title: string; sets: TreeSet[]
     sheets: [
       { col: 0, title: 'Variant coverage', intro: `${o.sets.length} component set${o.sets.length === 1 ? '' : 's'} on this page. Sets starting with “_” are private building blocks.`, columns: ['#', 'Component set', 'Variants', 'Variant axes and options', 'Additional property'], widths: [40, 170, 80, 520, 300], rows: coverage },
       { col: 0, title: 'State matrix', intro: 'The component token each part uses per state. “—” means no paint or layer. Text contrast is the text on its background (or the surface under it); border contrast is the control’s boundary against the page.', columns: ['#', 'Set', 'State', 'Background', 'Border / line', 'Text', 'Icon / mark', 'Focus ring', 'Text contrast', 'Border contrast'], widths: [40, 140, 150, 170, 190, 180, 170, 160, 140, 140], rows: normalize(o.matrix) },
-      { col: 0, title: 'Layout & typography', intro: 'Geometry separately from color. Literal means the value is set on the component, not bound to a variable.', columns: ['Component', 'Property', 'Value', 'Source', 'Implementation note'], widths: [170, 170, 330, 150, 320], rows: o.layout },
+      { col: 0, title: 'Layout & typography', intro: 'Geometry separately from color. Variables: bound to the spacing, border-width and icon-size tokens. Mixed: spacing and borders bound, widths and heights set on the component. Literal: set on the component, not bound to a variable.', columns: ['Component', 'Property', 'Value', 'Source', 'Implementation note'], widths: [170, 170, 330, 150, 320], rows: o.layout },
       { col: 0, title: 'Audit notes', intro: 'Scope and exceptions to keep in view when implementing these components.', columns: ['#', 'Topic', 'What to know'], widths: [40, 170, 930], rows: audit },
       { col: 1, title: 'Variable & alias registry', intro: `${o.variables.length} variables. Swatches are bound to the documented variable, so they show the brand mode of the frame they sit in.`, columns: ['#', 'Variable path', 'Collection', 'Immediate alias target', 'Resolved value', 'Usage'], widths: [40, 330, 110, 290, 120, 150], rows: registry },
     ],

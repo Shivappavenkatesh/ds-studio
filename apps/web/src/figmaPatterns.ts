@@ -721,7 +721,7 @@ export function patternFamilies(ctx: PatternCtx): { variables: RecipeVariable[];
   const m = (t: string): Cell => mono(t);
   const pages: FamilyPage[] = [
     wb('video-carousel', 'Video Carousel', VC, [slide, videoCarousel], ['video-carousel'], [
-      ['Video Carousel', 'Section', 'Desktop 1440 px, 48 / 120 padding · Mobile 390 px, 32 / 24; 24 px gap', 'Literal', 'Header, the video, the controls'],
+      ['Video Carousel', 'Section', 'Desktop 1440 px, 48 / 120 padding · Mobile 390 px, 32 / 24; 24 px gap', 'Mixed', 'Header, the video, the controls'],
       ['Video Carousel', 'Arrows', '48 px, 1 px border, 24 px from the video (Desktop)', m('Shape / radius/card'), 'Mobile: _Carousel Controls under the video'],
       ['_Video Slide', 'Video', 'Desktop: Medium player 588 × 331 · Mobile: Small 342 × 192; 16 px to the text', 'Instance', '_Video Player from the Video page'],
     ], [
@@ -730,7 +730,7 @@ export function patternFamilies(ctx: PatternCtx): { variables: RecipeVariable[];
       ['Captions', 'Every video has captions and a transcript on its own page or under the player.'],
     ]),
     wb('playlist', 'Video Playlist', PL, [playlistItem, playlist], ['playlist'], [
-      ['Video Playlist', '70:30', 'Player 800 × 450 (Wide) beside a 376 px list, 24 px apart', 'Literal', 'Transcript under the player'],
+      ['Video Playlist', '70:30', 'Player 800 × 450 (Wide) beside a 376 px list, 24 px apart', 'Mixed', 'Transcript under the player'],
       ['Video Playlist', 'Theatre', 'Large player 1200 × 675; “Up next” in two columns of 588 px', 'Literal', 'Desktop only'],
       ['_Playlist Item', 'Compact', '376 px; thumbnail 160 × 90, play 36 px', m('Shape / radius/card'), '8 px padding; Now playing 4 px bar on the left'],
       ['_Playlist Item', 'Large', '588 px; thumbnail 280 × 158, play 48 px', m('Shape / radius/card'), 'Hover / Focus 2 px ring'],
@@ -743,7 +743,7 @@ export function patternFamilies(ctx: PatternCtx): { variables: RecipeVariable[];
       ['Modal', 'Panel', 'Desktop 768 px, 40 px padding · Mobile 342 px, 24 px; 16 px gap', m('Shape / radius/card'), 'Centered on a scrim of modal/scrim at 60% opacity'],
       ['Modal', 'Buttons', 'Desktop: right-aligned, primary last · Mobile: stacked full width, primary first', 'Instance', 'Button Primary and Secondary'],
       ['_Modal Close', 'Target', '48 px; close icon 24 px', m('Shape / radius/card'), 'Top right, in line with the heading'],
-      ['HCP Gate', 'Panel', 'As Modal, without the close button; answers left-aligned', 'Literal', 'Shown once per session'],
+      ['HCP Gate', 'Panel', 'As Modal, without the close button; answers left-aligned', 'Mixed', 'Shown once per session'],
     ], [
       ['Focus', 'Opening moves focus to the heading; Tab stays inside the modal; closing returns focus to what opened it. The page behind is inert.'],
       ['Exit', 'Every link to a site the brand does not run opens Exit first, naming the destination.'],
@@ -758,25 +758,25 @@ export function patternFamilies(ctx: PatternCtx): { variables: RecipeVariable[];
     ]),
     wb('pagination', 'Pagination', PG, [pageItem, pagination], ['pagination'], [
       ['_Pagination Item', 'Number', '48 × 48 px', m('Shape / radius/card'), 'Current filled; Focus 2 px ring'],
-      ['_Pagination Item', 'Previous, Next', '48 px tall, 12 px padding, 8 px icon gap; icon only 48 × 48', 'Literal', 'arrow-left, arrow-right'],
-      ['Pagination', 'Row', 'Desktop: 32 px between the arrows and the pages, 8 px between pages · Mobile 342 px, arrows at the ends', 'Literal', '“Page n of N” between'],
+      ['_Pagination Item', 'Previous, Next', '48 px tall, 12 px padding, 8 px icon gap; icon only 48 × 48', 'Mixed', 'arrow-left, arrow-right'],
+      ['Pagination', 'Row', 'Desktop: 32 px between the arrows and the pages, 8 px between pages · Mobile 342 px, arrows at the ends', 'Mixed', '“Page n of N” between'],
     ], [
       ['Landmark', 'A nav landmark labelled “Pagination”; the current page has aria-current="page".'],
       ['Disabled', 'Previous on the first page and Next on the last use the shared disabled colors and are not links; they are exempt from text contrast.'],
     ]),
     wb('search', 'Search', SE, [searchBar, hit, results], ['search'], [
       ['Search Bar', 'Field', 'Desktop 588 px, Mobile 342 px; 48 px tall, 12 / 16 padding', m('Shape / radius/field'), 'Focus: 2 px border/focus'],
-      ['Search Results', 'Page', 'Desktop 1440 px, 48 / 120 padding; results 792 px · Mobile 390 px, 32 / 24', 'Literal', 'Pagination instance at the end'],
-      ['_Search Result', 'Item', '24 px padding top and bottom, 8 px gap, 1 px rule', 'Literal', 'Title in Heading 4, as a link'],
+      ['Search Results', 'Page', 'Desktop 1440 px, 48 / 120 padding; results 792 px · Mobile 390 px, 32 / 24', 'Mixed', 'Pagination instance at the end'],
+      ['_Search Result', 'Item', '24 px padding top and bottom, 8 px gap, 1 px rule', 'Variables', 'Title in Heading 4, as a link'],
     ], [
       ['Label', 'The field’s accessible name is “Search the site”; the placeholder is an example, not the label.'],
       ['Results', 'The count is announced when results load; no results says so and suggests other words.'],
       slotNote('Results takes _Search Result instances, best match first.'),
     ]),
     wb('list', 'List', LI, [listItem, list], ['list'], [
-      ['_List Item', 'Item', '588 px in the library; 24 px marker, 12 px to the text', 'Literal', 'Sub-item indented 36 px'],
+      ['_List Item', 'Item', '588 px in the library; 24 px marker, 12 px to the text', 'Mixed', 'Sub-item indented 36 px'],
       ['_List Item', 'Markers', 'Bullet 8 px dot · Number strong text · Check icon · Sub-item 8 × 2 dash', 'Variables', 'list/marker, list/number, list/icon'],
-      ['List', 'Items', '12 px between items', 'Literal', 'Items slot'],
+      ['List', 'Items', '12 px between items', 'Variables', 'Items slot'],
     ], [
       ['Semantics', 'Lists are ul or ol in code; the markers are drawn, not typed, so screen readers announce the list and its count.'],
       slotNote('Items takes _List Item instances of one type, with Sub-items under an item.'),

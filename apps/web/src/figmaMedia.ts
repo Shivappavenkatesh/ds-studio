@@ -691,7 +691,7 @@ export function mediaFamilies(ctx: MediaCtx): { variables: RecipeVariable[]; pag
   const m = (t: string): Cell => mono(t);
   const pages: FamilyPage[] = [
     wb('media', 'Image', MD, [image], ['media'], [
-      ['Image', 'Width', '384 px in the library; fills its column in use', 'Literal', 'Ratios 16:9, 4:3 and 1:1; 12 px to the caption'],
+      ['Image', 'Width', '384 px in the library; fills its column in use', 'Mixed', 'Ratios 16:9, 4:3 and 1:1; 12 px to the caption'],
       ['Image', 'Corner radius', m('Shape / radius/card'), 'Variable', 'The caption is not clipped'],
       ['Image', 'Caption', m('Typography / body/small'), 'Variables', 'media/caption on light, media/on-dark/caption on dark'],
     ], [
@@ -699,7 +699,7 @@ export function mediaFamilies(ctx: MediaCtx): { variables: RecipeVariable[]; pag
       ['Portrayal', 'People who are not real patients or doctors are labelled “Actor portrayal” in the caption or disclaimer.'],
     ]),
     wb('hero', 'Hero', HE, [heroSet], ['hero'], [
-      ['Hero', 'Section', 'Desktop 1440 px, 96 / 120 padding; image 684 × 560 px · Mobile 390 px, image 240 px', 'Literal', 'Image Right and Left touch the page edge on the image side'],
+      ['Hero', 'Section', 'Desktop 1440 px, 96 / 120 padding; image 684 × 560 px · Mobile 390 px, image 240 px', 'Mixed', 'Image Right and Left touch the page edge on the image side'],
       ['Hero', 'Content', 'Desktop 588 px, 16 px gap; Full Width panel 40 px padding (Mobile 24)', m('Shape / radius/card'), 'Panel color hero/*/panel'],
       ['Hero', 'Heading', 'Desktop/Display · Mobile/Display', 'Text styles', 'One per page: the page’s h1'],
       ['Hero', 'Buttons', 'Primary and Secondary Button instances; Mobile Large, full width', 'Instance', 'Dark theme uses the on-dark buttons'],
@@ -709,25 +709,25 @@ export function mediaFamilies(ctx: MediaCtx): { variables: RecipeVariable[]; pag
       ['Disclaimer', 'Turn on Disclaimer for actor portrayals and when results are described.'],
     ]),
     wb('banner', 'Internal Banner', BN, [bannerSet], ['banner'], [
-      ['Internal Banner', 'Section', 'Desktop 1440 px, 64 / 120 padding; image 684 × 400 px · Mobile 390 px, 32 / 24, image 240 px', 'Literal', 'Shorter than the hero'],
+      ['Internal Banner', 'Section', 'Desktop 1440 px, 64 / 120 padding; image 684 × 400 px · Mobile 390 px, 32 / 24, image 240 px', 'Mixed', 'Shorter than the hero'],
       ['Internal Banner', 'Heading', 'Desktop/Heading 1 · Mobile/Heading 1', 'Text styles', 'The page’s h1'],
-      ['Internal Banner', 'Content', 'Desktop 588 px, 16 px gap', 'Literal', 'Buttons off by default'],
+      ['Internal Banner', 'Content', 'Desktop 588 px, 16 px gap', 'Mixed', 'Buttons off by default'],
     ], [
       ['Use', 'Every inner page starts with an Internal Banner (landing pages with a Hero). Keep the eyebrow to the section name.'],
       ['Text on images', 'As in the hero, Full Width sets the text on the panel, never on the photo.'],
     ]),
     wb('carousel', 'Carousel', CA, [dot, controls, carousel], ['carousel'], [
-      ['Carousel', 'Section', 'Desktop 1440 px, 48 / 120 padding · Mobile 390 px, 32 / 24; 24 px gap', 'Literal', 'Header, the Slides slot, the controls'],
-      ['Carousel', 'Slides', 'Card: three 384 px cards, 24 px apart (one on Mobile) · Simple: 560 px image (192 Mobile) · Split: 588 × 400 image beside the text', 'Literal', 'Card uses Card instances'],
+      ['Carousel', 'Section', 'Desktop 1440 px, 48 / 120 padding · Mobile 390 px, 32 / 24; 24 px gap', 'Mixed', 'Header, the Slides slot, the controls'],
+      ['Carousel', 'Slides', 'Card: three 384 px cards, 24 px apart (one on Mobile) · Simple: 560 px image (192 Mobile) · Split: 588 × 400 image beside the text', 'Mixed', 'Card uses Card instances'],
       ['_Carousel Controls', 'Arrows', 'Desktop 48 px, Mobile 44 px; 1 px border', m('Shape / radius/card'), 'arrow-left, arrow-right icons'],
-      ['_Carousel Dot', 'Dot', '12 px inside a 44 px target; Inactive 2 px outline, Active filled', 'Literal', 'Focus: 2 px ring on the target'],
+      ['_Carousel Dot', 'Dot', '12 px inside a 44 px target; Inactive 2 px outline, Active filled', 'Mixed', 'Focus: 2 px ring on the target'],
     ], [
       ['Motion', 'Slides never advance on their own. Moving between slides respects reduced motion.'],
       ['Keyboard', 'Arrows and dots are buttons in tab order; the region is labelled (“Treatment journey, carousel”) and announces “Slide n of N”.'],
       slotNote('Slides takes Card or Image instances, all of the same kind.'),
     ]),
     wb('video', 'Video', VI, [play, player, transcript, video], ['video'], [
-      ['Video', 'Section', 'Desktop 1440 px, 48 / 120 padding · Mobile 390 px, 32 / 24', 'Literal', 'Heading Right: Medium player beside the text, 48 px gap'],
+      ['Video', 'Section', 'Desktop 1440 px, 48 / 120 padding · Mobile 390 px, 32 / 24', 'Mixed', 'Heading Right: Medium player beside the text, 48 px gap'],
       ['_Video Player', 'Sizes', 'Large 1200 × 675 · Wide 800 × 450 · Medium 588 × 331 · Small 342 × 192 (16:9)', 'Literal', 'Play button 72 px (48 on Small); duration badge bottom right'],
       ['_Transcript', 'Bar', '12 / 16 padding; Desktop 588 px, Mobile 342 px; fills the width under a Large player', m('Typography / body'), 'Chevron 24 px'],
     ], [
@@ -736,7 +736,7 @@ export function mediaFamilies(ctx: MediaCtx): { variables: RecipeVariable[]; pag
       ['Claims', 'The transcript is the approved text, word for word, including the ISI read in the video.'],
     ]),
     wb('location', 'Location Finder', LF, [result, finder], ['location'], [
-      ['Location Finder', 'Section', 'Desktop 1440 px, 48 / 120 padding; search row 952 px · Mobile 390 px, 32 / 24', 'Literal', 'Text Input (fills the row), Dropdown (342 px) and Search button, centered on the fields'],
+      ['Location Finder', 'Section', 'Desktop 1440 px, 48 / 120 padding; search row 952 px · Mobile 390 px, 32 / 24', 'Mixed', 'Text Input (fills the row), Dropdown (342 px) and Search button, centered on the fields'],
       ['Location Finder', 'Results', 'Desktop: list 464 px beside the map (560 px tall) · Mobile: map 240 px, then the list', 'Literal', 'Results slot'],
       ['_Location Result', 'Item', '16 px padding top and bottom, 8 px gap, 1 px rule', m('Typography / body/small'), 'Name in Heading 4; location and phone icons 20 px'],
     ], [
@@ -745,9 +745,9 @@ export function mediaFamilies(ctx: MediaCtx): { variables: RecipeVariable[]; pag
       slotNote('Results takes _Location Result instances, nearest first.'),
     ]),
     wb('glossary', 'Glossary', GL, [letter, term, glossary], ['glossary'], [
-      ['Glossary', 'Section', 'Desktop 1440 px, 48 / 120 padding; terms 952 px · Mobile 390 px, 32 / 24', 'Literal', 'Header, index, sections'],
+      ['Glossary', 'Section', 'Desktop 1440 px, 48 / 120 padding; terms 952 px · Mobile 390 px, 32 / 24', 'Mixed', 'Header, index, sections'],
       ['_Letter', 'Index', '48 px squares, 8 px apart; 21 a row on Desktop', m('Shape / radius/card'), 'Mobile: Dropdown “Jump to letter”'],
-      ['_Glossary Term', 'Item', '24 px padding top and bottom, 8 px gap, 1 px rule', 'Literal', 'Term in Heading 4, definition in body'],
+      ['_Glossary Term', 'Item', '24 px padding top and bottom, 8 px gap, 1 px rule', 'Variables', 'Term in Heading 4, definition in body'],
     ], [
       ['Index', 'The index is a nav landmark (“Glossary index”); each letter links to its section heading.'],
       ['Disabled', 'Letters with no terms use the shared disabled colors and are not links; they are exempt from text contrast.'],

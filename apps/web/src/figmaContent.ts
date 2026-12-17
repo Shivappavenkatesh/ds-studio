@@ -746,11 +746,11 @@ export function contentFamilies(ctx: ContentCtx): { variables: RecipeVariable[];
       [isiHeader, boxed, isi],
       ['isi', 'boxed-warning'],
       [
-        ['ISI', 'On-page', 'Desktop 1440 px, 48 / 120 padding, content 952 px · Mobile 390 px, 32 / 24', 'Literal', 'Indication, then Important Safety Information'],
+        ['ISI', 'On-page', 'Desktop 1440 px, 48 / 120 padding, content 952 px · Mobile 390 px, 32 / 24', 'Mixed', 'Indication, then Important Safety Information'],
         ['ISI', 'Tray', 'Default peeks 184 px (Mobile 260); Expanded 520 px (Mobile 600) and scrolls', 'Literal', 'Docked to the bottom of the screen; content clips inside the tray'],
-        ['_ISI Header', 'Bar', 'Desktop 16 / 120 padding · Mobile 12 / 24; chevrons 16 / 24 px', 'Literal', 'Title bold body; Expand and Collapse labels small'],
+        ['_ISI Header', 'Bar', 'Desktop 16 / 120 padding · Mobile 12 / 24; chevrons 16 / 24 px', 'Variables', 'Title bold body; Expand and Collapse labels small'],
         ['ISI text', 'Type', m('Typography / body/small'), 'Variables', 'Headings use Desktop/Heading 4; the legal minimum applies'],
-        ['Boxed Warning', 'Border', '2 px (Boxed warning), 1 px (Callout); 16 px padding', 'Literal geometry', m('Shape / radius/safety: 0, locked')],
+        ['Boxed Warning', 'Border', '2 px (Boxed warning), 1 px (Callout); 16 px padding', 'Variables', m('Shape / radius/safety: 0, locked')],
       ],
       [
         ['Locked', 'The ISI and the Boxed Warning are placed word for word, in the label’s order. Text, size, border and placement are the same in every brand; Figma edits to them are reverted.'],
@@ -765,8 +765,8 @@ export function contentFamilies(ctx: ContentCtx): { variables: RecipeVariable[];
       [alert],
       ['alert'],
       [
-        ['Alert', 'Bar', 'Desktop 1440 px, 16 / 120 padding · Mobile 390 px, 16 / 24; 12 px gap', 'Literal', '1 px rule at the bottom in the type’s border color'],
-        ['Alert', 'Icon', '24 px; info, alert, error or success', 'Literal', 'Each type has its own icon, so color is not the only signal'],
+        ['Alert', 'Bar', 'Desktop 1440 px, 16 / 120 padding · Mobile 390 px, 16 / 24; 12 px gap', 'Mixed', '1 px rule at the bottom in the type’s border color'],
+        ['Alert', 'Icon', '24 px; info, alert, error or success', 'Variables', 'Each type has its own icon, so color is not the only signal'],
         ['Alert', 'Type', m('Typography / body/small'), 'Variables', 'Heading bold, message regular'],
       ],
       [
@@ -782,8 +782,8 @@ export function contentFamilies(ctx: ContentCtx): { variables: RecipeVariable[];
       [refItem, references, noteItem, footnote],
       ['references', 'footnote'],
       [
-        ['References', 'Section', 'Desktop 1440 px, 24 / 120 padding, list 952 px · Mobile 390 px, 24 / 24', 'Literal', 'Heading 4, then the slot (8 px apart)'],
-        ['Footnote', 'Full width', 'Same padding; 1 px rule on top', 'Literal', 'Inside component: 16 px above, no side padding'],
+        ['References', 'Section', 'Desktop 1440 px, 24 / 120 padding, list 952 px · Mobile 390 px, 24 / 24', 'Mixed', 'Heading 4, then the slot (8 px apart)'],
+        ['Footnote', 'Full width', 'Same padding; 1 px rule on top', 'Variables', 'Inside component: 16 px above, no side padding'],
         ['Citations, notes', 'Type', m('Typography / body/small'), 'Variables', 'Locked legal size'],
       ],
       [
@@ -799,8 +799,8 @@ export function contentFamilies(ctx: ContentCtx): { variables: RecipeVariable[];
       [dcItem, dataCallout],
       ['data-callout'],
       [
-        ['Data Callout', 'Section', 'Desktop 1440 px, 48 / 120 padding · Mobile 390 px, 32 / 24; 24 px gap', 'Literal', 'Heading 3, the Items slot, the footnote'],
-        ['_Data Callout Item', 'Item', 'Desktop 282 px (four fit in 1200) · Mobile 342 px; 12 px gap', 'Literal', 'Statistic in Desktop/Display; step 48 px circle; image 160 / 192 px'],
+        ['Data Callout', 'Section', 'Desktop 1440 px, 48 / 120 padding · Mobile 390 px, 32 / 24; 24 px gap', 'Mixed', 'Heading 3, the Items slot, the footnote'],
+        ['_Data Callout Item', 'Item', 'Desktop 282 px (four fit in 1200) · Mobile 342 px; 12 px gap', 'Mixed', 'Statistic in Desktop/Display; step 48 px circle; image 160 / 192 px'],
         ['_Data Callout Item', 'Type', m('Typography / body/small'), 'Variables', 'Heading in Desktop/Heading 4'],
       ],
       [
@@ -815,7 +815,7 @@ export function contentFamilies(ctx: ContentCtx): { variables: RecipeVariable[];
       [highlight],
       ['highlight'],
       [
-        ['Highlight', 'Section', 'Desktop 1440 px, 48 / 120 padding · Mobile 390 px, 32 / 24', 'Literal', 'Text: centered, body 800 px wide; Image: picture 576 × 324 px, 48 px gap'],
+        ['Highlight', 'Section', 'Desktop 1440 px, 48 / 120 padding · Mobile 390 px, 32 / 24', 'Mixed', 'Text: centered, body 800 px wide; Image: picture 576 × 324 px, 48 px gap'],
         ['Highlight', 'Type', 'Heading in Desktop/Heading 2; body in body/default', 'Styles and variables', 'Buttons are Button instances (Light, or Dark on the dark theme)'],
       ],
       [['Use', 'One Highlight per page at most, and one Dark one per site section: it loses its weight when repeated.']],
@@ -827,8 +827,8 @@ export function contentFamilies(ctx: ContentCtx): { variables: RecipeVariable[];
       [tableCell, table],
       ['table'],
       [
-        ['Table', 'Width', 'Desktop 952 px, four columns · Mobile 342 px, two columns', 'Literal', 'Cells fill the row equally; 1 px outer border'],
-        ['_Table Cell', 'Padding', 'Desktop 16 / 24 · Mobile 12 / 16', 'Literal', '1 px rule under each cell'],
+        ['Table', 'Width', 'Desktop 952 px, four columns · Mobile 342 px, two columns', 'Mixed', 'Cells fill the row equally; 1 px outer border'],
+        ['_Table Cell', 'Padding', 'Desktop 16 / 24 · Mobile 12 / 16', 'Variables', '1 px rule under each cell'],
         ['_Table Cell', 'Type', m('Typography / body/small'), 'Variables', 'Heading cells bold'],
       ],
       [
@@ -843,7 +843,7 @@ export function contentFamilies(ctx: ContentCtx): { variables: RecipeVariable[];
       [chart, dataViz],
       ['data-viz'],
       [
-        ['Data Visualization', 'Section', 'Desktop 1440 px, 48 / 120 padding · Mobile 390 px, 32 / 24', 'Literal', '50/50: chart 576 px beside the text, 48 px gap'],
+        ['Data Visualization', 'Section', 'Desktop 1440 px, 48 / 120 padding · Mobile 390 px, 32 / 24', 'Mixed', '50/50: chart 576 px beside the text, 48 px gap'],
         ['_Chart', 'Plot', 'Desktop 240 px tall, bars 48 px · Mobile 200 px, bars 32 px', 'Literal', 'Axis 1 px; values above the bars; legend above'],
         ['_Chart', 'Series', m('data-viz/series-1 · data-viz/series-2'), 'Variables', 'Treatment in the brand color, comparator in neutral'],
       ],
@@ -859,7 +859,7 @@ export function contentFamilies(ctx: ContentCtx): { variables: RecipeVariable[];
       [quoteCard, quote],
       ['quote'],
       [
-        ['Quote', 'Full bleed', 'Desktop 1440 px, 48 / 120 padding, avatar 192 px · Mobile avatar 96 px', 'Literal', 'Quote in Desktop/Heading 3'],
+        ['Quote', 'Full bleed', 'Desktop 1440 px, 48 / 120 padding, avatar 192 px · Mobile avatar 96 px', 'Mixed', 'Quote in Desktop/Heading 3'],
         ['_Quote Card', 'Card', 'Desktop 588 px, 32 px padding · Mobile 342 px, 24 px', m('Shape / radius/card'), 'Avatar 64 px'],
         ['Quote', 'Mark', 'Desktop/Display, quote/mark', 'Variable', 'Decorative: hidden from screen readers'],
       ],

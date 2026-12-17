@@ -718,11 +718,11 @@ export function navigationFamilies(ctx: NavCtx): { variables: RecipeVariable[]; 
       [logo, headerLink, metaLink, hamburgerLink, hamburger, globalNav, metaNav],
       ['nav-link', 'global-nav', 'meta-nav', 'hamburger-nav', 'hamburger-nav-links'],
       [
-        ['Global Navigation', 'Desktop', '1440 px; logo bar 16 / 120 padding, menu bar 0 / 120, links 32 px apart', 'Literal', 'Content width 1200 px, as the Desktop grid'],
-        ['Global Navigation', 'Mobile', '390 × 64 px bar, 8 / 24 padding; Open adds the Hamburger Menu', 'Literal', 'Search and menu icons 24 px, 16 px apart'],
+        ['Global Navigation', 'Desktop', '1440 px; logo bar 16 / 120 padding, menu bar 0 / 120, links 32 px apart', 'Mixed', 'Content width 1200 px, as the Desktop grid'],
+        ['Global Navigation', 'Mobile', '390 × 64 px bar, 8 / 24 padding; Open adds the Hamburger Menu', 'Mixed', 'Search and menu icons 24 px, 16 px apart'],
         ['_Header Link', 'Label / underline', mono('Typography / body/default · font-weight/cta'), 'Variables', '16 / 24 bold; 3 px underline on hover and for the current section'],
         ['_Meta Nav Link', 'Label', mono('Typography / body/small'), 'Variables', '14 / 22; external icon 16 px'],
-        ['_Hamburger Link', 'Row', '390 × 48 px, 12 / 24 padding', 'Literal', 'Chevron 24 px; focus ring inside'],
+        ['_Hamburger Link', 'Row', '390 × 48 px, 12 / 24 padding', 'Mixed', 'Chevron 24 px; focus ring inside'],
         ['_Logo', 'Placeholder', 'Large 200 × 56 · Small 140 × 40', 'Literal', 'Replace the content once; keep the frame'],
       ],
       [
@@ -738,12 +738,12 @@ export function navigationFamilies(ctx: NavCtx): { variables: RecipeVariable[]; 
       [breadcrumbLink, breadcrumb, inpageLink, inpage, localLink, localItem, localNav],
       ['breadcrumb', 'in-page-nav', 'local-navigation'],
       [
-        ['Breadcrumb', 'Bar', 'Desktop 1440 px, 4 / 120 padding · Mobile 390 px, one link back', 'Literal', 'Links 8 px apart'],
+        ['Breadcrumb', 'Bar', 'Desktop 1440 px, 4 / 120 padding · Mobile 390 px, one link back', 'Mixed', 'Links 8 px apart'],
         ['_Breadcrumb Link', 'Label', mono('Typography / body/small'), 'Variables', 'Underlined links; Current is bold, not a link'],
-        ['Inpage Nav', 'Bar', '1440 px, links 8 px apart; Mobile 390 px, scrolls sideways', 'Literal', '1 px divider under the bar'],
-        ['_Inpage Nav Link', 'Link', '12 px padding; active 3 px indicator', 'Literal geometry', 'Label 16 / 24'],
+        ['Inpage Nav', 'Bar', '1440 px, links 8 px apart; Mobile 390 px, scrolls sideways', 'Mixed', '1 px divider under the bar'],
+        ['_Inpage Nav Link', 'Link', '12 px padding; active 3 px indicator', 'Variables', 'Label 16 / 24'],
         ['Local Navigation', 'Desktop', '1440 px, 0 / 120 padding, section name then the Links slot (24 px gap)', 'Slot', 'Mobile: bar 12 / 24, panel with the Mobile links slot'],
-        ['_Local Nav Item', 'Row', '342 px, 12 px vertical padding, chevron 24 px', 'Literal', 'Current: 3 px indicator on the left'],
+        ['_Local Nav Item', 'Row', '342 px, 12 px vertical padding, chevron 24 px', 'Mixed', 'Current: 3 px indicator on the left'],
       ],
       [
         ['Which one', 'Breadcrumb shows where the page sits; Local Navigation lists the pages of a section; Inpage Nav jumps within one long page.'],
@@ -758,7 +758,7 @@ export function navigationFamilies(ctx: NavCtx): { variables: RecipeVariable[]; 
       [railItem, rail],
       ['right-rail'],
       [
-        ['Right Rail', 'Container', 'Desktop 464 px, 48 / 24 padding · Mobile 390 px, 32 / 24', 'Literal', 'Heading 3, then the slot (items 24 px apart)'],
+        ['Right Rail', 'Container', 'Desktop 464 px, 48 / 24 padding · Mobile 390 px, 32 / 24', 'Mixed', 'Heading 3, then the slot (items 24 px apart)'],
         ['_Right Rail Item', 'Item', 'Desktop 416 px · Mobile 342 px; image 234 / 192 px', 'Literal', 'Caption, Heading 4, body, Link, divider'],
         ['_Right Rail Item', 'Image radius', mono('Shape / radius/card'), 'Variable', 'Image placeholder bound to right-rail/media'],
       ],
@@ -771,10 +771,10 @@ export function navigationFamilies(ctx: NavCtx): { variables: RecipeVariable[]; 
       [social, category, footerLinks, footer],
       ['footer'],
       [
-        ['Footer', 'Site map', 'Desktop 48 / 120 padding, categories 178 px, 32 px apart · Mobile stacked', 'Literal', 'Extended layout only'],
-        ['Footer', 'Footer elements', 'Desktop 48 / 120 padding, 24 px gap · Mobile 32 / 24', 'Literal', 'Logo bar, divider, links, small print'],
+        ['Footer', 'Site map', 'Desktop 48 / 120 padding, categories 178 px, 32 px apart · Mobile stacked', 'Mixed', 'Extended layout only'],
+        ['Footer', 'Footer elements', 'Desktop 48 / 120 padding, 24 px gap · Mobile 32 / 24', 'Mixed', 'Logo bar, divider, links, small print'],
         ['_Category Menu', 'Type', mono('Typography / body/default · font-weight/cta'), 'Variables', 'Pages are Text Link (Small) instances, 16 px apart'],
-        ['_Social Icons', 'Icons', '32 px, 24 px apart', 'Literal', 'Placeholder glyphs: use the networks’ official logos'],
+        ['_Social Icons', 'Icons', '32 px, 24 px apart', 'Variables', 'Placeholder glyphs: use the networks’ official logos'],
       ],
       [
         ['Required', 'The legal line and the job code appear on every page, in every layout; do not hide them to save space.'],
