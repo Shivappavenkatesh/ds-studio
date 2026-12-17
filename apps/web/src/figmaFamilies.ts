@@ -584,7 +584,7 @@ export function componentFamilies(ctx: FamilyCtx): Families {
       const focus = state.startsWith('Focus');
       const tok = `tabs/on-${s}/${active ? 'text-active' : state === 'Hover' ? 'text-hover' : 'text'}`;
       const line = `tabs/on-${s}/${active ? 'indicator' : 'divider'}`;
-      tabVariants.push({ name: `Theme=${theme}, State=${state}`, root: F({ dir: 'H', pad: [12, 20, 12, 20], gap: 8, cross: 'CENTER', ...(active ? { fill: ref(`tabs/on-${s}/bg-active`) } : {}), stroke: stroke(line, active ? 3 : 2, 'bottom'), children: [text('Tab label', tok, 'default', { name: 'Label', strong: active, prop: 'Label' }), ...(focus ? [ring(`tabs/on-${s}/focus-ring`, 0, 0, 'INSIDE')] : [])] }) });
+      tabVariants.push({ name: `Theme=${theme}, State=${state}`, root: F({ dir: 'H', pad: [12, 24, 12, 24], gap: 8, cross: 'CENTER', ...(active ? { fill: ref(`tabs/on-${s}/bg-active`) } : {}), stroke: stroke(line, active ? 3 : 2, 'bottom'), children: [text('Tab label', tok, 'default', { name: 'Label', strong: active, prop: 'Label' }), ...(focus ? [ring(`tabs/on-${s}/focus-ring`, 0, 0, 'INSIDE')] : [])] }) });
       matrixRow('tabs', ['_Tab', theme, state], { ...(active ? { bg: `tabs/on-${s}/bg-active` } : {}), border: line, text: tok, ...(focus ? { ring: `tabs/on-${s}/focus-ring` } : {}) }, s);
     }
   const tab: TreeSet = {

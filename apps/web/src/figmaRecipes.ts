@@ -277,7 +277,7 @@ export function buttonFamily(ctx: RecipeCtx): Recipe {
             const lbl: NodeSpec = { t: 'text', name: 'Label', text: 'Button label', style: 'Desktop/Heading 4', fill: ref(p.text), bind: label(size), prop: 'Label' };
             const kids: NodeSpec[] = pos === 'Leading' ? [icon(p.icon), lbl] : pos === 'Trailing' ? [lbl, icon(p.icon)] : [lbl];
             if (p.ring) kids.push(ring(s));
-            const root: FrameSpec = { t: 'frame', dir: 'H', pad: size === 'Large' ? [16, 20, 16, 20] : [12, 20, 12, 20], gap: 8, main: 'CENTER', cross: 'CENTER', radius, children: kids, ...(p.fill ? { fill: p.fill } : {}), ...(p.stroke ? { stroke: p.stroke } : {}) };
+            const root: FrameSpec = { t: 'frame', dir: 'H', pad: size === 'Large' ? [16, 24, 16, 24] : [12, 24, 12, 24], gap: 8, main: 'CENTER', cross: 'CENTER', radius, children: kids, ...(p.fill ? { fill: p.fill } : {}), ...(p.stroke ? { stroke: p.stroke } : {}) };
             buttonVariants.push({ name: buttonVariantName(type, state, pos, theme, size), root });
           }
   const backdrop = { match: 'Theme=Dark', fill: { collection: 'Color', name: 'surface/brand-dark', hex: ctx.hex('Color', 'surface/brand-dark') } };

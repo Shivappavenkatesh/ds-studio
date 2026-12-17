@@ -1157,13 +1157,14 @@ test('Components bound to the foundation tokens: padding, gaps, borders, icon si
   const all = (f: (x: Any) => boolean) => components.flatMap((p: Any) => find(p, f));
   const boundTo = (field: string, name: string) => all((x) => x.boundVariables?.[field]?.id === tok(name).id);
 
-  // Buttons: block padding and the icon-to-label gap from the spacing tokens; the 20px sides are off the scale and stay plain.
+  // Buttons: every padding side and the icon-to-label gap from the spacing tokens.
   const button = set('Button', 'Button');
   const regular = button.children.find((v: Any) => v.name === 'Type=Primary, State=Default, Icon position=None, Theme=Light, Size=Regular');
   assert.equal(regular.boundVariables.paddingTop.id, tok('space/3').id);
   assert.equal(regular.boundVariables.itemSpacing.id, tok('space/inline/sm').id);
-  assert.equal(regular.boundVariables.paddingLeft, undefined);
+  assert.ok(button.children.every((v: Any) => v.paddingLeft === 24 && v.boundVariables.paddingLeft.id === tok('space/5').id && v.boundVariables.paddingRight.id === tok('space/5').id));
   assert.equal(button.children.find((v: Any) => v.name.endsWith('Size=Large')).boundVariables.paddingTop.id, tok('space/inset/md').id);
+  assert.ok(set('Tabs', '_Tab').children.every((v: Any) => v.paddingLeft === 24 && v.boundVariables.paddingLeft.id === tok('space/5').id && v.boundVariables.paddingTop.id === tok('space/3').id), 'tabs pad 12/24 on the scale');
   // Borders: 1px and 2px outlines on border-width, current-item markers on lg.
   assert.ok(boundTo('strokeWeight', 'border-width/sm').length > 20);
   assert.ok(boundTo('strokeWeight', 'border-width/md').length > 20);
