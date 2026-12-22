@@ -867,7 +867,7 @@ export function componentsList(p: MP): View {
     panel: sendPanel(p, [...new Set(cs.map(itemOf))], 'Mark components ready', { route: 'brands', label: 'Brands' }),
   };
 }
-export function componentDetail(p: MP, id: string, tab: DocPage = 'usage'): View {
+export function componentDetail(p: MP, id: string, tab: DocPage = 'overview'): View {
   const spec = specById(id);
   if (spec) return specPage(p, spec, tab);
   const m = p.mvp;

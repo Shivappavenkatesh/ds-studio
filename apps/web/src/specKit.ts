@@ -97,7 +97,13 @@ export interface Spec {
   /** Drawn in a line with other content, or across a page (shown in frames at each screen width). */
   canvas: 'inline' | 'page';
   /** The looks the browser check draws at 320px; the first choice's options when left out. */
-  looks?: { label: string; choice?: Record<string, string>; state?: StateId }[];
+  looks?: SpecLook[];
+  /** Its parts, numbered on the Anatomy page; its tokens are grouped by them. Set in specParts.ts. */
+  parts?: Part[];
+  /** The look the Anatomy page draws: the one that shows the most parts. */
+  anatomyLook?: SpecLook;
+  /** Do and Don't pairs, drawn side by side on the Usage page. */
+  guidance?: Guidance[];
   purpose: string;
   /** Freedom follows risk: Hero is flexible, Button less so, safety components are locked. */
   freedom: string;
@@ -117,6 +123,33 @@ export interface Spec {
   /** Safety components also need the client's medical, legal and regulatory reviewer. */
   mlr: boolean;
 }
+
+/** One drawing of a component: a choice, a state and, for Do and Don't examples, its content. */
+export interface SpecLook {
+  label: string;
+  choice?: Record<string, string>;
+  state?: StateId;
+  content?: Record<string, string>;
+}
+/** A named part of a component. `tokens` are token names, or a prefix ending in `*` (`primary.*`). */
+export interface Part {
+  id: string;
+  label: string;
+  /** true: always there. false: optional. A string: when it appears (“Select type only”). */
+  required: boolean | string;
+  tokens: string[];
+  note?: string;
+  /** Not in the Anatomy drawing: shown in a state or another choice, which the note names. */
+  drawn?: false;
+}
+/** A Do and a Don't, each one or more drawings, with the reason. */
+export interface Guidance {
+  title: string;
+  do: { looks: SpecLook[]; why: string };
+  dont: { looks: SpecLook[]; why: string };
+}
+/** Whether a token name belongs to a part. */
+export const inPart = (p: Pick<Part, 'tokens'>, name: string) => p.tokens.some((x) => (x.endsWith('*') ? name.startsWith(x.slice(0, -1)) : name === x));
 
 export const t = (name: string, role: string, type: SpecToken['type'], purpose: string): SpecToken => ({ name, role, type, purpose });
 export const pair = (label: string, fg: string, bg: string, need: 4.5 | 3, when: string): SpecPair => ({ label, fg, bg, need, when });

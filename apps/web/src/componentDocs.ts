@@ -158,29 +158,38 @@ export interface ChecklistRow {
 }
 const docsOf = (m: MvpState, s: Spec): SpecDocs => m.docs?.[s.id] ?? {};
 const filled = (x?: string) => !!x?.trim();
-/** Each of the five pages, and whether its person-written part is written. Style has none: the app fills it all. */
+/** The four pages people write part of, and whether that part is written. The app fills the other four. */
 export function pagesStatus(m: MvpState, s: Spec): { id: DocPage; written: boolean; missing: string[] }[] {
   const dd = docsOf(m, s);
   const need: Record<DocPage, [string, string | undefined][]> = {
-    usage: [['when to use it', dd.when], ['when not to', dd.whenNot], ['do', dd.dos], ['don’t', dd.donts]],
+    overview: [],
+    anatomy: [],
     style: [],
-    handoff: [['notes for developers', dd.devNotes]],
+    tokens: [],
+    usage: [['when to use it', dd.when], ['when not to', dd.whenNot], ['do', dd.dos], ['don’t', dd.donts]],
     accessibility: [['screen reader notes', dd.srNotes]],
+    handoff: [['notes for developers', dd.devNotes]],
     evidence: [['why this design was chosen', dd.why]],
   };
-  return DOC_PAGES.map((p) => {
+  return DOC_PAGES.filter((p) => p.written).map((p) => {
     const missing = need[p.id].filter(([, v]) => !filled(v)).map(([k]) => k);
     return { id: p.id, written: !missing.length, missing };
   });
 }
-export type DocPage = 'usage' | 'style' | 'handoff' | 'accessibility' | 'evidence';
-export const DOC_PAGES: { id: DocPage; label: string; reader: string }[] = [
-  { id: 'usage', label: 'Usage', reader: 'Designers, content teams' },
-  { id: 'style', label: 'Style', reader: 'Designers' },
-  { id: 'handoff', label: 'Handoff', reader: 'Developers' },
-  { id: 'accessibility', label: 'Accessibility', reader: 'Designers, developers, testers' },
-  { id: 'evidence', label: 'Evidence', reader: 'Clients, reviewers' },
+export type DocPage = 'overview' | 'anatomy' | 'style' | 'tokens' | 'usage' | 'accessibility' | 'handoff' | 'evidence';
+/** The eight pages. The app fills Overview, Anatomy, Style and Tokens; people write part of the other four. */
+export const DOC_PAGES: { id: DocPage; label: string; reader: string; written: boolean }[] = [
+  { id: 'overview', label: 'Overview', reader: 'Everyone', written: false },
+  { id: 'anatomy', label: 'Anatomy', reader: 'Designers, developers', written: false },
+  { id: 'style', label: 'Style', reader: 'Designers', written: false },
+  { id: 'tokens', label: 'Tokens', reader: 'Designers, developers', written: false },
+  { id: 'usage', label: 'Usage', reader: 'Designers, content teams', written: true },
+  { id: 'accessibility', label: 'Accessibility', reader: 'Designers, developers, testers', written: true },
+  { id: 'handoff', label: 'Handoff', reader: 'Developers', written: true },
+  { id: 'evidence', label: 'Evidence', reader: 'Clients, reviewers', written: true },
 ];
+/** The pages with a part people write: what the Stable checklist's docs item counts. */
+export const WRITTEN_PAGES = DOC_PAGES.filter((x) => x.written).map((x) => x.id);
 export function checklist(m: MvpState, d: Discovery, s: Spec, t = tokens(m, d)): ChecklistRow[] {
   const e = specEvidence(m, d, s, t);
   const dd = docsOf(m, s);

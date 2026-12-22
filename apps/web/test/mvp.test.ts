@@ -16,7 +16,7 @@ import { preview as previewOf } from '../src/preview.ts';
 import * as D from '../src/componentDocs.ts';
 import { SPECS, specById } from '../src/specs.ts';
 import * as S from '../src/specs.ts';
-import { drawSpec, stressCases } from '../src/specPreview.ts';
+import { drawSpec, looksOf, stressCases } from '../src/specPreview.ts';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const acme = () => {
@@ -783,4 +783,38 @@ test('the 25 components: one record each, drawn from tokens, and the phase 4 gat
   assert.deepEqual(gate(), [null, true, null, true], '20 Stable, the boxed warning not yet');
   stable('boxed-warning');
   assert.deepEqual(gate(), [true, true, true, true], '21 Stable with every safety component: the gate passes');
+});
+
+test('the eight doc pages: anatomy and tokens for every component, visual do and don’t first for three', () => {
+  assert.deepEqual(D.DOC_PAGES.map((x) => x.id), ['overview', 'anatomy', 'style', 'tokens', 'usage', 'accessibility', 'handoff', 'evidence']);
+  assert.deepEqual(D.WRITTEN_PAGES, ['usage', 'accessibility', 'handoff', 'evidence'], 'only the written pages count toward Stable');
+  const m = M.sampleState('lumen');
+  m.discovery = M.sampleDiscovery('lumen');
+  m.consolidated = true;
+  const t = tokens(m, m.discovery!);
+  const b = m.brands[0]!.id;
+  const button = D.specValues(t, specById('button')!, { brand: b, layout: 'desktop' });
+  assert.equal(SPECS.length, 25);
+  for (const s of SPECS) {
+    const parts = s.parts ?? [];
+    assert.ok(parts.length >= 2, `${s.id} has an anatomy`);
+    assert.equal(new Set(parts.map((p) => p.id)).size, parts.length, `${s.id}: part ids are unique`);
+    // Each part's tokens are real tokens of the component, and every token belongs to some part.
+    for (const p of parts) for (const x of p.tokens) assert.ok(s.tokens.some((y) => S.inPart({ tokens: [x] } as Any, y.name)), `${s.id}.${p.id}: token ${x} exists`);
+    // Tokens in no part are listed under "The whole component": only these component-wide ones may be.
+    const whole = s.tokens.filter((x) => !parts.some((p) => S.inPart(p, x.name))).map((x) => x.name);
+    assert.deepEqual(whole.filter((x) => !['page', 'font-family', 'gap', 'transition', 'text'].includes(x)), [], `${s.id}: every other token is in a part`);
+    // Each drawn part is marked in the drawing, so its number lands on the right place.
+    const l = s.anatomyLook ?? looksOf(s)[0];
+    const html = drawSpec(s, D.specValues(t, s, { brand: b, layout: 'desktop' }), { choice: l?.choice, state: l?.state, button });
+    for (const p of parts.filter((x) => x.drawn !== false)) assert.ok(html.includes(`data-anatomy="${p.id}"`) || html.includes(`data-part="${p.id}"`), `${s.id}: part ${p.id} is marked in the drawing`);
+  }
+  for (const id of ['button', 'text-field', 'isi']) {
+    const s = specById(id)!;
+    assert.ok((s.guidance ?? []).length >= 2, `${id} has visual do and don’t`);
+    for (const g of s.guidance!) {
+      assert.ok(g.do.looks.length && g.dont.looks.length && g.do.why && g.dont.why, `${id}: ${g.title} shows both sides with a reason`);
+      for (const l of [...g.do.looks, ...g.dont.looks]) for (const [k, v] of Object.entries(l.choice ?? {})) assert.ok(s.choices.find((c) => c.id === k)?.options.some((o) => o.id === v), `${id}: ${l.label} uses a real option`);
+    }
+  }
 });

@@ -307,7 +307,7 @@ export interface MvpState {
   permission?: Permission;
   /** Evidence the team recorded per component id: precedent, regulatory rules, user research. */
   evidence?: Record<string, EvidenceInput>;
-  /** Proof components: the person-written parts of their five pages, and their sign-offs. */
+  /** Proof components: the person-written parts of their four written pages, and their sign-offs. */
   docs?: Record<string, SpecDocs>;
   /** Who approved each review item, and when. */
   approvals?: Record<string, Signed>;

@@ -35,3 +35,11 @@ later if Figma's REST API allows it for the operations we need.
 ## 007 — LLM is used at build time for knowledge, not for math
 Rule extraction from guidelines runs offline and always produces `proposed` rules that a
 designer approves. Runtime checks are compiled code.
+
+## 008 — Eight doc pages per component instead of five
+The scope listed five pages (Usage, Style, Handoff, Accessibility, Evidence). Each component now
+has eight: Overview, Anatomy, Style, Tokens, Usage, Accessibility, Handoff, Evidence. Anatomy and
+Tokens are separate because designers and developers each look for them first. Style shows only
+pictures. Token names, values, modes and origins live on Tokens alone instead of being spread over
+Style, Handoff and Evidence. The Stable checklist still counts only the four pages people write
+(Usage, Accessibility, Handoff, Evidence). The other four are drawn whole from the spec and tokens.

@@ -220,6 +220,63 @@ function render(): void {
   save(state);
   if (p && isMvp(p) && route === 'layout') check320(p.mvp);
   if (p && isMvp(p) && route === 'component' && ui.docTab === 'accessibility' && ui.comp && specById(ui.comp)) checkStress(p.mvp, ui.comp);
+
+  if (route === 'component' && ui.docTab === 'anatomy') placeAnatomy();
+}
+/** Numbers each part of an anatomy drawing where it actually sits, so the numbers can never drift from the drawing. */
+function placeAnatomy(): void {
+  requestAnimationFrame(() => {
+    for (const fig of document.querySelectorAll<HTMLElement>('[data-anatomy-figure]')) {
+      fig.querySelectorAll('.anat-mark').forEach((x) => x.remove());
+      fig.style.minHeight = '';
+      let ids: string[] = [];
+      try { ids = JSON.parse(fig.dataset.anatomyFigure ?? '[]'); } catch { ids = []; }
+      // Numbers sit in a row above the drawing, each with a line down to its part, so they never cover it.
+      const box = fig.getBoundingClientRect();
+      const marks = ids
+        .map((id, i) => ({ i, el: fig.querySelector<HTMLElement>(`[data-anatomy="${CSS.escape(id)}"]`) ?? fig.querySelector<HTMLElement>(`[data-part="${CSS.escape(id)}"]`) }))
+        .filter((x): x is { i: number; el: HTMLElement } => !!x.el)
+        .map((x) => ({ ...x, r: x.el.getBoundingClientRect() }))
+        .map((x) => ({ ...x, left: x.r.left - box.left, top: x.r.top - box.top, cx: x.r.left - box.left + Math.min(x.r.width / 2, 24), cy: x.r.top - box.top + Math.min(x.r.height / 2, 12) }));
+      // Numbers go in a row above or a column on the left, whichever lets fewer lines cross other parts.
+      type Seg = { x1: number; y1: number; x2: number; y2: number };
+      const layout = (left: boolean) => {
+        const order = [...marks].sort((a, b) => (left ? a.cy - b.cy : a.cx - b.cx) || a.i - b.i);
+        let next = 0;
+        return order.map((x) => {
+          if (left) {
+            const by = Math.max(x.cy - 10, next);
+            next = by + 24;
+            const ly = Math.min(Math.max(by + 10, x.top + 2), x.top + x.r.height - 2);
+            const segs: Seg[] = [{ x1: 28, y1: ly, x2: x.left, y2: ly }];
+            if (ly !== by + 10) segs.push({ x1: 28, y1: Math.min(ly, by + 10), x2: 28, y2: Math.max(ly, by + 10) });
+            return { x, bx: 8, by, segs };
+          }
+          const bx = Math.max(x.cx - 10, next);
+          next = bx + 24;
+          return { x, bx, by: 8, segs: [{ x1: bx + 10, y1: 28, x2: bx + 10, y2: x.top }] };
+        });
+      };
+      const crossings = (l: ReturnType<typeof layout>) => l.reduce((n, { x, segs }) => n + marks.filter((o) => o !== x && !o.el.contains(x.el) && segs.some((g) => Math.max(g.x1, g.x2) > o.left + 1 && Math.min(g.x1, g.x2) < o.left + o.r.width - 1 && Math.max(g.y1, g.y2) > o.top + 1 && Math.min(g.y1, g.y2) < o.top + o.r.height - 1)).length, 0);
+      const top = layout(false);
+      const side = layout(true);
+      const chosen = crossings(side) < crossings(top) ? side : top;
+      const add = (css: string, text = '') => {
+        const el = document.createElement('span');
+        el.className = 'anat-mark';
+        el.textContent = text;
+        el.style.cssText = `position:absolute;pointer-events:none;${css}`;
+        fig.append(el);
+      };
+      // A column of numbers can run past the drawing: the figure grows to hold it.
+      fig.style.minHeight = `${Math.ceil(Math.max(0, ...chosen.map((m) => m.by + 28)))}px`;
+      for (const { x, bx, by, segs } of chosen) {
+        add(`left:${x.left}px;top:${x.top}px;width:${x.r.width}px;height:${x.r.height}px;outline:1px dashed #E5007E;outline-offset:1px;border-radius:2px`);
+        for (const g of segs) add(`left:${Math.min(g.x1, g.x2)}px;top:${Math.min(g.y1, g.y2)}px;width:${Math.max(1, Math.abs(g.x2 - g.x1))}px;height:${Math.max(1, Math.abs(g.y2 - g.y1))}px;background:#E5007E`);
+        add(`left:${bx}px;top:${by}px;width:20px;height:20px;border-radius:999px;background:#E5007E;color:#fff;font:600 11px/20px system-ui,sans-serif;text-align:center;z-index:2`, String(x.i + 1));
+      }
+    }
+  });
 }
 /**
  * The Stable checklist's content check: each proof component drawn 320px wide in every brand with its longest content,
@@ -920,7 +977,7 @@ root.addEventListener('click', (e) => {
     }
     case 'open-comp':
       ui.comp = arg;
-      ui.docTab = 'usage';
+      ui.docTab = 'overview';
       return go('component', p);
     case 'f-fix':
     case 'f-fix-input': {
