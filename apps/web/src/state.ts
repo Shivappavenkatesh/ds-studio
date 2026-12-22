@@ -4,7 +4,7 @@
  */
 
 import { newUplift, SAMPLE_SCAN, type UpliftState } from './uplift.ts';
-import { groups, lockCapture, reviewGroup, log, newMvp, sampleDiscovery, sampleState, sendForReview, decide, items, candidates, PILOT_CHECKS, type Brand, type MvpState, type Reviewer } from './mvp.ts';
+import { groupsOf, lockCapture, reviewGroup, log, newMvp, sampleDiscovery, sampleState, sendForReview, decide, items, candidates, PILOT_CHECKS, type Brand, type MvpState, type Reviewer } from './mvp.ts';
 
 /** Kept for the Uplift screens: 'build' is the MVP journey. */
 export type Mode = 'build' | 'uplift';
@@ -54,12 +54,12 @@ function advance(p: MP, to: 'discover' | 'consolidate' | 'approve' | 'delivered'
   log(m, `Discovery finished · ${m.discovery?.pages.length ?? 0} pages`, '09:40');
   if (!m.discovery) return;
   // The design team checked every group and approved the capture.
-  for (const g of groups(m.discovery)) reviewGroup(m, g.id, 'confirmed');
+  for (const g of groupsOf(m, m.discovery)) reviewGroup(m, g.id, 'confirmed');
   lockCapture(m, m.discovery, 'Design team (sample)', '2026-12-01T09:50:00.000Z');
   log(m, 'Capture approved and locked', '09:50');
   if (to === 'consolidate') return;
   m.consolidated = true;
-  for (const g of groups(m.discovery)) if (g.decide) m.decisions[g.id] = g.kind === 'button' ? 'keep' : 'merge';
+  for (const g of groupsOf(m, m.discovery)) if (g.decide) m.decisions[g.id] = g.kind === 'button' ? 'keep' : 'merge';
   log(m, 'Consolidation confirmed', '10:05');
   const all = items(m);
   sendForReview(m, all.map((i) => i.id));

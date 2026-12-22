@@ -129,7 +129,7 @@ async function launch(chrome: string): Promise<{ proc: ChildProcess; port: numbe
 const STATES: Partial<Record<Kind, Exclude<ShotState, 'mobile'>[]>> = {
   button: ['hover', 'focus'],
   input: ['hover', 'focus'],
-  dropdown: ['hover', 'focus'],
+  dropdown: ['hover', 'focus', 'open'],
   checkbox: ['hover', 'focus'],
   tabs: ['hover', 'focus'],
   accordion: ['hover', 'focus', 'open'],
@@ -161,9 +161,35 @@ async function at(cdp: Cdp, cap: number, scroll = false): Promise<Box | null> {
   if (b && scroll) await wait(150);
   return b && scroll ? await cdp.call(locate, { cap }) : b;
 }
+/** Opens a closed dialog so it can be photographed. */
+async function openDialog(cdp: Cdp, cap: number): Promise<Box | null> {
+  if (!(await cdp.call(interact, { cap, act: 'open' }))) return null;
+  // Opening moves focus into the dialog; the picture shows it at rest.
+  await cdp.call(interact, { cap, act: 'blur' });
+  await wait(400);
+  return at(cdp, cap, true);
+}
+/** Closes it again: its own close control, then Escape if it is still showing. */
+async function closeDialog(cdp: Cdp, cap: number): Promise<void> {
+  await cdp.call(interact, { cap, act: 'close' }).catch(() => false);
+  await wait(250);
+  if (await cdp.call(locate, { cap }).catch(() => null)) {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await wait(250);
+  }
+}
 /** Photographs one recorded element: as it is, on the page, and in each state that applies. */
-async function photograph(cdp: Cdp, cap: number, kind: Kind, vw: number, vh: number, web: boolean): Promise<{ shots: Shots; states: ShotState[] } | null> {
-  const b = await at(cdp, cap, true);
+async function photograph(cdp: Cdp, cap: number, kind: Kind, vw: number, vh: number, web: boolean): Promise<{ shots: Shots; states: ShotState[]; opened?: boolean } | null> {
+  let b = await at(cdp, cap, true);
+  // A closed dialog is photographed open, then closed again.
+  if (!b && kind === 'modal') {
+    b = await openDialog(cdp, cap);
+    if (!b) return null;
+    const shots: Shots = { default: await crop(cdp, b, vw, 480), context: await context(cdp, cap, b, vw, vh) };
+    await closeDialog(cdp, cap);
+    return { shots, states: web ? ['mobile'] : [], opened: true };
+  }
   if (!b) return null;
   const shots: Shots = { default: await crop(cdp, b, vw, 360), context: await context(cdp, cap, b, vw, vh) };
   const states = web ? (STATES[kind] ?? []) : [];
@@ -188,11 +214,13 @@ async function photograph(cdp: Cdp, cap: number, kind: Kind, vw: number, vh: num
       }
       await cdp.call(interact, { cap, act: 'blur' });
     } else if (st === 'open') {
-      if (!(await cdp.call(interact, { cap, act: 'toggle' }))) continue;
+      // An accordion opens in place; a dropdown's list may sit outside it, so the crop takes in both.
+      const inPlace = kind === 'accordion';
+      if (!(await cdp.call(interact, { cap, act: inPlace ? 'toggle' : 'open' }))) continue;
       await wait(350);
-      const nb = await at(cdp, cap);
+      const nb = inPlace ? await at(cdp, cap) : await cdp.call(locate, { cap, popup: true });
       if (nb) shots.open = await crop(cdp, nb, vw, 360);
-      await cdp.call(interact, { cap, act: 'toggle' });
+      await cdp.call(interact, { cap, act: inPlace ? 'toggle' : 'close' });
       await wait(200);
     }
   }
@@ -213,6 +241,7 @@ async function photographPage(cdp: Cdp, elements: (Extracted['elements'][number]
     if (!got?.shots.default) continue;
     e.shots = got.shots;
     e.states = got.states;
+    if (got.opened) e.opened = true;
     pictured.add(k);
     budget.left--;
     chosen.push(e);
@@ -220,11 +249,13 @@ async function photographPage(cdp: Cdp, elements: (Extracted['elements'][number]
   if (web && chosen.length) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { ...MOBILE, deviceScaleFactor: 1, mobile: true });
     await wait(500);
-    // A page without a viewport tag lays out wider than the phone (980px), as a real phone would show it.
-    const lw = Math.max(MOBILE.width, await cdp.eval(() => document.documentElement.clientWidth).catch(() => MOBILE.width));
+    // A page without a viewport tag lays out wider than the phone (980px), and one whose content overflows is zoomed
+    // out to fit, as a real phone would show them: pictures are cropped against the width the page really has.
+    const lw = Math.max(MOBILE.width, await cdp.eval(() => Math.max(document.documentElement.clientWidth, innerWidth, document.documentElement.scrollWidth)).catch(() => MOBILE.width));
     for (const e of chosen) {
-      const b = await at(cdp, e.cap as number, true).catch(() => null);
+      const b = e.opened ? await openDialog(cdp, e.cap as number).catch(() => null) : await at(cdp, e.cap as number, true).catch(() => null);
       if (b && e.shots) e.shots.mobile = await crop(cdp, b, lw, MOBILE.width);
+      if (e.opened) await closeDialog(cdp, e.cap as number);
     }
     await cdp.send('Emulation.setDeviceMetricsOverride', { ...DESKTOP, deviceScaleFactor: 1, mobile: false });
     await wait(300);

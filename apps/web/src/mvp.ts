@@ -184,9 +184,19 @@ export interface AddedComponent {
   name: string;
   page: string;
 }
+/** Variants the team took out of a group the capture made, because they are a different component. */
+export interface Split {
+  id: string;
+  /** The group they came from. */
+  from: string;
+  name: string;
+  variants: string[];
+}
 export interface CaptureReview {
   groups: Record<string, GroupReview>;
   added: AddedComponent[];
+  /** Missing in projects saved before splitting existed. */
+  splits?: Split[];
   /** Set when the team approves the capture: from then on it is locked, and later changes to the live sites don't alter it. */
   lockedAt?: string;
   lockedBy?: string;
@@ -326,6 +336,8 @@ export interface Group {
   pages: number;
   /** Rarely used: the team decides whether it stays its own component or merges into `into`. */
   decide?: { into: string; intoName: string };
+  /** Split off by the team from another group. */
+  split?: { from: string; fromName: string };
 }
 /** Pages on which any of these variants appear. */
 function pagesWith(d: Discovery, ids: Set<string>): PageSum[] {
@@ -333,21 +345,37 @@ function pagesWith(d: Discovery, ids: Set<string>): PageSum[] {
 }
 export const TINY_PAGES = 3;
 
-/** Variants grouped by what they are for (kind + role): the duplication map. */
-export function groups(d: Discovery): Group[] {
+/**
+ * Variants grouped by what they are for (kind + role): the duplication map. Splits the team made in the capture
+ * review take their variants out of the group they came from and become groups of their own.
+ */
+export function groups(d: Discovery, splits: Split[] = []): Group[] {
   const by = new Map<string, Variant[]>();
   for (const v of d.variants) by.set(`${v.kind}|${v.role}`, [...(by.get(`${v.kind}|${v.role}`) ?? []), v]);
-  const out: Group[] = [...by.entries()].map(([id, vs]) => {
+  const make = (id: string, vs: Variant[]): Group => {
     const v0 = vs[0] as Variant;
     return { id, kind: v0.kind, role: v0.role, name: roleName(v0.kind, v0.role), layer: KIND_META[v0.kind].layer, variants: vs, pages: pagesWith(d, new Set(vs.map((v) => v.id))).length };
-  });
+  };
+  const out: Group[] = [...by.entries()].map(([id, vs]) => make(id, vs));
+  for (const sp of splits) {
+    const from = out.find((g) => g.id === sp.from);
+    const taken = from?.variants.filter((v) => sp.variants.includes(v.id)) ?? [];
+    // A split that would empty its group, or whose variants are gone, is ignored.
+    if (!from || !taken.length || taken.length === from.variants.length) continue;
+    const rest = from.variants.filter((v) => !taken.includes(v));
+    Object.assign(from, make(from.id, rest), { name: from.name });
+    out.push({ ...make(sp.id, taken), name: sp.name, split: { from: from.id, fromName: from.name } });
+  }
   for (const g of out) {
-    const sib = out.filter((x) => x.kind === g.kind && x.id !== g.id).sort((a, b) => b.pages - a.pages)[0];
+    // A group the team split off on purpose is not offered for merging back.
+    const sib = g.split ? undefined : out.filter((x) => x.kind === g.kind && x.id !== g.id).sort((a, b) => b.pages - a.pages)[0];
     if (sib && g.layer === 'core' && g.pages <= TINY_PAGES && sib.pages > g.pages) g.decide = { into: sib.id, intoName: sib.name };
   }
   return out.sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || b.pages - a.pages);
 }
-export const undecided = (m: MvpState, d: Discovery) => groups(d).filter((g) => g.decide && !m.decisions[g.id] && !excluded(m, g.id) && !excluded(m, g.decide.into));
+/** The project's groups, with the team's splits applied. */
+export const groupsOf = (m: MvpState, d: Discovery) => groups(d, m.captureReview?.splits);
+export const undecided = (m: MvpState, d: Discovery) => groupsOf(m, d).filter((g) => g.decide && !m.decisions[g.id] && !excluded(m, g.id) && !excluded(m, g.decide.into));
 
 // ---------------------------------------------------------------- capture review
 /** Safety components are always checked one at a time, never confirmed in bulk. */
@@ -367,7 +395,7 @@ export const excluded = (m: MvpState, id: string) => reviewOf(m, id)?.state === 
 /** Projects saved before the capture review existed count as reviewed once they were consolidated. */
 export const captureLocked = (m: MvpState) => !!m.captureReview?.lockedAt || (!m.captureReview && m.consolidated);
 /** Groups the team has not confirmed or excluded yet. */
-export const unreviewed = (m: MvpState, d: Discovery) => groups(d).filter((g) => !reviewOf(m, g.id));
+export const unreviewed = (m: MvpState, d: Discovery) => groupsOf(m, d).filter((g) => !reviewOf(m, g.id));
 export function reviewGroup(m: MvpState, id: string, state: GroupReview['state'], name?: string): void {
   if (captureLocked(m)) return;
   m.captureReview ??= { groups: {}, added: [] };
@@ -388,6 +416,39 @@ export function addMissed(m: MvpState, kind: Kind, name: string, page: string): 
   m.captureReview.added.push(a);
   return a;
 }
+/**
+ * Takes some of a group's variants out into a new group, because they are a different component. The group they
+ * came from must keep at least one variant. Both groups need deciding again: what each one holds has changed.
+ */
+export function splitGroup(m: MvpState, d: Discovery, from: string, variantIds: string[], name: string): Split | null {
+  if (captureLocked(m) || !name.trim()) return null;
+  const g = groupsOf(m, d).find((x) => x.id === from);
+  const ids = [...new Set(variantIds)].filter((id) => g?.variants.some((v) => v.id === id));
+  if (!g || !ids.length || ids.length >= g.variants.length) return null;
+  m.captureReview ??= { groups: {}, added: [] };
+  const splits = (m.captureReview.splits ??= []);
+  let n = splits.length + 1;
+  while (splits.some((x) => x.id === `split-${n}`)) n++;
+  const sp: Split = { id: `split-${n}`, from, name: name.trim(), variants: ids };
+  splits.push(sp);
+  delete m.captureReview.groups[from];
+  return sp;
+}
+/** Puts a split's variants back in the group they came from, and any splits made from it after. */
+export function undoSplit(m: MvpState, id: string): boolean {
+  const cr = m.captureReview;
+  const sp = cr?.splits?.find((x) => x.id === id);
+  if (!cr?.splits || !sp || captureLocked(m)) return false;
+  const gone = new Set([id]);
+  for (const x of cr.splits) if (gone.has(x.from)) gone.add(x.id);
+  cr.splits = cr.splits.filter((x) => !gone.has(x.id));
+  for (const g of gone) {
+    delete cr.groups[g];
+    delete m.decisions[g];
+  }
+  delete cr.groups[sp.from];
+  return true;
+}
 /** Approves the capture: every group decided. It is locked and dated, and building can start. */
 export function lockCapture(m: MvpState, d: Discovery, by: string, at = new Date().toISOString()): boolean {
   if (captureLocked(m) || unreviewed(m, d).length || !by.trim()) return false;
@@ -407,17 +468,19 @@ export interface Component {
   pages: number;
   /** Added by the team in the capture review: the page it is on. */
   addedOn?: string;
+  /** Split off by the team from another group in the capture review. */
+  splitFrom?: string;
 }
 /** The proposed components once the capture review (renames, exclusions, additions) and keep/merge decisions are applied. */
 export function components(m: MvpState, d: Discovery): Component[] {
-  const gs = groups(d).filter((g) => !excluded(m, g.id));
+  const gs = groupsOf(m, d).filter((g) => !excluded(m, g.id));
   const merged = gs.filter((g) => g.decide && m.decisions[g.id] === 'merge' && !excluded(m, g.decide.into));
   const found: Component[] = gs
     .filter((g) => !merged.includes(g))
     .map((g) => {
       const extra = merged.filter((x) => x.decide?.into === g.id).flatMap((x) => x.variants);
       const variants = [...g.variants, ...extra];
-      return { id: g.id, name: reviewOf(m, g.id)?.name ?? g.name, kind: g.kind, role: g.role, layer: g.layer, variants, pages: extra.length ? pagesWith(d, new Set(variants.map((v) => v.id))).length : g.pages };
+      return { id: g.id, name: reviewOf(m, g.id)?.name ?? g.name, kind: g.kind, role: g.role, layer: g.layer, variants, pages: extra.length ? pagesWith(d, new Set(variants.map((v) => v.id))).length : g.pages, ...(g.split ? { splitFrom: g.split.from } : {}) };
     });
   const added: Component[] = (m.captureReview?.added ?? []).map((a) => ({ id: a.id, name: a.name, kind: a.kind, role: 'added', layer: KIND_META[a.kind].layer, variants: [], pages: 1, addedOn: a.page }));
   return [...found, ...added];
@@ -1024,7 +1087,8 @@ export function rationalizationReport(client: string, m: MvpState, d: Discovery)
     `${d.variants.length} variants → ${cs.length} proposed components`,
     mdTable(['Component', 'Layer', 'Replaces variants', 'Pages'], cs.map((c) => [c.name, c.layer, c.variants.length, c.pages])),
     '## Decisions',
-    ...groups(d).filter((g) => g.decide).map((g) => `- ${g.name}: ${m.decisions[g.id] === 'merge' ? `merged into ${g.decide?.intoName}` : m.decisions[g.id] === 'keep' ? 'kept as its own component' : 'not decided'}`),
+    ...groupsOf(m, d).filter((g) => g.split).map((g) => `- ${reviewOf(m, g.id)?.name ?? g.name}: split from ${g.split?.fromName} by the design team (${g.variants.length} of its variants)`),
+    ...groupsOf(m, d).filter((g) => g.decide).map((g) => `- ${g.name}: ${m.decisions[g.id] === 'merge' ? `merged into ${g.decide?.intoName}` : m.decisions[g.id] === 'keep' ? 'kept as its own component' : 'not decided'}`),
   ].join('\n\n');
 }
 export function architectureReport(client: string, m: MvpState, d: Discovery): string {

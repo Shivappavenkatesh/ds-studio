@@ -28,6 +28,9 @@ import {
   items,
   addMissed,
   captureLocked,
+  groupsOf,
+  splitGroup,
+  undoSplit,
   confirmClear,
   lockCapture,
   permissionGaps,
@@ -746,6 +749,31 @@ root.addEventListener('click', (e) => {
       touched();
       return render();
     }
+    case 'cr-split-open':
+      ui.splitting = arg;
+      return render();
+    case 'cr-split-cancel':
+      ui.splitting = null;
+      return render();
+    case 'cr-split': {
+      if (!m.discovery || captureLocked(m)) return;
+      const ids = [...document.querySelectorAll<HTMLInputElement>('input[name="cr-split-v"]:checked')].map((x) => x.value);
+      const name = (document.getElementById('cr-split-name') as HTMLInputElement | null)?.value ?? '';
+      const total = groupsOf(m, m.discovery).find((g) => g.id === arg)?.variants.length ?? 0;
+      if (!ids.length) return toast('Tick the variants to split off.');
+      if (ids.length >= total) return toast('Leave at least one variant in the group. To drop the whole group, exclude it.');
+      if (!name.trim()) return toast('Name the new component.');
+      const sp = splitGroup(m, m.discovery, arg, ids, name);
+      if (!sp) return toast('Could not split this group.');
+      ui.splitting = null;
+      log(m, `Split ${ids.length} variant${ids.length === 1 ? '' : 's'} into ${sp.name} in the capture review`);
+      touched();
+      return render();
+    }
+    case 'cr-unsplit':
+      if (undoSplit(m, arg)) log(m, 'Undid a split in the capture review');
+      touched();
+      return render();
     case 'cr-undo':
       if (m.captureReview && !captureLocked(m)) delete m.captureReview.groups[arg];
       touched();

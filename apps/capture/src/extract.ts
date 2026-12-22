@@ -124,7 +124,7 @@ export function extractPage(): Extracted {
       radius: px(s.borderTopLeftRadius),
       font: `${s.fontWeight} ${px(s.fontSize)}/${s.lineHeight === 'normal' ? 'normal' : px(s.lineHeight)} ${s.fontFamily.split(',')[0]?.replace(/["']/g, '').trim() ?? ''}`,
       padding: [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft].map(px).join(' '),
-      size: `${Math.round(r.width)} × ${Math.round(r.height)}`,
+      size: r.width < 2 ? 'closed on the page' : `${Math.round(r.width)} × ${Math.round(r.height)}`,
     };
     const cap = out.elements.length;
     el.setAttribute('data-ds-cap', String(cap));
@@ -152,6 +152,19 @@ export function extractPage(): Extracted {
     if (/healthcare professional|health care professional|\bhcp\b/i.test(t) && el.querySelector('button,a')) add(el, 'hcp-gate', 'interstitial');
     else if (/leaving|leave this site|external (site|link)|third[- ]party/i.test(t)) add(el, 'modal', 'exit');
     else if (el.matches('[role="dialog"],dialog,[class*="modal" i]')) add(el, 'modal', 'dialog');
+  }
+  // Closed dialogs: a <dialog> the page can open, or one a visible button names with aria-controls or data-target.
+  // Links are never used as triggers: clicking one could leave the page.
+  for (const el of Array.from(document.querySelectorAll('dialog:not([open]),[role="dialog"],[role="alertdialog"],[class*="modal" i]:not(.modal-backdrop)'))) {
+    if (visible(el) || seen.has(el) || el.parentElement?.closest('[role="dialog"],dialog,[class*="modal" i]')) continue;
+    const id = el.id ? CSS.escape(el.id) : '';
+    const trigger = id ? Array.from(document.querySelectorAll(`button[aria-controls="${id}"],[role="button"][aria-controls="${id}"],button[data-target="#${id}"],button[data-bs-target="#${id}"],button[data-modal-target="${id}"]`)).find(visible) : undefined;
+    if (!(el instanceof HTMLDialogElement) && !trigger) continue;
+    const t = text(el);
+    if (/healthcare professional|health care professional|\bhcp\b/i.test(t)) continue;
+    const before = out.elements.length;
+    add(el, 'modal', /leaving|leave this site|external (site|link)|third[- ]party/i.test(t) ? 'exit' : 'dialog');
+    if (out.elements.length > before && trigger) trigger.setAttribute('data-ds-trigger', String(before));
   }
   for (const el of q('ol,ul,section,div')) {
     const c = cls(el);
@@ -247,9 +260,19 @@ export function passHcpGate(): boolean {
 }
 
 /** Finds a recorded element by its marker. Scrolls it to the middle of the screen, and draws or removes an outline. */
-export function locate(a: { cap: number; scroll?: boolean; outline?: boolean }): { x: number; y: number; w: number; h: number; vx: number; vy: number } | null {
+export function locate(a: { cap: number; scroll?: boolean; outline?: boolean; popup?: boolean }): { x: number; y: number; w: number; h: number; vx: number; vy: number } | null {
   const el = document.querySelector(`[data-ds-cap="${a.cap}"]`) as HTMLElement | null;
   if (!el) return null;
+  if (a.popup) {
+    // The element and the list it opened (aria-controls or aria-owns), as one box.
+    const ex = (el.matches('[aria-expanded]') ? el : el.querySelector('[aria-expanded]')) ?? el;
+    const ids = `${ex.getAttribute('aria-controls') ?? ''} ${ex.getAttribute('aria-owns') ?? ''} ${el.getAttribute('aria-controls') ?? ''}`.trim().split(/\s+/).filter(Boolean);
+    const rs = [el, ...ids.map((id) => document.getElementById(id))].filter((x): x is HTMLElement => !!x).map((x) => x.getBoundingClientRect()).filter((r) => r.width >= 2 && r.height >= 2);
+    if (!rs.length) return null;
+    const x0 = Math.min(...rs.map((r) => r.left)), y0 = Math.min(...rs.map((r) => r.top));
+    const x1 = Math.max(...rs.map((r) => r.right)), y1 = Math.max(...rs.map((r) => r.bottom));
+    return { x: x0 + scrollX, y: y0 + scrollY, w: x1 - x0, h: y1 - y0, vx: x0, vy: y0 };
+  }
   if (a.scroll) el.scrollIntoView({ block: 'center', inline: 'nearest' });
   if (a.outline === true) {
     el.dataset.dsOutline = el.style.outline;
@@ -266,7 +289,7 @@ export function locate(a: { cap: number; scroll?: boolean; outline?: boolean }):
 }
 
 /** Puts a recorded element into a state: where to point for hover, keyboard focus, blur, or open/close. */
-export function interact(a: { cap: number; act: 'target' | 'focus' | 'blur' | 'toggle' }): { vx: number; vy: number } | boolean {
+export function interact(a: { cap: number; act: 'target' | 'focus' | 'blur' | 'toggle' | 'open' | 'close' }): { vx: number; vy: number } | boolean {
   const el = document.querySelector(`[data-ds-cap="${a.cap}"]`) as HTMLElement | null;
   if (!el) return false;
   const F = 'a[href],button,input,select,textarea,summary,[tabindex]:not([tabindex="-1"]),[role="tab"]';
@@ -283,6 +306,48 @@ export function interact(a: { cap: number; act: 'target' | 'focus' | 'blur' | 't
   if (a.act === 'blur') {
     (document.activeElement as HTMLElement | null)?.blur?.();
     return true;
+  }
+  // Dialogs and dropdowns. A native select's menu is drawn by the browser outside the page, where a screenshot
+  // can't see it: it is shown as a list box instead.
+  const expander = (el.matches('[aria-expanded]') ? el : el.querySelector('[aria-expanded]')) as HTMLElement | null;
+  if (a.act === 'open') {
+    if (el instanceof HTMLDialogElement) {
+      if (!el.open) el.showModal();
+      return el.open;
+    }
+    if (el instanceof HTMLSelectElement) {
+      el.dataset.dsSize = String(el.size);
+      el.size = Math.max(2, Math.min(el.options.length, 8));
+      return true;
+    }
+    const trigger = document.querySelector(`[data-ds-trigger="${a.cap}"]`) as HTMLElement | null;
+    if (trigger) {
+      trigger.click();
+      return true;
+    }
+    if (expander && expander.getAttribute('aria-expanded') !== 'true') {
+      expander.click();
+      return true;
+    }
+    return false;
+  }
+  if (a.act === 'close') {
+    if (el instanceof HTMLDialogElement) {
+      el.close();
+      return true;
+    }
+    if (el instanceof HTMLSelectElement) {
+      el.size = Number(el.dataset.dsSize ?? 0);
+      delete el.dataset.dsSize;
+      return true;
+    }
+    if (expander?.getAttribute('aria-expanded') === 'true') {
+      expander.click();
+      return true;
+    }
+    const close = el.querySelector('[aria-label*="close" i],[data-dismiss],[data-bs-dismiss],.close,button[class*="close" i]') as HTMLElement | null;
+    close?.click();
+    return !!close;
   }
   const details = (el.matches('details') ? el : el.querySelector('details')) as HTMLDetailsElement | null;
   if (details) {

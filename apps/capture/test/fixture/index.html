@@ -24,7 +24,10 @@ footer{background:#1C2430;color:#fff;padding:24px;margin-bottom:80px}
 <div class="card"><h3>Dosing</h3><a class="btn ghost" href="/safety">Download PI</a></div>
 <div class="card"><h3>Report</h3><a class="btn ae" href="/safety">Report an adverse event</a></div>
 <input type="email" placeholder="Email" style="grid-column:span 4;padding:8px;border:1px solid #8A96A8;border-radius:4px">
+<select aria-label="Specialty" style="grid-column:span 4;padding:8px;border:1px solid #8A96A8;border-radius:4px"><option>Oncology</option><option>Neurology</option><option>Cardiology</option></select>
+<button type="button" aria-controls="dosing-dialog" onclick="document.getElementById('dosing-dialog').showModal()" style="grid-column:span 4;justify-self:start;padding:8px 14px;border:1px solid #6B2C91;border-radius:6px;background:#fff;color:#6B2C91">Dosing details</button>
 </main>
 <footer>Footer links</footer>
+<dialog id="dosing-dialog" aria-labelledby="dd-title" style="border:0;border-radius:8px;padding:24px;max-width:min(420px,calc(100vw - 48px))"><h2 id="dd-title" style="margin:0 0 8px;font-size:20px">Dosing details</h2><p>Sample dialog text for the fixture.</p><button type="button" aria-label="Close" onclick="this.closest('dialog').close()">Close</button></dialog>
 <section class="isi" id="isi"><b>IMPORTANT SAFETY INFORMATION</b><p>Sample safety text for the fixture.</p></section>
 </body></html>

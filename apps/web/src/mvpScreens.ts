@@ -6,7 +6,7 @@
  */
 
 import { badge, btn, esc, icon, iconBox, stageBanner, swatch, type Tone } from './ui.ts';
-import { KIND_META, KINDS, PAGE_TYPES, SITE_TYPES, WEB_SITE_TYPES, emailSite, hostOf, siteLabel, type Discovery, type Kind } from './discovery.ts';
+import { KIND_META, KINDS, PAGE_TYPES, SITE_TYPES, WEB_SITE_TYPES, emailSite, hostOf, siteLabel, type Discovery, type Kind, type Variant } from './discovery.ts';
 import { figmaLibrary, summarize as librarySummary } from './figma.ts';
 import { BUTTON_VARIANT } from './figmaComponents.ts';
 import { openEdits, pendingReverts } from './figmaEdits.ts';
@@ -52,7 +52,7 @@ import {
   permissionGaps,
   emailsOf,
   familyLabel,
-  groups,
+  groupsOf,
   hasEmail,
   intakeReady,
   items,
@@ -90,6 +90,8 @@ export interface MvpUI {
   approveFilter: 'all' | Item['area'];
   draft: { client: string; industry: string; channels: Channel[]; brands: Brand[]; reviewers: Reviewer[] };
   importError: string | null;
+  /** The capture-review group whose split editor is open. */
+  splitting?: string | null;
 }
 
 const title = (t: string) => `<h3 style="font:600 16px/24px Inter;margin:0">${esc(t)}</h3>`;
@@ -390,7 +392,7 @@ export function discover(p: MP, ui: MvpUI): View {
     : stageBanner(left ? 'blocked' : 'ready', left ? `Review the capture · ${n(left, 'group')} left` : 'Every group reviewed: approve the capture', 'Nothing is built from a client’s site until the design team confirms it was found and named correctly.');
   return {
     main: `${banner}
-    ${captureReviewCard(p)}
+    ${captureReviewCard(p, ui)}
     <div class="g4">${stat('Pages', String(d.pages.length))}${stat('Component variants', String(d.variants.length))}${stat('Colors', String(d.colors.length))}${stat('Type sizes', String(d.sizes.length))}</div>
     <div class="g2"><div class="card" style="display:grid;gap:8px">${title('Sites')}${d.sites.map((s) => kv(`${siteLabel(s.url)} · ${brandName(m, s.brand)}`, s.type === 'email' ? n(s.pages, 'template') : n(s.pages, 'page'))).join('')}</div>
       <div class="card" style="display:grid;gap:8px">${title('Page inventory')}${byType.map(({ t, k }) => kv(t.label, String(k))).join('')}</div></div>
@@ -407,31 +409,46 @@ export function discover(p: MP, ui: MvpUI): View {
   };
 }
 
+const attrsOfVariant = (v: Variant) => [v.fill && `fill ${v.fill}`, v.border && `border ${v.border}`, v.radius !== undefined && `radius ${v.radius}`, v.size && `${v.size}px`].filter(Boolean).join(' · ') || 'default styles';
+/** Pick the variants that are a different component, and name it. The group must keep at least one. */
+function splitEditor(g: { id: string; name: string; variants: Variant[] }): string {
+  const opt = (v: Variant) => `<label style="display:flex;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)"><input type="checkbox" name="cr-split-v" value="${esc(v.id)}">${v.shots?.default ? `<img class="mini" src="${esc(v.shots.default)}" alt="">` : ''}<span><code>${esc(v.id)}</code> <span class="faint">${esc(attrsOfVariant(v))} · ${n(v.pages, 'page')}${v.name ? ` · “${esc(v.name)}”` : ''}</span></span></label>`;
+  return `<tr><td colspan="7" style="background:var(--subtle)"><div style="display:grid;gap:10px;padding:4px 0">
+    <b style="font-weight:500">Split ${esc(g.name)}</b><span class="faint" style="font-size:13px">Tick the variants that are a different component. They become a group of their own; ${esc(g.name)} keeps the rest. Both need deciding again.</span>
+    <div style="max-height:320px;overflow:auto;padding-right:8px">${g.variants.map(opt).join('')}</div>
+    <div class="addrow"><input type="text" id="cr-split-name" placeholder="Name of the new component, like Icon button" aria-label="Name of the new component">${btn('pri', 'Split off', { 'data-action': 'cr-split', 'data-arg': g.id })}${btn('ghost', 'Cancel', { 'data-action': 'cr-split-cancel' })}</div></div></td></tr>`;
+}
 const CONF_BADGE = { high: badge('ok', 'High'), medium: badge('warn', 'Medium'), low: badge('bad', 'Low') };
 /** The design team's capture review: confirm, rename, merge (at Consolidate), exclude, or add what the app missed. */
-export function captureReviewCard(p: MP): string {
+export function captureReviewCard(p: MP, ui?: Pick<MvpUI, 'splitting'>): string {
   const m = p.mvp;
   const d = m.discovery as Discovery;
-  const gs = groups(d);
+  const gs = groupsOf(m, d);
   const cr = m.captureReview;
   if (captureLocked(m)) {
     const rs = Object.values(cr?.groups ?? {});
     const at = cr?.lockedAt ? cr.lockedAt.slice(0, 10) : '';
-    return `<div class="note ok">${icon('lock', 16)}<span>${cr?.lockedAt ? `Capture approved on ${esc(at)} by ${esc(cr.lockedBy ?? '')}` : 'Capture approved before the review step existed'}: ${n(rs.filter((r) => r.state === 'confirmed').length, 'group')} confirmed${rs.some((r) => r.name) ? `, ${rs.filter((r) => r.name).length} renamed` : ''}${rs.some((r) => r.state === 'excluded') ? `, ${rs.filter((r) => r.state === 'excluded').length} excluded` : ''}${cr?.added.length ? `, ${n(cr.added.length, 'component')} added` : ''}. Locked: later changes to the live sites don’t alter it.</span></div>`;
+    return `<div class="note ok">${icon('lock', 16)}<span>${cr?.lockedAt ? `Capture approved on ${esc(at)} by ${esc(cr.lockedBy ?? '')}` : 'Capture approved before the review step existed'}: ${n(rs.filter((r) => r.state === 'confirmed').length, 'group')} confirmed${rs.some((r) => r.name) ? `, ${rs.filter((r) => r.name).length} renamed` : ''}${cr?.splits?.length ? `, ${cr.splits.length} split off` : ''}${rs.some((r) => r.state === 'excluded') ? `, ${rs.filter((r) => r.state === 'excluded').length} excluded` : ''}${cr?.added.length ? `, ${n(cr.added.length, 'component')} added` : ''}. Locked: later changes to the live sites don’t alter it.</span></div>`;
   }
   const clear = unreviewed(m, d).filter((g) => confidence(g) === 'high' && !SAFETY_KINDS.includes(g.kind)).length;
   const row = (g: (typeof gs)[number]) => {
     const r = cr?.groups[g.id];
     const safety = SAFETY_KINDS.includes(g.kind);
     const state = r ? (r.state === 'excluded' ? badge('neutral', 'Excluded') : badge('ok', 'Confirmed')) : '';
-    const acts = r ? btn('ghost', 'Undo', { 'data-action': 'cr-undo', 'data-arg': g.id }) : `${btn('sec', 'Confirm', { 'data-action': 'cr-confirm', 'data-arg': g.id })}${btn('ghost', 'Exclude', { 'data-action': 'cr-exclude', 'data-arg': g.id })}`;
-    const nameCell = r ? `<b style="font-weight:500">${esc(r.name ?? g.name)}</b>${r.name ? `<br><span class="faint" style="font-size:12px">Found as ${esc(g.name)}</span>` : ''}` : `<input type="text" id="cr-name-${esc(g.id)}" value="${esc(g.name)}" aria-label="Name for ${esc(g.name)}" style="height:30px;width:100%;min-width:140px;border:1px solid var(--line2);border-radius:6px;padding:0 8px;background:var(--surface)">`;
+    const open = !r && ui?.splitting === g.id;
+    const acts = r
+      ? btn('ghost', 'Undo', { 'data-action': 'cr-undo', 'data-arg': g.id })
+      : `${btn('sec', 'Confirm', { 'data-action': 'cr-confirm', 'data-arg': g.id })}${btn('ghost', 'Exclude', { 'data-action': 'cr-exclude', 'data-arg': g.id })}`;
+    const link = 'padding:0;height:auto;min-height:0;font-size:12px;font-weight:500';
+    const splitLinks = r ? '' : `${g.variants.length > 1 && !open ? btn('ghost', `Split…`, { 'data-action': 'cr-split-open', 'data-arg': g.id, title: 'Some of these variants are a different component', style: link }) : ''}${g.split ? btn('ghost', 'Undo split', { 'data-action': 'cr-unsplit', 'data-arg': g.id, style: link }) : ''}`;
+    const from = `${g.split ? `<br><span class="faint" style="font-size:12px">Split from ${esc(cr?.groups[g.split.from]?.name ?? g.split.fromName)}</span>` : ''}${splitLinks ? `<div class="btns" style="gap:12px;margin-top:4px">${splitLinks}</div>` : ''}`;
+    const nameCell = r ? `<b style="font-weight:500">${esc(r.name ?? g.name)}</b>${r.name ? `<br><span class="faint" style="font-size:12px">Found as ${esc(g.name)}</span>` : ''}${from}` : `<input type="text" id="cr-name-${esc(g.id)}" value="${esc(g.name)}" aria-label="Name for ${esc(g.name)}" style="height:30px;width:100%;min-width:140px;border:1px solid var(--line2);border-radius:6px;padding:0 8px;background:var(--surface)">${from}`;
     const pic = g.variants.find((v) => v.shots?.default)?.shots?.default;
-    return `<tr><td>${pic ? `<img class="mini" src="${esc(pic)}" alt="" style="margin-bottom:6px">` : ''}${nameCell}</td><td>${g.layer === 'pharma' ? badge('info', 'Pharma') : badge('neutral', 'Core')}</td><td>${g.variants.length}</td><td>${g.pages}</td><td>${CONF_BADGE[confidence(g)]}${safety ? `<br><span class="faint" style="font-size:11px">Safety: check alone</span>` : ''}</td><td>${state}</td><td><span class="btns" style="justify-content:flex-end;flex-wrap:nowrap">${acts}</span></td></tr>`;
+    return `<tr><td>${pic ? `<img class="mini" src="${esc(pic)}" alt="" style="margin-bottom:6px">` : ''}${nameCell}</td><td>${g.layer === 'pharma' ? badge('info', 'Pharma') : badge('neutral', 'Core')}</td><td>${g.variants.length}</td><td>${g.pages}</td><td>${CONF_BADGE[confidence(g)]}${safety ? `<br><span class="faint" style="font-size:11px">Safety: check alone</span>` : ''}</td><td>${state}</td><td><span class="btns" style="justify-content:flex-end;flex-wrap:nowrap">${acts}</span></td></tr>${open ? splitEditor(g) : ''}`;
   };
   const added = (cr?.added ?? []).map((a) => `<div class="hrow"><span><b style="font-weight:500">${esc(a.name)}</b> <span class="faint">${esc(KIND_META[a.kind].label)} · ${esc(shortPath(a.page))}</span></span>${btn('ghost', 'Remove', { 'data-action': 'cr-remove-added', 'data-arg': a.id })}</div>`).join('');
   return `<div class="card pad0"><div style="padding:16px 18px 0;display:grid;gap:6px"><div class="hrow">${title('Capture review')}<span class="faint">${gs.length - unreviewed(m, d).length} of ${gs.length} decided</span></div>
-      <p class="faint" style="margin:0">Each row is a group of look-alikes. Confirm clear groups together; check doubtful ones one at a time. Safety components are always checked alone. Merge rarely used groups at Consolidate.</p>
+      <p class="faint" style="margin:0">Each row is a group of look-alikes. Confirm clear groups together; check doubtful ones one at a time. Split a group whose variants are really two components. Safety components are always checked alone. Merge rarely used groups at Consolidate.</p>
       <div class="btns">${btn('sec', `Confirm all clear matches (${clear})`, { 'data-action': 'cr-confirm-clear', disabled: !clear })}</div></div>
     <div class="scroll"><table><thead><tr><th>Name</th><th>Layer</th><th>Variants</th><th>Pages</th><th>Confidence</th><th>Decision</th><th></th></tr></thead><tbody>${gs.map(row).join('')}</tbody></table></div>
     <div style="padding:0 18px 16px;display:grid;gap:10px">${title('Missed by the capture')}${added || '<span class="faint">Nothing added.</span>'}
@@ -443,7 +460,7 @@ export function captureReviewCard(p: MP): string {
 export function consolidate(p: MP): View {
   const m = p.mvp;
   const d = m.discovery as Discovery;
-  const gs = groups(d).filter((g) => !excluded(m, g.id)).map((g) => ({ ...g, name: m.captureReview?.groups[g.id]?.name ?? g.name }));
+  const gs = groupsOf(m, d).filter((g) => !excluded(m, g.id)).map((g) => ({ ...g, name: m.captureReview?.groups[g.id]?.name ?? g.name }));
   const cs = components(m, d);
   const locked = m.consolidated && counts(m).total !== counts(m).draft;
   const open = undecided(m, d);

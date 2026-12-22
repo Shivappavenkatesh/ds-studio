@@ -74,6 +74,8 @@ export interface ElementDetail {
   shots?: Shots;
   /** States that apply to it. One without a picture was not captured, and shows as such. */
   states?: ShotState[];
+  /** Closed on the page: the capture opened it (a dialog) to take its pictures. */
+  opened?: boolean;
 }
 /** One element the capture recognised on a page, with the styles that make it a distinct variant. */
 export interface RawElement extends ElementDetail {

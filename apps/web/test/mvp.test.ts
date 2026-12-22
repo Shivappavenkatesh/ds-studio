@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { aggregate, classifyPage, elementKey, parseImport, placesOf, sampleCapture, siteOf, type CaptureFile } from '../src/discovery.ts';
-import { capturedCard } from '../src/captured.ts';
+import { capturedCard, sizesStrip } from '../src/captured.ts';
 import * as M from '../src/mvp.ts';
 import { figmaLibrary, summarize } from '../src/figma.ts';
 import { FAMILY_KINDS } from '../src/figmaComponents.ts';
@@ -69,6 +69,15 @@ test('component-level capture: a variant carries its first photographed instance
   assert.ok(!t.includes('Not captured'), 'no states apply to a table');
   assert.ok(capturedCard({ ...d, source: 'sample' }, [v]).includes('Sample data has no pictures'), 'sample data says it has none');
   assert.equal(capturedCard(d, []), '', 'an added component has no capture');
+  // Sizes side by side, smallest first; opened dialogs and native selects say how they were pictured.
+  const mk = (id: string, size: number, h: number, uses: number) => ({ ...v, id, size, uses, styles: { size: `100 × ${h}` }, shots: { default: pic(id) } });
+  const strip = sizesStrip([mk('v9', 16, 48, 2), mk('v8', 14, 40, 9), mk('v7', 14, 40, 1), { ...v, id: 'v6', shots: {} }]);
+  assert.ok(strip.includes('Sizes found'));
+  assert.equal(strip.match(/<figure>/g)?.length, 2, 'one picture per text size and height, the most used');
+  assert.ok(strip.indexOf('40 tall') < strip.indexOf('48 tall') && strip.includes(pic('v8')) && !strip.includes(pic('v7')));
+  assert.equal(sizesStrip([mk('v9', 16, 48, 2)]), '', 'one size: nothing to compare');
+  assert.match(capturedCard(d, [{ ...v, opened: true }]), /Opened by the capture/);
+  assert.match(capturedCard(d, [{ ...v, html: 'select', states: ['open'], shots: { default: pic('S'), open: pic('O') } }]), /the browser draws the real menu/);
 });
 
 test('parseImport: accepts a capture, refuses anything else with a reason', () => {
@@ -374,6 +383,52 @@ test('capture review: nothing is built until the design team confirms the captur
   const old = acme();
   old.consolidated = true;
   assert.ok(M.captureLocked(old));
+});
+
+test('capture review: split a group whose variants are two components', () => {
+  const m = acme();
+  const d = m.discovery;
+  const g = M.groups(d).find((x) => x.variants.length >= 3 && x.layer === 'core')!;
+  assert.ok(g, 'a group with several variants');
+  M.reviewGroup(m, g.id, 'confirmed');
+  const [a, b] = g.variants;
+  assert.equal(M.splitGroup(m, d, g.id, g.variants.map((v) => v.id), 'All of it'), null, 'the group keeps at least one variant');
+  assert.equal(M.splitGroup(m, d, g.id, [a!.id], '  '), null, 'the new component needs a name');
+  assert.equal(M.splitGroup(m, d, g.id, ['nope'], 'Ghost'), null, 'only variants of that group');
+  const sp = M.splitGroup(m, d, g.id, [a!.id, b!.id], 'Icon button')!;
+  assert.ok(sp);
+  assert.equal(m.captureReview?.groups[g.id], undefined, 'the group it came from needs deciding again');
+  const gs = M.groupsOf(m, d);
+  const parent = gs.find((x) => x.id === g.id)!;
+  const child = gs.find((x) => x.id === sp.id)!;
+  assert.equal(parent.variants.length, g.variants.length - 2);
+  assert.deepEqual(child.variants.map((v) => v.id), [a!.id, b!.id]);
+  assert.equal(child.name, 'Icon button');
+  assert.equal(child.split?.from, g.id);
+  assert.equal(child.decide, undefined, 'a split is never offered for merging back');
+  assert.equal(gs.flatMap((x) => x.variants).length, d.variants.length, 'no variant lost or counted twice');
+  assert.ok(M.unreviewed(m, d).some((x) => x.id === sp.id), 'the new group needs deciding');
+  // A split of a split, then undo the first: both go back.
+  const sp2 = M.splitGroup(m, d, sp.id, [b!.id], 'Icon button, small')!;
+  assert.ok(sp2 && M.groupsOf(m, d).find((x) => x.id === sp.id)!.variants.length === 1);
+  assert.ok(M.undoSplit(m, sp.id));
+  assert.equal(M.groupsOf(m, d).find((x) => x.id === g.id)!.variants.length, g.variants.length, 'variants back in their group');
+  assert.ok(!M.groupsOf(m, d).some((x) => x.id === sp.id || x.id === sp2.id), 'splits made from it go too');
+  // Built as its own component, with its own token.
+  const again = M.splitGroup(m, d, g.id, [a!.id], 'Icon button')!;
+  for (const x of M.unreviewed(m, d)) M.reviewGroup(m, x.id, 'confirmed');
+  assert.ok(M.lockCapture(m, d, 'Ana'));
+  assert.equal(M.splitGroup(m, d, g.id, [b!.id], 'Late'), null, 'locked: no more splits');
+  assert.ok(!M.undoSplit(m, again.id), 'locked: splits stay');
+  const cs = M.components(m, d);
+  const c = cs.find((x) => x.id === again.id)!;
+  assert.equal(c.name, 'Icon button');
+  assert.equal(c.splitFrom, g.id);
+  assert.equal(c.role, g.role, 'keeps its role, so previews and checks still apply');
+  const t = tokens(m, d);
+  assert.deepEqual(tokenErrors(tokenChecks(t, m.brands.map((b) => b.id))), [], 'tokens still pass');
+  assert.ok(walk(t).some((x) => x.path.join('/') === `component/${c.kind}/${again.id}/radius`), 'its own component token, not its parent’s');
+  assert.match(M.rationalizationReport('Acme', m, d), /Icon button: split from/);
 });
 
 test('permission: a real capture needs written permission naming every HCP-gated site', () => {

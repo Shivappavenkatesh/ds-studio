@@ -163,7 +163,7 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
   // ---- component: each points at a role.
   for (const c of components(m, d)) {
     const radius = c.kind === 'button' || c.kind === 'input' || c.kind === 'dropdown' ? 'control' : c.kind === 'isi' || c.kind === 'safety' ? 'none' : 'surface';
-    put(['component', c.kind, c.addedOn ? c.id : c.role, 'radius'], 'dimension', ref('role', 'radius', radius), `Corner radius of the ${c.name}`, 'inferred');
+    put(['component', c.kind, c.addedOn || c.splitFrom ? c.id : c.role, 'radius'], 'dimension', ref('role', 'radius', radius), `Corner radius of the ${c.name}`, 'inferred');
   }
 
   const brands = ts.map((t) => t.brand.id);

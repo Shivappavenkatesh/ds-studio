@@ -65,6 +65,18 @@ test('captures a fixture HCP site: crawl, HCP gate, foundations and pharma compo
     const v = d.variants.find((x) => x.kind === 'button' && x.role === 'filled' && x.shots)!;
     assert.ok(v && img(v.shots!.default), 'the variant carries the pictures of its first photographed instance');
     assert.ok(placesOf(d, v.id).length >= 1, 'every place it was found');
+    const dlg = home.elements.find((e) => e.kind === 'modal')!;
+    assert.ok(dlg, 'a closed dialog with a button that opens it is recorded');
+    assert.equal(dlg.name, 'Dosing details');
+    assert.equal(dlg.styles?.size, 'closed on the page');
+    assert.ok(dlg.opened && img(dlg.shots?.default) && img(dlg.shots?.context), 'photographed open');
+    assert.ok(img(dlg.shots?.mobile) && dlg.states?.includes('mobile'), 'and open at mobile width');
+    const sel = home.elements.find((e) => e.kind === 'dropdown')!;
+    assert.ok(sel.html?.startsWith('select') && img(sel.shots?.open) && sel.shots!.open !== sel.shots!.default, 'native select shown open, as a list');
+    const combo = eff.elements.find((e) => e.kind === 'dropdown')!;
+    assert.ok(combo.html?.includes('combobox') && img(combo.shots?.open), 'custom combobox opened');
+    assert.ok(combo.shots!.open!.length > combo.shots!.default!.length * 1.3, 'the open picture takes in its list');
+    assert.ok(home.elements.filter((e) => e.shots && e.kind !== 'modal').every((e) => e.shots!.context !== dlg.shots!.context), 'the dialog was closed again');
     const keys = new Set(all.filter((e) => e.shots).map(elementKey));
     assert.equal(keys.size, all.filter((e) => e.shots).length, 'one photographed instance per variant');
 
