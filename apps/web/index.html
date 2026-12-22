@@ -148,6 +148,10 @@ th{background:var(--subtle);font:500 12px Inter;color:var(--ink2);border-top:0;w
 .shots .missing{display:grid;place-items:center;min-width:96px;height:44px;padding:0 10px;border:1px dashed var(--line2);border-radius:6px;color:var(--ink3);font-size:12px}
 .shots figcaption{font-size:12px;color:var(--ink3)}
 .kvs{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;font-size:13px;margin:0}
+.mdemo{display:block;width:120px;height:28px;position:relative;border-radius:6px;background:var(--subtle)}
+.mdemo::after{content:"";position:absolute;left:4px;top:4px;width:20px;height:20px;border-radius:4px;background:var(--brand);transition:transform var(--d) var(--e),opacity var(--d) var(--e)}
+tr:hover .mdemo::after{transform:translateX(88px)}
+@media (prefers-reduced-motion:reduce){.mdemo::after{transition:opacity var(--d) linear}tr:hover .mdemo::after{transform:none;opacity:.3}}
 .kvs dt{color:var(--ink3)}.kvs dd{margin:0;overflow-wrap:anywhere}
 .chip{height:28px;padding:0 10px;border-radius:999px;border:1px solid var(--line2);background:var(--surface);font:500 12px Inter;color:var(--ink2);cursor:pointer}
 .chip[aria-pressed=true]{background:var(--brandSoft);border-color:var(--brand);color:var(--brand)}

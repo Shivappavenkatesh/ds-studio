@@ -34,6 +34,12 @@ import {
   typePlan,
   typeSlug,
   typeSteps,
+  AUDIENCES,
+  PATIENT_STACK,
+  PATIENT_TYPE,
+  audienceStep,
+  type Audience,
+  type LayoutId,
   type MvpState,
   type Origin,
 } from './mvp.ts';
@@ -47,6 +53,8 @@ export interface TokenMeta {
   origin: Origin;
   /** Mode axis → mode id → value. Every mode of the axis must have one. */
   modes?: Record<string, Record<string, Value>>;
+  /** Transitions: what happens instead when the user asks for reduced motion. */
+  reducedMotion?: string;
 }
 export interface Token {
   $type: string;
@@ -71,11 +79,11 @@ export const cssNameOf = (path: string[]) => `--ds-${path.slice(1).join('-')}`;
 /** Builds the token tree. Paths are arrays so a name can never be split or joined by accident. */
 function tree() {
   const root: Group = {};
-  const put = (path: (string | number)[], type: string, value: Value, description: string, origin: Origin, modes?: TokenMeta['modes']) => {
+  const put = (path: (string | number)[], type: string, value: Value, description: string, origin: Origin, modes?: TokenMeta['modes'], extra?: Pick<TokenMeta, 'reducedMotion'>) => {
     const keys = path.map(String);
     let g = root;
     for (const k of keys.slice(0, -1)) g = (g[k] ??= {}) as Group;
-    const tok: Token = { $type: type, $value: value, $description: description, $extensions: { [EXT]: { cssName: cssNameOf(keys), origin, ...(modes ? { modes } : {}) } } };
+    const tok: Token = { $type: type, $value: value, $description: description, $extensions: { [EXT]: { cssName: cssNameOf(keys), origin, ...(modes ? { modes } : {}), ...extra } } };
     g[keys[keys.length - 1] as string] = tok;
   };
   return { root, put };
@@ -111,7 +119,7 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
     put(['base', 'shadow', e.level], 'shadow', [e.layers.key, e.layers.ambient].map((l) => ({ color: colorValue('#000000', l.opacity), offsetX: px(l.x), offsetY: px(l.y), blur: px(l.blur), spread: px(l.spread) })), `${e.name}: ${e.use}`, 'default');
   }
   for (const e of EASING) put(['base', 'easing', e.name], 'cubicBezier', e.curve, e.use, 'default');
-  for (const p of MOTION_PRESETS) put(['base', 'transition', p.name], 'transition', { duration: ref('base', 'duration', p.duration), delay: ms(0), timingFunction: ref('base', 'easing', p.easing) }, `${p.use}. Moves: ${p.moves}. Reduced motion: ${p.reduced}`, 'default');
+  for (const p of MOTION_PRESETS) put(['base', 'transition', p.name], 'transition', { duration: ref('base', 'duration', p.duration), delay: ms(0), timingFunction: ref('base', 'easing', p.easing) }, `${p.use}. Moves: ${p.moves}. Reduced motion: ${p.reduced}`, 'default', undefined, { reducedMotion: p.reduced });
   for (const x of ICON_SIZES) put(['base', 'icon-size', x.name], 'dimension', px(x.px), x.use, 'default');
   for (const r of IMAGE_RATIOS) put(['base', 'aspect-ratio', r.name], 'number', Math.round((r.w / r.h) * 10000) / 10000, `${ratioLabel(r)} (CSS aspect-ratio: ${ratioCss(r)}). ${r.use}`, 'default');
 
@@ -138,14 +146,21 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
   put(['role', 'radius', 'surface'], 'dimension', px(8), 'Corner radius of cards, dialogs and panels', 'default');
   put(['role', 'radius', 'none'], 'dimension', px(0), 'Square corners: regulated components (ISI, boxed warning)', 'default');
   // Layout modes.
+  // Audience modes: for a token that also changes by layout, each audience holds its value per layout.
+  const perAudience = (f: (a: Audience) => Value) => ({ audience: Object.fromEntries(AUDIENCES.map((a) => [a.id, f(a.id)])) });
   for (const t of scale) {
     const desk = t.by.desktop;
-    put(['role', 'font', 'size', typeSlug(t.token)], 'dimension', px(desk[0]), `Font size of ${t.token} text`, 'default', perLayout((l) => px(t.by[l.id][0])));
-    put(['role', 'font', 'line-height', typeSlug(t.token)], 'dimension', px(desk[1]), `Line height of ${t.token} text`, 'default', perLayout((l) => px(t.by[l.id][1])));
+    const up = PATIENT_TYPE[t.token] ? scale.find((x) => x.token === PATIENT_TYPE[t.token]) : undefined;
+    const at = (a: Audience) => (a === 'patient' && up ? up : t);
+    const forAudience = (i: 0 | 1) => (up ? perAudience((a) => perLayout((l) => px(at(a).by[l.id][i]))) : {});
+    put(['role', 'font', 'size', typeSlug(t.token)], 'dimension', px(desk[0]), `Font size of ${t.token} text${up ? `; for patients, the ${up.token} size` : ''}`, 'default', { ...perLayout((l) => px(t.by[l.id][0])), ...forAudience(0) });
+    put(['role', 'font', 'line-height', typeSlug(t.token)], 'dimension', px(desk[1]), `Line height of ${t.token} text${up ? `; for patients, the ${up.token} line height` : ''}`, 'default', { ...perLayout((l) => px(t.by[l.id][1])), ...forAudience(1) });
   }
   put(['role', 'font', 'family', 'text'], 'fontFamily', ref('base', 'font', 'family', 'base'), 'Typeface for text: email falls back to Arial, which every client has', tp.headingOrigin, perLayout((l) => (l.id === 'email' ? ['Arial', 'Helvetica', 'sans-serif'] : ref('base', 'font', 'family', 'base'))));
   for (const r of SPACE_ROLES) {
-    put(['role', 'space', r.group, r.size], 'dimension', ref('base', 'space', spaceStepFor('desktop', r.steps)), r.use, 'default', perLayout((l) => ref('base', 'space', spaceStepFor(l.id, r.steps))));
+    const roomier = r.group === 'stack' && PATIENT_STACK.includes(r.size);
+    const step = (a: Audience, l: LayoutId) => audienceStep(a, r.group, r.size, spaceStepFor(l, r.steps));
+    put(['role', 'space', r.group, r.size], 'dimension', ref('base', 'space', spaceStepFor('desktop', r.steps)), `${r.use}${roomier ? '; one step more for patients' : ''}`, 'default', { ...perLayout((l) => ref('base', 'space', spaceStepFor(l.id, r.steps))), ...(roomier ? perAudience((a) => perLayout((l) => ref('base', 'space', step(a, l.id)))) : {}) });
   }
   const lay = (name: string, type: string, purpose: string, f: (l: (typeof layouts)[number]) => Value) => {
     const first = layouts[0];
@@ -169,7 +184,7 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
   const brands = ts.map((t) => t.brand.id);
   return {
     $description: `DS Studio tokens, Design Tokens Community Group format ${DTCG_VERSION}. Levels: base, role, component.`,
-    $extensions: { [EXT]: { format: DTCG_VERSION, channels: channelsOf(m), levels: ['base', 'role', 'component'], modes: { layout: layouts.map((l) => l.id), brand: brands } } },
+    $extensions: { [EXT]: { format: DTCG_VERSION, channels: channelsOf(m), levels: ['base', 'role', 'component'], modes: { layout: layouts.map((l) => l.id), brand: brands, audience: AUDIENCES.map((a) => a.id) } } },
     ...root,
   };
 }

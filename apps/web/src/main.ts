@@ -8,6 +8,7 @@ import * as S from './mvpScreens.ts';
 import * as U from './upliftScreens.ts';
 import { SAMPLE_SCAN, UP_STEPS, canOpen as upCanOpen, planCounts, progress, stepDone as upStepDone, upliftResume } from './uplift.ts';
 import { emailSite, normHex, parseImport } from './discovery.ts';
+import { FOUNDATIONS, applyFix, foundationCheck } from './foundations.ts';
 import { acceptEdit, mergeIncoming, openEdits, rejectEdit, type Incoming } from './figmaEdits.ts';
 import { figmaLibrary } from './figma.ts';
 import {
@@ -50,6 +51,7 @@ import {
   type Channel,
   type FigmaSend,
   type MvpRoute,
+  type MvpState,
 } from './mvp.ts';
 import { tokens } from './tokensExport.ts';
 import { recordEvidence } from './evidence.ts';
@@ -181,6 +183,11 @@ function view(p: Project, route: Route): S.View {
     case 'color': return S.color(p);
     case 'type': return S.typography(p);
     case 'space': return S.spacing(p);
+    case 'layout': return S.layoutPage(p);
+    case 'shape': return S.shapePage(p);
+    case 'elevation': return S.elevationPage(p);
+    case 'motion': return S.motionPage(p);
+    case 'icons': return S.iconsPage(p);
     case 'components': return S.componentsList(p);
     case 'component': return S.componentDetail(p, ui.comp ?? '');
     case 'brands': return S.brands(p);
@@ -209,6 +216,30 @@ function render(): void {
   const body = `<div class="body ${v.sub ? 'sub' : ''} ${v.panel ? '' : 'wide'}">${v.sub ? `<nav class="subnav" aria-label="Section">${v.sub}</nav>` : ''}<main class="canvas">${v.main}</main>${v.panel ? `<aside class="panel">${v.panel}</aside>` : ''}</div>`;
   root.innerHTML = `<div class="app">${sidebar(!p)}<div class="mainc">${topbar(p, route)}${mobilenav(p, route)}${p ? projectHeader(p, route) : ''}${body}</div></div>${ui.drawer && p ? (isUplift(p) ? U.activity(p) : S.activity(p)) : ''}`;
   save(state);
+  if (p && isMvp(p) && route === 'layout') check320(p.mvp);
+}
+/** Foundation review items among `ids` whose must-pass check fails: they can't be sent or approved. */
+function failingFoundations(m: MvpState, ids: string[]): string[] {
+  const d = m.discovery;
+  const fs = FOUNDATIONS.filter((f) => ids.includes(f.item));
+  if (!d || !fs.length) return [];
+  const t = tokens(m, d);
+  return fs.filter((f) => foundationCheck(m, d, f.id, t).state === 'fail').map((f) => f.item);
+}
+/**
+ * The Layout foundation's must-pass check: every component drawn in a 320px frame, measured in the browser. The
+ * result is kept with the project; the page re-renders only when it changes.
+ */
+function check320(m: MvpState): void {
+  requestAnimationFrame(() => {
+    const frames = [...document.querySelectorAll<HTMLElement>('[data-w320]')];
+    if (!frames.length) return;
+    const failures = frames.filter((f) => [f, ...f.querySelectorAll<HTMLElement>('*')].some((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).overflowX !== 'auto' && getComputedStyle(x).overflowX !== 'scroll')).map((f) => f.dataset.w320 ?? '');
+    const prev = m.checks?.w320;
+    const same = prev && prev.total === frames.length && prev.failures.join('|') === failures.join('|');
+    m.checks = { ...m.checks, w320: { at: same ? prev.at : new Date().toISOString(), total: frames.length, failures } };
+    if (!same) render();
+  });
 }
 
 // ---------------------------------------------------------------- toast, copy, download
@@ -858,8 +889,21 @@ root.addEventListener('click', (e) => {
     case 'open-comp':
       ui.comp = arg;
       return go('component', p);
+    case 'f-fix':
+    case 'f-fix-input': {
+      const [item, key, last] = arg.split('|') as [string, string, string];
+      const value = t.dataset.action === 'f-fix' ? last : ((document.getElementById(last) as HTMLInputElement | null)?.value ?? '');
+      const err = applyFix(m, item, key, value);
+      if (err) return toast(err);
+      log(m, `Changed ${key.replace(/^var:|@Value$/g, '')} to ${value.trim().toUpperCase()} to pass the ${items(m).find((i) => i.id === item)?.name ?? item} check`);
+      touched();
+      toast('Changed: the check runs again with the new value');
+      return render();
+    }
     case 'send': {
-      const ids = arg.split(',').filter(Boolean);
+      const failing = failingFoundations(m, arg.split(','));
+      const ids = arg.split(',').filter((id) => id && !failing.includes(id));
+      if (failing.length) toast(`${failing.map((id) => items(m).find((i) => i.id === id)?.name ?? id).join(', ')} ${failing.length === 1 ? 'fails its' : 'fail their'} must-pass check: fix it before sending it for approval`);
       const k = sendForReview(m, ids);
       if (k) {
         log(m, `Sent ${k} item${k === 1 ? '' : 's'} for review`);
@@ -878,6 +922,7 @@ root.addEventListener('click', (e) => {
         document.getElementById(`cm-${id}`)?.focus();
         return;
       }
+      if (v === 'ok' && failingFoundations(m, [id]).length) return toast(`${it?.name ?? id} fails its must-pass check: it can’t be approved until it passes`);
       decide(m, id, v === 'ok', it?.reviewer?.name ?? 'Reviewer', text || undefined);
       log(m, `${it?.reviewer?.name ?? 'Reviewer'} ${v === 'ok' ? 'approved' : 'requested changes to'} ${it?.name ?? id}`);
       touched();

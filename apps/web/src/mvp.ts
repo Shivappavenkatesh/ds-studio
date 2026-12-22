@@ -18,8 +18,8 @@ export const STEPS: { id: Step; label: string }[] = [
   { id: 'pilot', label: 'Pilot' },
   { id: 'deliver', label: 'Deliver' },
 ];
-export type MvpRoute = 'overview' | 'intake' | 'discover' | 'consolidate' | 'system' | 'color' | 'type' | 'space' | 'components' | 'component' | 'brands' | 'approve' | 'pilot' | 'deliver';
-export const MVP_ROUTES: MvpRoute[] = ['overview', 'intake', 'discover', 'consolidate', 'system', 'color', 'type', 'space', 'components', 'component', 'brands', 'approve', 'pilot', 'deliver'];
+export type MvpRoute = 'overview' | 'intake' | 'discover' | 'consolidate' | 'system' | 'color' | 'type' | 'space' | 'layout' | 'shape' | 'elevation' | 'motion' | 'icons' | 'components' | 'component' | 'brands' | 'approve' | 'pilot' | 'deliver';
+export const MVP_ROUTES: MvpRoute[] = ['overview', 'intake', 'discover', 'consolidate', 'system', 'color', 'type', 'space', 'layout', 'shape', 'elevation', 'motion', 'icons', 'components', 'component', 'brands', 'approve', 'pilot', 'deliver'];
 export const ROUTE_STEP: Record<MvpRoute, Step | null> = {
   overview: null,
   intake: 'intake',
@@ -29,6 +29,11 @@ export const ROUTE_STEP: Record<MvpRoute, Step | null> = {
   color: 'foundations',
   type: 'foundations',
   space: 'foundations',
+  layout: 'foundations',
+  shape: 'foundations',
+  elevation: 'foundations',
+  motion: 'foundations',
+  icons: 'foundations',
   components: 'components',
   component: 'components',
   brands: 'brands',
@@ -219,8 +224,14 @@ export interface EvidenceInput {
   research?: string;
 }
 
+/** Checks that run in the browser and are kept with the project. */
+export interface BrowserChecks {
+  /** Every component preview drawn in a 320px frame: which spilled over. */
+  w320?: { at: string; total: number; failures: string[] };
+}
 export interface MvpState {
   industry: string;
+  checks?: BrowserChecks;
   /** Missing in projects saved before channels existed: web only. */
   channels?: Channel[];
   emails?: EmailSource[];
@@ -667,6 +678,19 @@ export const TYPE_STEPS: { token: string; px: number; lh: number; weight: 'Semi 
   { token: 'small', px: 12, lh: 18, weight: 'Regular', by: { desktop: [12, 18], tablet: [12, 18], mobile: [13, 18], email: [14, 20] } },
   { token: 'legal', px: 11, lh: 16, weight: 'Regular', by: { desktop: [11, 16], tablet: [11, 16], mobile: [12, 16], email: [13, 18] } },
 ];
+// ---------------------------------------------------------------- audience
+/** Audience is a mode, like brand and layout: the same token names, a value for each reader. */
+export type Audience = 'hcp' | 'patient';
+export const AUDIENCES: { id: Audience; label: string; note: string }[] = [
+  { id: 'hcp', label: 'HCP', note: 'Healthcare professionals: dense data, tables and references at the standard sizes.' },
+  { id: 'patient', label: 'Patient', note: 'Patients and caregivers: body and small text one step larger, more room between blocks. Legal text is locked and does not change.' },
+];
+/** For patients, body and small text take the next step up the same scale, so every size stays on the scale. */
+export const PATIENT_TYPE: Record<string, string> = { body: 'body.large', small: 'body' };
+/** For patients, stacks between blocks take one step more space, on the same scale. */
+export const PATIENT_STACK = ['md', 'lg', 'xl'];
+export const audienceStep = (aud: Audience, group: string, size: string, step: number) => (aud === 'patient' && group === 'stack' && PATIENT_STACK.includes(size) ? Math.min(step + 1, SPACE_STEPS.length) : step);
+
 /** Email clients: web fonts fall back, and iOS Mail enlarges text under 13px. */
 export const EMAIL_RULES = [
   'Max width 600px; two columns stack to one on phones.',
@@ -914,7 +938,12 @@ export interface Item {
 export const FOUNDATION_ITEMS: { id: string; name: string; route: MvpRoute }[] = [
   { id: 'f-color', name: 'Color', route: 'color' },
   { id: 'f-type', name: 'Typography', route: 'type' },
-  { id: 'f-space', name: 'Spacing, grid + motion', route: 'space' },
+  { id: 'f-space', name: 'Spacing', route: 'space' },
+  { id: 'f-layout', name: 'Layout', route: 'layout' },
+  { id: 'f-shape', name: 'Shape', route: 'shape' },
+  { id: 'f-elevation', name: 'Elevation', route: 'elevation' },
+  { id: 'f-motion', name: 'Motion', route: 'motion' },
+  { id: 'f-icons', name: 'Icons and content', route: 'icons' },
 ];
 function reviewerFor(m: MvpState, keys: string[]): Reviewer | undefined {
   for (const k of keys) {

@@ -14,6 +14,9 @@ import type { FigmaEdit, Origin } from './mvp.ts';
 import { tokens, countTokens, tokenChecks, tokenErrors } from './tokensExport.ts';
 import { preview } from './preview.ts';
 import { capturedCard } from './captured.ts';
+import { ACCEPT_TARGET, FOUNDATIONS, acceptance, foundationCheck, foundationOf, phase2Gate, type FoundationCheck, type FoundationId } from './foundations.ts';
+import { walk, type Token } from './tokensExport.ts';
+import { AUDIENCES, PATIENT_STACK, PATIENT_TYPE, SPACE_ROLES, audienceStep, spaceStepFor, typeSteps, BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, boxShadow, containerWidth, cubicBezier } from './mvp.ts';
 export { preview };
 import { CLIENT_PAGES, LIFECYCLE_HELP, LIFECYCLE_LABEL, NOT_RUN, evidenceOf, lifecycle, looks, precedentSources, userTested, type Evidence, type Lifecycle, type Look } from './evidence.ts';
 import {
@@ -491,8 +494,113 @@ export function consolidate(p: MP): View {
 // ---------------------------------------------------------------- define: shared
 export function foundationsNav(route: MvpRoute, p: MP): string {
   const m = p.mvp;
-  const link = (r: MvpRoute, label: string, ic: string, item?: string) => `<button type="button" class="nav ${route === r ? 'on' : ''}" data-route="${r}">${icon(ic, 16)}<span>${esc(label)}</span>${item ? `<span>${statusBadge(statusOf(m, item))}</span>` : ''}</button>`;
-  return `<span class="ov">FOUNDATIONS</span>${link('system', 'Overview', 'layers')}${link('color', 'Color', 'droplet', 'f-color')}${link('type', 'Typography', 'type', 'f-type')}${link('space', 'Spacing, grid + motion', 'grid', 'f-space')}`;
+  const link = (r: MvpRoute, label: string, ic: string, item?: string) => `<button type="button" class="nav ${route === r ? 'on' : ''}" data-route="${r}" style="align-items:flex-start">${icon(ic, 16)}<span style="display:grid;gap:4px;justify-items:start;min-width:0">${esc(label)}${item ? statusBadge(statusOf(m, item)) : ''}</span></button>`;
+  return `<span class="ov">FOUNDATIONS</span>${link('system', 'Overview', 'layers')}${FOUNDATIONS.map((f) => link(f.route, f.name, FOUNDATION_ICON[f.id], f.item)).join('')}`;
+}
+const FOUNDATION_ICON: Record<FoundationId, string> = { color: 'droplet', type: 'type', space: 'grid', layout: 'monitor', shape: 'frame', elevation: 'layers', motion: 'play', icons: 'image' };
+const CHECK_BADGE: Record<FoundationCheck['state'], string> = { pass: badge('ok', 'Passes'), fail: badge('bad', 'Fails'), 'not-run': badge('neutral', 'Not run') };
+/** The foundation's must-pass rule, the result of really checking it, and its usage rules. */
+function mustPassCard(p: MP, id: FoundationId): string {
+  const m = p.mvp;
+  const d = m.discovery as Discovery;
+  const f = foundationOf(id);
+  const c = foundationCheck(m, d, id, tokens(m, d));
+  const mark = (ok: boolean | null) => (ok === true ? `<span class="ok">${icon('check', 14)}</span>` : ok === false ? `<span class="bad">${icon('x', 14)}</span>` : `<span class="faint">–</span>`);
+  const rows = [...c.rows].sort((a, b) => Number(a.ok !== false) - Number(b.ok !== false));
+  const shown = c.state === 'fail' ? rows.filter((r) => r.ok === false) : rows;
+  return `<div class="card" style="display:grid;gap:10px;${c.state === 'fail' ? 'border-color:var(--bad)' : ''}"><div class="hrow">${title('Must pass')}${CHECK_BADGE[c.state]}</div>
+    <p style="margin:0">${esc(f.mustPass)}</p>
+    <div style="display:grid;gap:6px">${shown.slice(0, 12).map((r, i) => `<div style="display:flex;gap:8px;align-items:flex-start">${mark(r.ok)}<span style="font-size:13px;display:grid;gap:6px;flex:1"><span><span>${esc(r.label)}</span> <span class="faint">${esc(r.detail)}</span></span>${r.fix ? fixRow(f.item, r.fix, `fx-${id}-${i}`) : ''}</span></div>`).join('')}${shown.length > 12 ? `<span class="faint" style="font-size:12px">and ${shown.length - 12} more</span>` : ''}</div>
+    ${c.state === 'fail' && rows.length > shown.length ? `<span class="faint" style="font-size:12px">${rows.length - shown.length} other checks pass.</span>` : ''}${c.state === 'not-run' ? `<span class="faint" style="font-size:12px">${esc(c.summary)}.</span>` : ''}
+    <div style="border-top:1px solid var(--line);padding-top:10px;display:grid;gap:6px">${title('Usage rules')}${f.rules.map((r) => `<div style="display:flex;gap:8px;align-items:flex-start"><span class="faint" style="flex:none">•</span><span class="muted" style="font-size:13px">${esc(r)}</span></div>`).join('')}</div></div>`;
+}
+/** Change the value that makes a row fail: take the suggestion, or type another. It becomes an accepted edit. */
+function fixRow(item: string, f: NonNullable<FoundationCheck['rows'][number]['fix']>, inputId: string): string {
+  return `<span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;border-radius:8px;background:var(--subtle)">
+    <span class="faint" style="font-size:12px">${esc(f.what)}</span>${swatch(f.current, 14, 3)}<code>${esc(f.current)}</code>
+    ${f.suggest ? `${btn('sec', `Use ${f.suggest}`, { 'data-action': 'f-fix', 'data-arg': `${item}|${f.key}|${f.suggest}`, title: f.suggestNote ?? '' })}<span class="faint" style="font-size:12px">${esc(f.suggestNote ?? '')}</span>` : ''}
+    <span style="display:inline-flex;gap:6px;align-items:center"><input type="text" id="${esc(inputId)}" value="${esc(f.suggest ?? f.current)}" aria-label="New value for ${esc(f.what)}" style="height:30px;width:96px;border:1px solid var(--line2);border-radius:6px;padding:0 8px;background:var(--surface);font:13px/1 ui-monospace,monospace">${btn('ghost', 'Apply', { 'data-action': 'f-fix-input', 'data-arg': `${item}|${f.key}|${inputId}` })}</span></span>`;
+}
+/** A token value as a person reads it. */
+function tokenValue(v: unknown): string {
+  if (typeof v === 'string') return v.startsWith('{') ? `<code class="faint">${esc(v.slice(1, -1))}</code>` : esc(v);
+  if (typeof v === 'number') return String(v);
+  if (Array.isArray(v)) return `<code>${esc(v.join(', '))}</code>`;
+  const o = v as Record<string, unknown>;
+  if (o && typeof o.hex === 'string') return `<span style="display:inline-flex;gap:6px;align-items:center">${swatch(o.hex, 14, 3)}<code>${esc(o.hex)}</code></span>`;
+  if (o && 'value' in o && 'unit' in o) return `<code>${esc(`${o.value}${o.unit}`)}</code>`;
+  if (o && 'duration' in o) return `<code>${esc([o.duration, o.timingFunction].map((x) => String(x).replace(/[{}]/g, '')).join(' · '))}</code>`;
+  if (Array.isArray(o)) return `${o.length} layers`;
+  return '<span class="faint">shadow</span>';
+}
+/** The foundation's tokens, with their value in the first two brands where a brand changes them. */
+function tokensCard(p: MP, id: FoundationId): string {
+  const m = p.mvp;
+  const d = m.discovery as Discovery;
+  const f = foundationOf(id);
+  const all = walk(tokens(m, d)).filter((x) => f.tokens.some((pre) => x.path.join('/').startsWith(pre)));
+  if (!all.length) return '';
+  const two = m.brands.slice(0, 2);
+  const byBrand = (tk: Token) => (tk.$extensions['com.ds-studio'].modes?.brand ?? null) as Record<string, unknown> | null;
+  const branded = all.some((x) => byBrand(x.token));
+  const edited = acceptance(m, d).paths;
+  // Edited values first: they are what the designer changed.
+  const shown = [...all].sort((a, b) => Number(edited.has(b.path.join('.'))) - Number(edited.has(a.path.join('.')))).slice(0, 40);
+  const nEdited = all.filter((x) => edited.has(x.path.join('.'))).length;
+  const row = (x: (typeof all)[number]) => {
+    const bb = byBrand(x.token);
+    const cells = branded ? two.map((b) => `<td>${tokenValue(bb ? bb[b.id] : x.token.$value)}</td>`).join('') : `<td>${tokenValue(x.token.$value)}</td>`;
+    return `<tr><td><code>${esc(x.path.join('.'))}</code>${edited.has(x.path.join('.')) ? ` ${badge('warn', 'Edited')}` : ''}</td>${cells}<td>${originBadge(x.token.$extensions['com.ds-studio'].origin)}</td><td class="faint" style="font-size:12px;max-width:320px">${esc(x.token.$description)}</td></tr>`;
+  };
+  return `<div class="card pad0"><div style="padding:16px 18px 0"><div class="hrow">${title('Tokens')}<span class="faint">${n(all.length, 'token')}${nEdited ? ` · ${nEdited} edited` : ' · none edited'}</span></div><p class="faint" style="margin:4px 0 0">${branded ? `Values in ${esc(two.map((b) => b.name).join(' and '))}; a brand changes only the tokens shown with two values.` : 'The same in every brand.'}</p></div>
+    <div class="scroll"><table><thead><tr><th>Token</th>${branded ? two.map((b) => `<th>${esc(b.name)}</th>`).join('') : '<th>Value</th>'}<th>Origin</th><th>Purpose</th></tr></thead><tbody>${shown.map(row).join('')}</tbody></table></div>${all.length > shown.length ? `<div class="faint" style="padding:0 18px 14px">and ${all.length - shown.length} more in tokens.json</div>` : '<div style="height:8px"></div>'}</div>`;
+}
+/** What changes between the HCP and patient audiences in this foundation: the same token names, a value for each. */
+function audienceCard(p: MP, id: 'type' | 'space'): string {
+  const m = p.mvp;
+  const ls = layoutsOf(m).filter((l) => l.id === 'desktop' || l.id === 'mobile');
+  const head = `<tr><th>Token</th>${AUDIENCES.map((a) => ls.map((l) => `<th>${esc(a.label)} · ${esc(l.label)}</th>`).join('')).join('')}</tr>`;
+  let rows = '';
+  if (id === 'type') {
+    const scale = typeSteps(m.edits);
+    rows = Object.keys(PATIENT_TYPE).map((tk) => {
+      const t = scale.find((x) => x.token === tk);
+      const up = scale.find((x) => x.token === PATIENT_TYPE[tk]);
+      if (!t || !up) return '';
+      return `<tr><td><code>${esc(tk)}</code></td>${AUDIENCES.map((a) => ls.map((l) => { const v = (a.id === 'patient' ? up : t).by[l.id]; return `<td>${v[0]}/${v[1]}${a.id === 'patient' ? ` <span class="faint" style="font-size:12px">(${esc(up.token)})</span>` : ''}</td>`; }).join('')).join('')}</tr>`;
+    }).join('');
+  } else {
+    const steps = spacePlan(m.discovery as Discovery, m.edits).steps;
+    rows = SPACE_ROLES.filter((r) => r.group === 'stack' && PATIENT_STACK.includes(r.size)).map((r) => `<tr><td><code>stack.${esc(r.size)}</code></td>${AUDIENCES.map((a) => ls.map((l) => `<td>${steps[audienceStep(a.id, r.group, r.size, spaceStepFor(l.id, r.steps)) - 1]?.px ?? '–'}px</td>`).join('')).join('')}</tr>`).join('');
+  }
+  return `<div class="card pad0"><div style="padding:16px 18px 0">${title('Audience: HCP and patient')}<p class="faint" style="margin:4px 0 0">A mode, like brand and layout: the same token names, a value for each reader. ${esc(AUDIENCES.find((a) => a.id === 'patient')?.note ?? '')}</p></div>
+    <div class="scroll"><table><thead>${head}</thead><tbody>${rows}</tbody></table></div><div style="height:8px"></div></div>`;
+}
+/** Phase 2's gate, measured: what has to be true before the foundations are done. */
+function gateCard(p: MP): string {
+  const m = p.mvp;
+  const d = m.discovery as Discovery;
+  const rows = phase2Gate(m, d);
+  const a = acceptance(m, d);
+  const ok = rows.every((r) => r.ok);
+  return `<div class="card" style="display:grid;gap:10px"><div class="hrow">${title('Foundations gate')}${ok ? badge('ok', 'Passed') : badge('warn', `${rows.filter((r) => !r.ok).length} to go`)}</div>
+    ${rows.map((r) => `<div style="display:flex;gap:8px;align-items:flex-start">${r.ok ? `<span class="ok">${icon('check', 14)}</span>` : `<span class="faint">${icon('alert', 14)}</span>`}<span style="font-size:13px">${esc(r.label)} <span class="faint">${esc(r.detail)}</span></span></div>`).join('')}
+    <div style="display:grid;gap:4px"><span style="height:8px;border-radius:4px;background:var(--subtle);position:relative;overflow:hidden"><span style="position:absolute;inset:0 auto 0 0;width:${Math.floor(a.rate * 100)}%;background:${a.rate >= ACCEPT_TARGET ? 'var(--ok)' : 'var(--warn)'}"></span><span style="position:absolute;top:0;bottom:0;left:${ACCEPT_TARGET * 100}%;width:2px;background:var(--ink)"></span></span><span class="faint" style="font-size:12px">Values accepted without edits, by foundation: ${FOUNDATIONS.map((f) => `${f.name} ${a.by[f.id].total - a.by[f.id].edited}/${a.by[f.id].total}`).join(' · ')}</span></div></div>`;
+}
+const nextFoundation = (id: FoundationId): { route: MvpRoute; label: string } => {
+  const i = FOUNDATIONS.findIndex((f) => f.id === id);
+  const nx = FOUNDATIONS[i + 1];
+  return nx ? { route: nx.route, label: nx.name } : { route: 'components', label: 'Components' };
+};
+/** A foundation page: its specimen, the must-pass check, and its tokens. */
+function foundationPage(p: MP, id: FoundationId, lead: string, body: string, panel = ''): View {
+  const f = foundationOf(id);
+  return {
+    sub: foundationsNav(f.route, p),
+    main: `${fItem(p, f.item)}${figmaEditsCard(p, (e) => e.item === f.item, f.item)}<div><h2 class="t">${esc(f.name)}</h2><p class="lead">${lead}</p><p class="faint" style="margin:4px 0 0">${esc(f.includes)}.</p></div>
+    ${mustPassCard(p, id)}${body}${tokensCard(p, id)}`,
+    panel: `${panel}${sendPanel(p, [f.item], 'Mark ready', nextFoundation(id))}`,
+  };
 }
 function sendPanel(p: MP, ids: string[], label: string, next: { route: MvpRoute; label: string }): string {
   const m = p.mvp;
@@ -547,10 +655,15 @@ export function system(p: MP): View {
   return {
     sub: foundationsNav('system', p),
     main: `<div><h2 class="t">Proposed system</h2><p class="lead">One Enterprise Core with brand themes on top, built from what ${esc(p.client)} already uses.${m.inspiration.length ? ` Structure follows ${esc(m.inspiration.join(', '))}.` : ''}</p></div>
-    <div class="g3">${tile('color', 'f-color', 'droplet', 'Color', `${cp.found} colors`, `${cp.ramps.length} ramps`)}${tile('type', 'f-type', 'type', 'Typography', `${tp.found} sizes`, `${tp.steps.length}-step scale`)}${tile('space', 'f-space', 'grid', 'Spacing, grid + motion', `${sp.found.length} spacings`, `${sp.steps.length} steps`)}</div>
+    <div class="g4">${FOUNDATIONS.map((f) => {
+      const c = foundationCheck(m, d, f.id, t);
+      const sub = f.id === 'color' ? `${cp.found} colors → ${cp.ramps.length} ramps` : f.id === 'type' ? `${tp.found} sizes → ${tp.steps.length}-step scale` : f.id === 'space' ? `${sp.found.length} spacings → ${sp.steps.length} steps` : f.includes;
+      return `<button type="button" class="card opt" data-route="${f.route}" style="flex-direction:column;gap:8px;align-items:flex-start"><span class="hrow" style="width:100%">${iconBox(FOUNDATION_ICON[f.id], 32)}${statusBadge(statusOf(m, f.item))}</span><b>${esc(f.name)}</b><span class="muted" style="font-size:13px">${esc(sub)}</span><span>${CHECK_BADGE[c.state]}</span></button>`;
+    }).join('')}</div>
+    ${gateCard(p)}
     <div class="g2"><button type="button" class="card opt" data-route="components" style="flex-direction:column;gap:8px">${iconBox('box', 32)}<b>Components</b><span class="muted">${cs.filter((c) => c.layer === 'core').length} core · ${cs.filter((c) => c.layer === 'pharma').length} pharma</span></button>
       <button type="button" class="card opt" data-route="brands" style="flex-direction:column;gap:8px">${iconBox('layers', 32)}<b>Brand themes</b><span class="muted">${n(m.brands.length, 'brand')} on one core</span></button></div>
-    <div class="card" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">${iconBox('monitor', 40)}<span style="flex:1"><b>Channels</b><br><span class="faint">${esc(channelLine(m))} · ${layoutsOf(m).length} layouts, each a mode in Figma and a media query in code</span></span>${btn('sec', 'Grid and layouts', { 'data-route': 'space' })}</div>
+    <div class="card" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">${iconBox('monitor', 40)}<span style="flex:1"><b>Channels</b><br><span class="faint">${esc(channelLine(m))} · ${layoutsOf(m).length} layouts, each a mode in Figma and a media query in code</span></span>${btn('sec', 'Grid and layouts', { 'data-route': 'layout' })}</div>
     <div class="card" style="display:grid;gap:8px"><div class="hrow">${title('Tokens')}${errs.length ? badge('bad', `${n(errs.length, 'error')}: build fails`) : badge('ok', `${checks.length} checks passed`)}</div><div class="g3">${stat('Base', String(lvl('base')))}${stat('Role', String(lvl('role')))}${stat('Component', String(lvl('component')))}</div>
       <p class="faint" style="margin:0">Design Tokens Community Group format 2025.10. Components point at role tokens, never base values; brand and layout are modes, never part of a name.</p>
       ${checks.map((c) => `<div class="hrow" style="justify-content:flex-start;gap:8px">${c.errors.length ? `<span class="bad">${icon('alert', 14)}</span>` : `<span class="ok">${icon('check', 14)}</span>`}<span class="muted" style="font-size:13px">${esc(c.label)}${c.errors.length ? `: ${esc(c.errors.slice(0, 3).join('; '))}${c.errors.length > 3 ? '…' : ''}` : ''}</span></div>`).join('')}</div>`,
@@ -569,6 +682,7 @@ export function color(p: MP): View {
   return {
     sub: foundationsNav('color', p),
     main: `${fItem(p, 'f-color')}${figmaEditsCard(p, (e) => e.item === 'f-color', 'f-color')}<div><h2 class="t">Color</h2><p class="lead">${cp.found} colors found → ${cp.ramps.length} ramps. The base color of each ramp is kept exactly at step 600; the other steps are inferred from it.</p></div>
+    ${mustPassCard(p, 'color')}
     ${cp.ramps.map(ramp).join('')}
     ${cp.brandOnly.length ? `<div class="note info">${icon('layers', 16)}<span>${cp.brandOnly.map((b) => esc(b.hex)).join(', ')} belong to product brands: they live in brand themes, not the core.</span></div>` : ''}
     ${cp.removed.length ? `<div class="card" style="display:grid;gap:8px">${title(`Retired · ${cp.removed.length}`)}<p class="faint" style="margin:0">One-off colors used on two pages or fewer. Those pages move to the nearest ramp step.</p><div style="display:flex;gap:6px;flex-wrap:wrap">${cp.removed.map((c) => `<span title="${esc(c.hex)} · ${c.pages} pages" style="display:inline-flex;gap:4px;align-items:center">${swatch(c.hex, 18, 4)}<code class="faint">${esc(c.hex)}</code></span>`).join('')}</div></div>` : ''}`,
@@ -586,27 +700,85 @@ export function typography(p: MP): View {
   return {
     sub: foundationsNav('type', p),
     main: `${fItem(p, 'f-type')}${figmaEditsCard(p, (e) => e.item === 'f-type', 'f-type')}<div><h2 class="t">Typography</h2><p class="lead">${tp.found} sizes found → a ${tp.steps.length}-step scale that steps down on smaller screens${hasEmail(m) ? ' and has its own email sizes' : ''}. Brand themes can change the heading font, never the scale.</p><p class="faint" style="margin:4px 0 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap">Scale ${originBadge(tp.scaleOrigin)} Heading font ${esc(tp.heading)} ${originBadge(tp.headingOrigin)}</p></div>
+    ${mustPassCard(p, 'type')}
+    ${audienceCard(p, 'type')}
     <div class="card pad0"><div class="scroll"><table><thead><tr><th>Token</th>${ls.map((l) => `<th title="${esc(l.note)}">${esc(l.label)}</th>`).join('')}<th>Sample (desktop)</th><th>Replaces</th></tr></thead><tbody>${tp.steps.map((s) => `<tr><td><code>${esc(s.token)}</code>${s.token === 'legal' ? `<br>${badge('info', 'Locked for ISI')}` : ''}</td>${ls.map((l) => `<td style="white-space:nowrap">${s.by[l.id][0]}/${s.by[l.id][1]}</td>`).join('')}<td style="max-width:240px"><span style="display:block;overflow:hidden;text-overflow:ellipsis;font:${s.weight === 'Semi Bold' ? 600 : 400} ${s.px}px/${s.lh}px ${esc(fam)};white-space:nowrap">${s.token === 'legal' ? 'Important Safety Information' : s.px >= 26 ? 'Care, simplified' : 'Talk to your doctor about treatment'}</span></td><td class="faint">${n(s.replaces, 'size')}</td></tr>`).join('')}</tbody></table></div></div>
     ${tp.belowLegal.length ? `<div class="note warn">${icon('alert', 16)}<span>Text at ${tp.belowLegal.map((x) => `${x}px`).join(', ')} was found, smaller than the legal minimum. It moves up to legal 11/16 (12/16 on mobile).</span></div>` : ''}
     ${hasEmail(m) ? `<div class="card" style="display:grid;gap:8px">${title('Email')}<p class="faint" style="margin:0">Email text styles use Arial with the same steps.</p>${EMAIL_RULES.map((r) => `<div style="display:flex;gap:8px;align-items:flex-start"><span style="flex:none;margin-top:2px">${icon('mail', 14)}</span><span class="muted" style="font-size:13px">${esc(r)}</span></div>`).join('')}</div>` : ''}`,
-    panel: `${title('Fonts found')}${tp.fonts.map((f) => kv(f.family, n(f.pages, 'page'))).join('')}${sendPanel(p, ['f-type'], 'Mark ready', { route: 'space', label: 'Spacing, grid + motion' })}`,
+    panel: `${title('Fonts found')}${tp.fonts.map((f) => kv(f.family, n(f.pages, 'page'))).join('')}${sendPanel(p, ['f-type'], 'Mark ready', { route: 'space', label: 'Spacing' })}`,
   };
 }
 
-// ---------------------------------------------------------------- spacing, grid, motion (3.4)
+// ---------------------------------------------------------------- spacing (3.4)
 export function spacing(p: MP): View {
   const m = p.mvp;
   const d = m.discovery as Discovery;
   const sp = spacePlan(d, m.edits);
-  return {
-    sub: foundationsNav('space', p),
-    main: `${fItem(p, 'f-space')}${figmaEditsCard(p, (e) => e.item === 'f-space', 'f-space')}<div><h2 class="t">Spacing, grid + motion</h2><p class="lead">${sp.found.length} spacing values found → ${sp.steps.length} steps on a 4px base.</p><p class="faint" style="margin:4px 0 0;display:flex;gap:8px;align-items:center">Scale, layouts and motion ${originBadge('default')}</p></div>
-    <div class="card" style="display:grid;gap:8px">${title('Spacing')}${sp.steps.map((s) => `<div class="hrow" style="justify-content:flex-start;gap:12px"><code style="width:64px">${esc(s.token)}</code><span style="width:${s.px * 3}px;height:14px;border-radius:3px;background:var(--brand);flex:none"></span><span class="muted">${s.px}px</span><span class="faint" style="margin-left:auto">${n(s.replaces, 'value')}</span></div>`).join('')}</div>
-    <div class="card" style="display:grid;gap:10px">${title('Grid')}<p class="faint" style="margin:0">Found on the sites: ${d.grids.map((g) => `${g.columns} columns (${n(g.pages, 'page')})`).join(', ') || 'no clear grid'}.</p>${layoutsOf(m).map((g) => `<div style="display:grid;gap:4px"><span class="hrow"><b style="font-weight:500">${esc(g.label)}</b><span class="faint">${esc(g.note)} · ${g.gutter} gutter · ${g.margin} margin</span></span><span style="display:grid;grid-template-columns:repeat(${g.columns},1fr);gap:${Math.round(g.gutter / 6)}px;padding:0 ${Math.round((g.margin / g.frame) * 100)}%;max-width:${g.id === 'desktop' ? 100 : g.id === 'tablet' ? 70 : g.id === 'email' ? 52 : 34}%">${Array.from({ length: g.columns }, () => '<i style="height:20px;border-radius:3px;background:var(--brandSoft)"></i>').join('')}</span></div>`).join('')}</div>
+  return foundationPage(p, 'space', `${sp.found.length} spacing values found → ${sp.steps.length} steps on a 4px base. ${originBadge('default')}`,
+    `${audienceCard(p, 'space')}<div class="card" style="display:grid;gap:8px">${title('Scale')}${sp.steps.map((s) => `<div class="hrow" style="justify-content:flex-start;gap:12px"><code style="width:64px">${esc(s.token)}</code><span style="width:${s.px * 3}px;height:14px;border-radius:3px;background:var(--brand);flex:none"></span><span class="muted">${s.px}px</span><span class="faint" style="margin-left:auto">${n(s.replaces, 'value')}</span></div>`).join('')}</div>`);
+}
+
+// ---------------------------------------------------------------- layout
+/** Every component preview in a 320px frame: main.ts measures which spill over and keeps the result. */
+function narrowFrames(p: MP): string {
+  const m = p.mvp;
+  const d = m.discovery as Discovery;
+  const cs = components(m, d).filter((c) => !c.addedOn);
+  return `<div class="card" style="display:grid;gap:10px"><div class="hrow">${title('At 320px')}<span class="faint">${n(cs.length, 'component')}</span></div><p class="faint" style="margin:0">Each component drawn in a 320px frame, the narrowest phone. Any that spill over are flagged above.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:12px">${cs.map((c) => `<figure style="margin:0;display:grid;gap:4px"><div data-w320="${esc(c.name)}" style="width:320px;overflow:hidden;border:1px dashed var(--line2);border-radius:6px;background:#fff">${preview(c, looks(m, d, c)[0]!.look)}</div><figcaption class="faint" style="font-size:12px">${esc(c.name)}</figcaption></figure>`).join('')}</div></div>`;
+}
+export function layoutPage(p: MP): View {
+  const m = p.mvp;
+  const d = m.discovery as Discovery;
+  const ls = layoutsOf(m);
+  return foundationPage(p, 'layout', `${n(ls.length, 'layout')}, from 320px up. Each layout is a mode in Figma and a media query in code. ${originBadge('default')}`,
+    `<div class="card" style="display:grid;gap:10px">${title('Grid')}<p class="faint" style="margin:0">Found on the sites: ${d.grids.map((g) => `${g.columns} columns (${n(g.pages, 'page')})`).join(', ') || 'no clear grid'}.</p>${layoutsOf(m).map((g) => `<div style="display:grid;gap:4px"><span class="hrow"><b style="font-weight:500">${esc(g.label)}</b><span class="faint">${esc(g.note)} · ${g.gutter} gutter · ${g.margin} margin</span></span><span style="display:grid;grid-template-columns:repeat(${g.columns},1fr);gap:${Math.round(g.gutter / 6)}px;padding:0 ${Math.round((g.margin / g.frame) * 100)}%;max-width:${g.id === 'desktop' ? 100 : g.id === 'tablet' ? 70 : g.id === 'email' ? 52 : 34}%">${Array.from({ length: g.columns }, () => '<i style="height:20px;border-radius:3px;background:var(--brandSoft)"></i>').join('')}</span></div>`).join('')}</div>
     <div class="card pad0"><div style="padding:16px 18px 0">${title('Layout spacing')}<p class="faint" style="margin:4px 0 0">Responsive tokens: the same names, a different value per layout.</p></div><div class="scroll"><table><thead><tr><th>Token</th>${layoutsOf(m).map((l) => `<th>${esc(l.label)}</th>`).join('')}</tr></thead><tbody>${([['layout.section', 'section'], ['layout.margin', 'margin'], ['layout.gutter', 'gutter'], ['layout.max-width', 'maxWidth']] as const).map(([t, k]) => `<tr><td><code>${t}</code></td>${layoutsOf(m).map((l) => `<td>${l[k]}px</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
-    <div class="card" style="display:grid;gap:8px">${title('Motion')}${motionPlan(m.edits).map((x) => kv(`${x.token} · ${x.ms}ms`, x.use)).join('')}</div>`,
-    panel: sendPanel(p, ['f-space'], 'Mark ready', { route: 'components', label: 'Components' }),
-  };
+    <div class="card pad0"><div style="padding:16px 18px 0">${title('Containers')}</div><div class="scroll"><table><thead><tr><th>Container</th>${ls.map((l) => `<th>${esc(l.label)}</th>`).join('')}<th>Use</th></tr></thead><tbody>${CONTAINERS.map((c) => `<tr><td><code>${esc(c.name)}</code></td>${ls.map((l) => `<td>${containerWidth(c, l)}px</td>`).join('')}<td class="faint" style="font-size:12px">${esc(c.use)}</td></tr>`).join('')}</tbody></table></div></div>
+    <div class="card pad0"><div style="padding:16px 18px 0">${title('Recipes')}</div><div class="scroll"><table><thead><tr><th>Recipe</th><th>Desktop columns</th><th>Tablet</th><th>Mobile</th><th>Use</th></tr></thead><tbody>${LAYOUT_RECIPES.map((r) => `<tr><td>${esc(r.name)}</td><td>${r.offset ? `${r.offset} + ` : ''}${r.spans.join(' + ')}</td><td>${esc(r.tablet)}</td><td>${esc(r.mobile)}</td><td class="faint" style="font-size:12px">${esc(r.use)}</td></tr>`).join('')}</tbody></table></div></div>
+    ${narrowFrames(p)}`);
+}
+
+// ---------------------------------------------------------------- shape
+export function shapePage(p: MP): View {
+  const m = p.mvp;
+  const d = m.discovery as Discovery;
+  const ts = themes(m, d).slice(0, 2);
+  const pal = paletteOf(colorPlan(d, m.brands[0]?.hex, m.edits));
+  const sample = (t: (typeof ts)[number]) => `<div class="card" style="display:grid;gap:12px"><span class="hrow"><b>${esc(t.brand.name)}</b>${originBadge(t.origin.radius)}</span>
+    <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><span style="padding:10px 18px;border-radius:${t.radius}px;background:${t.primary};color:#fff;font:500 14px/20px Inter">Control · ${t.radius}px</span><span style="height:40px;width:160px;border:1px solid ${pal.control};border-radius:${t.radius}px;display:flex;align-items:center;padding:0 10px;color:${pal.muted};font-size:13px;background:#fff">Field</span><span style="width:120px;height:72px;border:1px solid ${pal.border};border-radius:8px;display:grid;place-items:center;font-size:12px;color:${pal.muted};background:#fff">Surface · 8px</span><span style="width:120px;height:72px;border:2px solid ${pal.text};display:grid;place-items:center;font-size:12px;color:${pal.text};background:#fff">ISI · 0px</span></div></div>`;
+  return foundationPage(p, 'shape', `Three radius roles. Only the control radius changes by brand; regulated components stay square in every brand.`,
+    `<div class="g2">${ts.map(sample).join('')}</div>
+    <div class="card" style="display:grid;gap:10px">${title('Border widths')}${BORDER_WIDTHS.map((b) => `<div style="display:flex;gap:14px;align-items:center"><span style="width:80px;height:36px;border:${b.px}px solid ${pal.text};border-radius:6px;background:#fff;flex:none"></span><code style="width:90px">${esc(b.name)} · ${b.px}px</code><span class="muted" style="font-size:13px">${esc(b.use)}</span></div>`).join('')}</div>`);
+}
+
+// ---------------------------------------------------------------- elevation
+export function elevationPage(p: MP): View {
+  return foundationPage(p, 'elevation', `${n(ELEVATION.length, 'level')}, from flat to overlay. The same in every brand.`,
+    `<div class="card" style="display:grid;gap:12px;background:#F4F5F7"><div class="g4">${ELEVATION.map((e) => `<div style="display:grid;gap:8px"><div style="height:96px;border-radius:8px;background:#fff;${e.layers ? `box-shadow:${boxShadow(e)}` : 'border:1px solid #DDE1E6'};display:grid;place-items:center;color:#1C2430;font:600 14px/20px Inter">${e.level} · ${esc(e.name)}</div><span style="font-size:12px;color:#4A5563">${esc(e.use)}</span></div>`).join('')}</div></div>`);
+}
+
+// ---------------------------------------------------------------- motion
+export function motionPage(p: MP): View {
+  const m = p.mvp;
+  return foundationPage(p, 'motion', `${motionPlan(m.edits).length} durations, ${EASING.length} easing curves, ${MOTION_PRESETS.length} presets. Hover a sample to play it; with reduced motion on in your system, it fades instead.`,
+    `<div class="card pad0"><div style="padding:16px 18px 0">${title('Presets')}</div><div class="scroll"><table><thead><tr><th>Preset</th><th>Sample</th><th>Duration · easing</th><th>Moves</th><th>With reduced motion</th></tr></thead><tbody>${MOTION_PRESETS.map((x) => {
+      const ms = motionPlan(m.edits).find((d) => d.token === `duration.${x.duration}`)?.ms ?? 200;
+      const curve = EASING.find((e) => e.name === x.easing)?.curve ?? [0, 0, 1, 1];
+      return `<tr><td><code>${esc(x.name)}</code><br><span class="faint" style="font-size:12px">${esc(x.use)}</span></td><td><span class="mdemo" style="--d:${ms}ms;--e:${cubicBezier(curve)}"></span></td><td style="white-space:nowrap">${ms}ms · ${esc(x.easing)}</td><td class="muted" style="font-size:13px">${esc(x.moves)}</td><td class="muted" style="font-size:13px">${esc(x.reduced)}</td></tr>`;
+    }).join('')}</tbody></table></div></div>
+    <div class="card pad0"><div style="padding:16px 18px 0">${title('Where each preset is used')}</div><div class="scroll"><table><thead><tr><th>Component</th><th>Trigger</th><th>Preset</th></tr></thead><tbody>${MOTION_MAP.map((x) => `<tr><td>${esc(x.component)}</td><td class="muted">${esc(x.trigger)}</td><td><code>${esc(x.preset)}</code></td></tr>`).join('')}</tbody></table></div></div>`);
+}
+
+// ---------------------------------------------------------------- icons and content
+export function iconsPage(p: MP): View {
+  const m = p.mvp;
+  const d = m.discovery as Discovery;
+  const ts = themes(m, d).slice(0, 2);
+  return foundationPage(p, 'icons', `${ICON_SIZES.length} icon sizes, each paired with a type step, and ${ICON_GROUPS.reduce((k, g) => k + g.icons.length, 0)} named icons. Icons take the text color beside them, so a brand changes them only through its colors.`,
+    `<div class="card" style="display:grid;gap:12px">${title('Sizes')}${ICON_SIZES.map((x) => `<div style="display:flex;gap:14px;align-items:center"><span style="width:40px;display:grid;place-items:center">${icon('check', x.px)}</span><code style="width:110px">${esc(x.name)} · ${x.px}px</code><span class="faint" style="width:110px;font-size:12px">with ${esc(x.text)}</span><span class="muted" style="font-size:13px">${esc(x.use)}</span></div>`).join('')}</div>
+    <div class="g2">${ts.map((t) => `<div class="card" style="display:grid;gap:10px"><b>${esc(t.brand.name)}</b><span style="display:inline-flex;gap:8px;align-items:center;color:${t.primary};font:500 14px/20px '${esc(t.heading)}', Inter">${icon('arrow-right', 20)}Download the prescribing information</span><span style="display:inline-flex;gap:8px;align-items:center;font-size:13px">${icon('alert', 16)}Text beside a status icon says the status</span></div>`).join('')}</div>
+    <div class="card pad0"><div style="padding:16px 18px 0">${title('Naming')}<p class="faint" style="margin:4px 0 0">Lowercase words joined by hyphens, named for what the icon shows, not what it does on one page.</p></div><div class="scroll"><table><tbody>${ICON_GROUPS.map((g) => `<tr><td style="width:180px">${esc(g.name)}</td><td>${g.icons.map((x) => `<code>${esc(x)}</code>`).join(' ')}</td></tr>`).join('')}</tbody></table></div></div>`);
 }
 
 // ---------------------------------------------------------------- components (3.5) and detail (3.6 / 3.7)

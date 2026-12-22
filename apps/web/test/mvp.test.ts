@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { aggregate, classifyPage, elementKey, parseImport, placesOf, sampleCapture, siteOf, type CaptureFile } from '../src/discovery.ts';
 import { capturedCard, sizesStrip } from '../src/captured.ts';
+import * as F from '../src/foundations.ts';
 import * as M from '../src/mvp.ts';
 import { figmaLibrary, summarize } from '../src/figma.ts';
 import { FAMILY_KINDS } from '../src/figmaComponents.ts';
@@ -539,4 +540,105 @@ test('honest output: previews use placeholders, and nothing claims a check that 
   const r = M.pilotReport('Acme Health', m, d);
   assert.ok(!/→ 0/.test(r), 'no claim that hard-coded values were removed');
   assert.match(r, /not checks DS Studio ran/);
+});
+
+test('foundations: eight, each with a must-pass check that really runs or says it did not', () => {
+  assert.deepEqual(F.FOUNDATIONS.map((f) => f.item), M.FOUNDATION_ITEMS.map((f) => f.id), 'one review item per foundation');
+  assert.equal(F.FOUNDATIONS.length, 8);
+  // Color difference: the same color is no difference; red and green are far apart, but much closer to someone with red-green color blindness.
+  assert.equal(Math.round(F.colorDiff('#C8102E', '#C8102E')), 0);
+  assert.ok(F.colorDiff('#C8102E', '#2E7D32') > F.colorDiff('#C8102E', '#2E7D32', 'deuteranopia'));
+  const run = (key: string) => {
+    const m = M.sampleState(key);
+    m.discovery = M.sampleDiscovery(key);
+    const d = m.discovery!;
+    return { m, d, t: tokens(m, d) };
+  };
+  const k = run('kestrel');
+  const color = F.foundationCheck(k.m, k.d, 'color', k.t);
+  assert.equal(color.state, 'fail');
+  assert.ok(color.rows.some((r) => r.ok === false && /secondary text/.test(r.label) && /4\.48:1/.test(r.detail)), '4.48:1 fails 4.5:1, never rounded up');
+  const a = run('acme');
+  assert.ok(F.foundationCheck(a.m, a.d, 'color', a.t).rows.some((r) => r.ok === false && /Calibrin: brand color vs warning/.test(r.label)), 'an orange brand next to the warning color is flagged');
+  assert.equal(F.foundationCheck(run('northwind').m, run('northwind').d, 'color', run('northwind').t).state, 'pass');
+  for (const id of ['type', 'space', 'shape', 'elevation', 'motion'] as const) assert.equal(F.foundationCheck(a.m, a.d, id, a.t).state, 'pass', id);
+  // Layout runs in the browser; until then it says so.
+  assert.equal(F.foundationCheck(a.m, a.d, 'layout', a.t).state, 'not-run');
+  a.m.checks = { w320: { at: '2026-12-22T10:00:00Z', total: 12, failures: ['Data table'] } };
+  const lay = F.foundationCheck(a.m, a.d, 'layout', a.t);
+  assert.equal(lay.state, 'fail');
+  assert.match(lay.rows[0]!.detail, /Data table/);
+  a.m.checks.w320!.failures = [];
+  assert.equal(F.foundationCheck(a.m, a.d, 'layout', a.t).state, 'pass');
+  // Shape: a typed-in radius fails.
+  const typed = structuredClone(a.t) as Record<string, any>;
+  const comp = walk(typed).find((x) => x.path[0] === 'component')!;
+  comp.token.$value = { value: 5, unit: 'px' };
+  assert.equal(F.foundationCheck(a.m, a.d, 'shape', typed).state, 'fail');
+  // Motion: every transition says what happens with reduced motion.
+  assert.ok(walk(a.t).filter((x) => x.path[1] === 'transition').every((x) => !!x.token.$extensions['com.ds-studio'].reducedMotion));
+  const still = structuredClone(a.t) as Record<string, any>;
+  delete walk(still).find((x) => x.path[1] === 'transition')!.token.$extensions['com.ds-studio'].reducedMotion;
+  assert.equal(F.foundationCheck(a.m, a.d, 'motion', still).state, 'fail');
+  // Icons: sample data cannot say whether icon-only controls are named; a capture can.
+  assert.equal(F.foundationCheck(a.m, a.d, 'icons', a.t).state, 'not-run');
+  const file: CaptureFile = { format: 'ds-studio-capture@1', capturedAt: '2026-12-01T00:00:00Z', sites: [{ url: 'https://brand.com', type: 'hcp', brand: 'x' }], pages: [
+    { url: 'https://brand.com/', colors: {}, fonts: {}, sizes: {}, spacing: {}, elements: [{ kind: 'button', role: 'filled', fill: '#1F5FA8', radius: 6, name: 'See the data', html: 'a.btn' }, { kind: 'button', role: 'text', radius: 0, name: '', html: 'button.icon > (svg)' }] },
+  ] };
+  const cd = aggregate(file);
+  const icons = F.foundationCheck(a.m, cd, 'icons', a.t);
+  assert.equal(icons.state, 'fail');
+  assert.ok(icons.rows.some((r) => r.ok === false && /brand\.com/.test(r.detail)), 'names the control and its page');
+});
+
+test('audience: HCP and patient are a mode; patient text and stacks step up the same scales', () => {
+  const m = acme();
+  const d = m.discovery;
+  const t = tokens(m, d);
+  assert.deepEqual((t.$extensions as any)['com.ds-studio'].modes.audience, ['hcp', 'patient']);
+  assert.ok(!walk(t).some((x) => x.path.some((k) => k === 'hcp' || k === 'patient')), 'no audience in any token name');
+  const byPath = (p: string) => walk(t).find((x) => x.path.join('.') === p)!.token.$extensions['com.ds-studio'].modes as any;
+  const body = byPath('role.font.size.body');
+  assert.deepEqual(body.audience.hcp, { layout: body.layout }, 'HCP keeps the standard sizes');
+  assert.equal(body.audience.patient.layout.desktop.value, 16, 'patients get the body.large size');
+  assert.equal(byPath('role.font.size.legal').audience, undefined, 'legal text does not change by audience');
+  const stack = byPath('role.space.stack.md');
+  assert.equal(stack.audience.patient.layout.desktop, '{base.space.5}', 'one step more space for patients');
+  assert.equal(stack.audience.hcp.layout.desktop, '{base.space.4}');
+  assert.deepEqual(tokenErrors(tokenChecks(t, m.brands.map((b) => b.id))), [], 'every audience has a value');
+  assert.equal(F.foundationCheck(m, d, 'type', t).state, 'pass', 'patient sizes are on the scale');
+  // Drop a patient value: the build fails.
+  const broken = structuredClone(t) as any;
+  delete broken.role.font.size.body.$extensions['com.ds-studio'].modes.audience.patient;
+  assert.ok(tokenErrors(tokenChecks(broken, m.brands.map((b) => b.id))).some((e) => /audience patient/.test(e)));
+});
+
+test('foundations: a failing value is fixed in the app, counts as an edit, and the gate measures it', () => {
+  const m = M.sampleState('kestrel');
+  m.discovery = M.sampleDiscovery('kestrel');
+  const d = m.discovery!;
+  m.status['f-color'] = 'approved';
+  const before = F.acceptance(m, d);
+  assert.equal(before.edited, 0, 'nothing edited yet');
+  const row = F.foundationCheck(m, d, 'color', tokens(m, d)).rows.find((r) => /secondary text/.test(r.label))!;
+  assert.ok(row.fix?.suggest && row.fix.key === 'var:Primitives/neutral/600@Value', 'the failing row says what to change and suggests a value');
+  assert.ok(E.contrastRatio(row.fix.suggest, '#FFFFFF') >= 4.5 && E.contrastRatio(row.fix.suggest, '#FFFFFF') < 4.7, 'the smallest darker change that passes');
+  assert.equal(F.applyFix(m, 'f-color', row.fix.key, 'blue'), 'Enter a color as #RRGGBB');
+  assert.equal(F.applyFix(m, 'f-color', row.fix.key, row.fix.suggest), null);
+  assert.equal(M.statusOf(m, 'f-color'), 'review', 'a changed foundation goes back for review');
+  const after = F.foundationCheck(m, d, 'color', tokens(m, d));
+  assert.ok(after.rows.find((r) => /secondary text/.test(r.label))!.ok, 'the row passes now');
+  const acc = F.acceptance(m, d);
+  assert.ok(acc.edited >= 1 && acc.paths.has('base.color.neutral.600'), 'the edit is counted');
+  assert.ok(acc.rate < 1 && acc.rate > 0.9);
+  const gate = F.phase2Gate(m, d);
+  assert.ok(!gate.find((r) => /approved/.test(r.label))!.ok, 'f-color went back for review');
+  assert.ok(!gate.find((r) => /must-pass/.test(r.label))!.ok, 'still failing: green brand vs success, and Layout not run');
+  // Status colors are shared: fix success, and run the 320px check.
+  const succ = after.rows.find((r) => /vs success/.test(r.label))!;
+  assert.equal(succ.fix?.key, 'var:Primitives/success/600@Value');
+  F.applyFix(m, 'f-color', succ.fix!.key, '#1565C0');
+  m.checks = { w320: { at: '2026-12-22T10:00:00Z', total: 10, failures: [] } };
+  const t2 = tokens(m, d);
+  for (const f of F.FOUNDATIONS) if (f.id !== 'icons') assert.equal(F.foundationCheck(m, d, f.id, t2).state, 'pass', f.id);
 });
