@@ -10,8 +10,8 @@ import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { emailSite, type CaptureFile, type RawPage, type SiteInput } from '../../web/src/discovery.ts';
-import { extractPage, passHcpGate, type Extracted } from './extract.ts';
+import { elementKey, emailSite, type CaptureFile, type Kind, type RawElement, type RawPage, type Shots, type ShotState, type SiteInput } from '../../web/src/discovery.ts';
+import { extractPage, interact, locate, passHcpGate, type Extracted } from './extract.ts';
 
 /** HTML email templates for one brand: a folder of .html files, one file, or a view-in-browser link. */
 export interface EmailInput {
@@ -25,6 +25,8 @@ export interface CaptureOptions {
   max?: number;
   /** Small page thumbnails kept in total. */
   thumbs?: number;
+  /** Variants photographed in total: the first instance of each, with its states and at mobile width. 0 turns pictures off. */
+  components?: number;
   robots?: boolean;
   hcpGate?: boolean;
   chrome?: string;
@@ -90,6 +92,12 @@ class Cdp {
       this.listeners.set(method, [...(this.listeners.get(method) ?? []), f]);
     });
   }
+  /** Runs a self-contained function in the page with one JSON argument. */
+  async call<A, T>(fn: (a: A) => T, arg: A): Promise<T> {
+    const r = await this.send<{ result: { value: T }; exceptionDetails?: { text: string } }>('Runtime.evaluate', { expression: `(${fn.toString()})(${JSON.stringify(arg)})`, returnByValue: true, awaitPromise: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.text);
+    return r.result.value;
+  }
   async eval<T>(fn: () => T): Promise<T> {
     const r = await this.send<{ result: { value: T }; exceptionDetails?: { text: string } }>('Runtime.evaluate', { expression: `(${fn.toString()})()`, returnByValue: true, awaitPromise: true });
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.text);
@@ -115,6 +123,115 @@ async function launch(chrome: string): Promise<{ proc: ChildProcess; port: numbe
   proc.kill();
   throw new Error('Chrome did not start. Set CHROME_PATH to your Chrome or Edge executable.');
 }
+
+// ---------------------------------------------------------------- component pictures
+/** States worth a picture, by kind. Every web component is also photographed at mobile width. */
+const STATES: Partial<Record<Kind, Exclude<ShotState, 'mobile'>[]>> = {
+  button: ['hover', 'focus'],
+  input: ['hover', 'focus'],
+  dropdown: ['hover', 'focus'],
+  checkbox: ['hover', 'focus'],
+  tabs: ['hover', 'focus'],
+  accordion: ['hover', 'focus', 'open'],
+  card: ['hover'],
+  navigation: ['focus'],
+};
+type Box = { x: number; y: number; w: number; h: number; vx: number; vy: number };
+const jpeg = (data: string) => `data:image/jpeg;base64,${data}`;
+/** The component, cropped with a little room for its focus ring, at most `maxW` wide and 640 tall. */
+async function crop(cdp: Cdp, b: Box, vw: number, maxW: number): Promise<string | undefined> {
+  const pad = 8;
+  const x = Math.max(0, b.x - pad);
+  const w = Math.min(b.w + pad * 2, vw - Math.max(0, b.vx - pad));
+  const h = Math.min(b.h + pad * 2, 640);
+  if (w < 4 || h < 4) return undefined;
+  const r = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 70, clip: { x, y: Math.max(0, b.y - pad), width: w, height: h, scale: Math.min(1, maxW / w) } }).catch(() => null);
+  return r ? jpeg(r.data) : undefined;
+}
+/** Where it sits on the page: the screen around it, the component outlined. */
+async function context(cdp: Cdp, cap: number, b: Box, vw: number, vh: number): Promise<string | undefined> {
+  await cdp.call(locate, { cap, outline: true });
+  const top = Math.max(0, b.y - b.vy); // the top of the screen, as scrolled
+  const r = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 60, clip: { x: 0, y: top, width: vw, height: vh, scale: 0.3 } }).catch(() => null);
+  await cdp.call(locate, { cap, outline: false });
+  return r ? jpeg(r.data) : undefined;
+}
+async function at(cdp: Cdp, cap: number, scroll = false): Promise<Box | null> {
+  const b = await cdp.call(locate, { cap, scroll });
+  if (b && scroll) await wait(150);
+  return b && scroll ? await cdp.call(locate, { cap }) : b;
+}
+/** Photographs one recorded element: as it is, on the page, and in each state that applies. */
+async function photograph(cdp: Cdp, cap: number, kind: Kind, vw: number, vh: number, web: boolean): Promise<{ shots: Shots; states: ShotState[] } | null> {
+  const b = await at(cdp, cap, true);
+  if (!b) return null;
+  const shots: Shots = { default: await crop(cdp, b, vw, 360), context: await context(cdp, cap, b, vw, vh) };
+  const states = web ? (STATES[kind] ?? []) : [];
+  for (const st of states) {
+    if (st === 'hover') {
+      const t = await cdp.call(interact, { cap, act: 'target' });
+      if (typeof t !== 'object') continue;
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: t.vx, y: t.vy });
+      await wait(250);
+      const nb = await at(cdp, cap);
+      if (nb) shots.hover = await crop(cdp, nb, vw, 360);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+      await wait(100);
+    } else if (st === 'focus') {
+      // A key press first, so the browser treats the focus as keyboard focus and shows its focus ring.
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 });
+      if (await cdp.call(interact, { cap, act: 'focus' })) {
+        await wait(150);
+        const nb = await at(cdp, cap);
+        if (nb) shots.focus = await crop(cdp, nb, vw, 360);
+      }
+      await cdp.call(interact, { cap, act: 'blur' });
+    } else if (st === 'open') {
+      if (!(await cdp.call(interact, { cap, act: 'toggle' }))) continue;
+      await wait(350);
+      const nb = await at(cdp, cap);
+      if (nb) shots.open = await crop(cdp, nb, vw, 360);
+      await cdp.call(interact, { cap, act: 'toggle' });
+      await wait(200);
+    }
+  }
+  return { shots, states: web ? [...states, 'mobile'] : [] };
+}
+const DESKTOP = { width: 1280, height: 800 };
+const MOBILE = { width: 375, height: 812 };
+/**
+ * Pictures for the page's elements whose variant has none yet, while the budget lasts: the first instance of each
+ * variant. Web pages are then shown at mobile width and the same elements photographed again.
+ */
+async function photographPage(cdp: Cdp, elements: (Extracted['elements'][number] & RawElement)[], pictured: Set<string>, budget: { left: number }, vw: number, vh: number, web: boolean): Promise<void> {
+  const chosen: typeof elements = [];
+  for (const e of elements) {
+    const k = elementKey(e);
+    if (budget.left <= 0 || pictured.has(k) || e.cap === undefined) continue;
+    const got = await photograph(cdp, e.cap, e.kind, vw, vh, web).catch(() => null);
+    if (!got?.shots.default) continue;
+    e.shots = got.shots;
+    e.states = got.states;
+    pictured.add(k);
+    budget.left--;
+    chosen.push(e);
+  }
+  if (web && chosen.length) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { ...MOBILE, deviceScaleFactor: 1, mobile: true });
+    await wait(500);
+    // A page without a viewport tag lays out wider than the phone (980px), as a real phone would show it.
+    const lw = Math.max(MOBILE.width, await cdp.eval(() => document.documentElement.clientWidth).catch(() => MOBILE.width));
+    for (const e of chosen) {
+      const b = await at(cdp, e.cap as number, true).catch(() => null);
+      if (b && e.shots) e.shots.mobile = await crop(cdp, b, lw, MOBILE.width);
+    }
+    await cdp.send('Emulation.setDeviceMetricsOverride', { ...DESKTOP, deviceScaleFactor: 1, mobile: false });
+    await wait(300);
+  }
+}
+/** The marker is only for this capture: it never reaches the file. */
+const clean = (elements: Extracted['elements']): RawPage['elements'] => elements.map(({ cap: _cap, ...e }) => e) as RawPage['elements'];
 
 // ---------------------------------------------------------------- robots.txt
 async function disallowed(origin: string): Promise<string[]> {
@@ -158,6 +275,8 @@ export async function capture(opts: CaptureOptions): Promise<CaptureFile> {
   const max = opts.max ?? 40;
   const timeout = opts.timeoutMs ?? 20000;
   let thumbsLeft = opts.thumbs ?? 30;
+  const budget = { left: opts.components ?? 40 };
+  const pictured = new Set<string>();
   const perSiteThumbs = Math.max(1, Math.ceil(thumbsLeft / Math.max(1, opts.sites.length)));
   const { proc, port, dir } = await launch(chrome);
   const pages: RawPage[] = [];
@@ -166,7 +285,7 @@ export async function capture(opts: CaptureOptions): Promise<CaptureFile> {
     const cdp = await Cdp.open(target.webSocketDebuggerUrl);
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await cdp.send('Emulation.setDeviceMetricsOverride', { ...DESKTOP, deviceScaleFactor: 1, mobile: false });
     for (const site of opts.sites) {
       const start = new URL(site.url.includes('://') ? site.url : `https://${site.url}`);
       const prefix = start.pathname.replace(/\/+$/, '');
@@ -212,9 +331,10 @@ export async function capture(opts: CaptureOptions): Promise<CaptureFile> {
             thumbsLeft--;
           }
         }
-        const { links, title, ...rest } = x;
         // The extractor only emits kinds from the discovery vocabulary.
-        pages.push({ url: fu.href, title, ...rest, elements: rest.elements as RawPage['elements'], ...(thumb ? { thumb } : {}) });
+        await photographPage(cdp, x.elements as (Extracted['elements'][number] & RawElement)[], pictured, budget, DESKTOP.width, DESKTOP.height, true);
+        const { links, title, ...rest } = x;
+        pages.push({ url: fu.href, title, ...rest, elements: clean(rest.elements), ...(thumb ? { thumb } : {}) });
         kept++;
         opts.onPage?.(fu.href, pages.length);
         for (const l of links) {
@@ -254,8 +374,9 @@ export async function capture(opts: CaptureOptions): Promise<CaptureFile> {
             thumbsLeft--;
           }
         }
+        await photographPage(cdp, x.elements as (Extracted['elements'][number] & RawElement)[], pictured, budget, 700, 1000, false);
         const { links: _links, title, ...rest } = x;
-        pages.push({ url: `${site}/${name}`, title, ...rest, elements: rest.elements as RawPage['elements'], ...(thumb ? { thumb } : {}) });
+        pages.push({ url: `${site}/${name}`, title, ...rest, elements: clean(rest.elements), ...(thumb ? { thumb } : {}) });
         opts.onPage?.(`${site}/${name}`, pages.length);
       }
     }

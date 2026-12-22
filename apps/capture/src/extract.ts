@@ -11,7 +11,19 @@ export interface Extracted {
   sizes: Record<string, number>;
   spacing: Record<string, number>;
   columns?: number;
-  elements: { kind: string; role: string; fill?: string; border?: string; radius?: number; size?: number }[];
+  elements: {
+    kind: string;
+    role: string;
+    fill?: string;
+    border?: string;
+    radius?: number;
+    size?: number;
+    name?: string;
+    html?: string;
+    styles?: Record<string, string>;
+    /** Marker: the element carries data-ds-cap="<cap>" so the capture can find it again to photograph it. */
+    cap?: number;
+  }[];
   links: string[];
 }
 
@@ -61,6 +73,40 @@ export function extractPage(): Extracted {
   // Components.
   const seen = new Set<Element>();
   const byKind = new Map<string, Element[]>();
+  const q = (sel: string) => Array.from(document.querySelectorAll(sel)).filter(visible);
+  const cls = (el: Element) => `${el.id} ${typeof el.className === 'string' ? el.className : ''}`.toLowerCase();
+  const text = (el: Element) => (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+  /** Accessible name, close to what a screen reader announces: aria-label, aria-labelledby, a label, alt, then text. */
+  const accName = (el: Element): string => {
+    const aria = el.getAttribute('aria-label');
+    if (aria) return aria.trim();
+    const by = el.getAttribute('aria-labelledby');
+    if (by) return by.split(/\s+/).map((id) => text(document.getElementById(id) ?? document.createElement('i'))).join(' ').trim();
+    if (el.id) {
+      const lab = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+      if (lab) return text(lab);
+    }
+    const wrap = el.closest('label');
+    if (wrap && wrap !== el) return text(wrap);
+    if (el.matches('img,input[type="image"]')) return el.getAttribute('alt') ?? '';
+    if (el.matches('input,textarea,select')) return el.getAttribute('title') ?? el.getAttribute('placeholder') ?? '';
+    // Controls are named by their text. Containers (cards, ISI, tables) only by a heading or caption: without one a
+    // screen reader announces no name, and the capture says so rather than reading out the whole block.
+    const words = (n: Element) => ((n as HTMLElement).innerText ?? n.textContent ?? '').replace(/\s+/g, ' ').trim();
+    if (el.matches('button,a,summary,label,[role="button"],[role="tab"],[role="link"]')) return words(el).slice(0, 120);
+    const head = el.querySelector('h1,h2,h3,h4,h5,h6,legend,caption,summary,b,strong');
+    return head ? words(head).slice(0, 120) : '';
+  };
+  /** HTML structure as a short outline, two levels deep: `div.card > (h3, img, a.btn)`. */
+  const outline = (el: Element, depth = 0): string => {
+    const tag = el.tagName.toLowerCase();
+    const c = typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter(Boolean)[0] : '';
+    const role = el.getAttribute('role');
+    const kids = depth < 2 ? Array.from(el.children).filter(visible).slice(0, 5).map((k) => outline(k, depth + 1)) : [];
+    const more = depth < 2 && el.children.length > 5 ? ', …' : '';
+    return `${tag}${c ? `.${c}` : ''}${role ? `[role=${role}]` : ''}${kids.length ? ` > (${kids.join(', ')}${more})` : ''}`;
+  };
+  const px = (v: string) => `${Math.round(parseFloat(v) || 0)}px`;
   const add = (el: Element, kind: string, role: string, extra: Partial<Extracted['elements'][number]> = {}) => {
     if (seen.has(el) || out.elements.filter((e) => e.kind === kind).length >= 30) return;
     // An element inside one already recorded as the same kind is part of it, not another instance.
@@ -70,11 +116,20 @@ export function extractPage(): Extracted {
     const s = getComputedStyle(el);
     const fill = hex(s.backgroundColor);
     const border = parseFloat(s.borderTopWidth) > 0 ? hex(s.borderTopColor) : undefined;
-    out.elements.push({ kind, role, ...(fill ? { fill } : {}), ...(border ? { border } : {}), radius: Math.round(parseFloat(s.borderTopLeftRadius) || 0), ...extra });
+    const r = el.getBoundingClientRect();
+    const styles: Record<string, string> = {
+      color: hex(s.color) ?? s.color,
+      background: fill ?? 'none',
+      border: border ? `${px(s.borderTopWidth)} ${s.borderTopStyle} ${border}` : 'none',
+      radius: px(s.borderTopLeftRadius),
+      font: `${s.fontWeight} ${px(s.fontSize)}/${s.lineHeight === 'normal' ? 'normal' : px(s.lineHeight)} ${s.fontFamily.split(',')[0]?.replace(/["']/g, '').trim() ?? ''}`,
+      padding: [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft].map(px).join(' '),
+      size: `${Math.round(r.width)} × ${Math.round(r.height)}`,
+    };
+    const cap = out.elements.length;
+    el.setAttribute('data-ds-cap', String(cap));
+    out.elements.push({ kind, role, ...(fill ? { fill } : {}), ...(border ? { border } : {}), radius: Math.round(parseFloat(s.borderTopLeftRadius) || 0), name: accName(el).slice(0, 120), html: outline(el).slice(0, 240), styles, cap, ...extra });
   };
-  const q = (sel: string) => Array.from(document.querySelectorAll(sel)).filter(visible);
-  const cls = (el: Element) => `${el.id} ${typeof el.className === 'string' ? el.className : ''}`.toLowerCase();
-  const text = (el: Element) => (el.textContent ?? '').replace(/\s+/g, ' ').trim();
 
   // Regulated blocks first, so their inner buttons and lists are not double counted.
   // Emails put the ISI in a table cell, so cells are candidates too.
@@ -189,4 +244,55 @@ export function passHcpGate(): boolean {
   if (!yes) return false;
   (yes as HTMLElement).click();
   return true;
+}
+
+/** Finds a recorded element by its marker. Scrolls it to the middle of the screen, and draws or removes an outline. */
+export function locate(a: { cap: number; scroll?: boolean; outline?: boolean }): { x: number; y: number; w: number; h: number; vx: number; vy: number } | null {
+  const el = document.querySelector(`[data-ds-cap="${a.cap}"]`) as HTMLElement | null;
+  if (!el) return null;
+  if (a.scroll) el.scrollIntoView({ block: 'center', inline: 'nearest' });
+  if (a.outline === true) {
+    el.dataset.dsOutline = el.style.outline;
+    el.style.outline = '3px solid #E5007E';
+    el.style.outlineOffset = '2px';
+  } else if (a.outline === false) {
+    el.style.outline = el.dataset.dsOutline ?? '';
+    el.style.outlineOffset = '';
+    delete el.dataset.dsOutline;
+  }
+  const r = el.getBoundingClientRect();
+  if (r.width < 2 || r.height < 2) return null;
+  return { x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height, vx: r.x, vy: r.y };
+}
+
+/** Puts a recorded element into a state: where to point for hover, keyboard focus, blur, or open/close. */
+export function interact(a: { cap: number; act: 'target' | 'focus' | 'blur' | 'toggle' }): { vx: number; vy: number } | boolean {
+  const el = document.querySelector(`[data-ds-cap="${a.cap}"]`) as HTMLElement | null;
+  if (!el) return false;
+  const F = 'a[href],button,input,select,textarea,summary,[tabindex]:not([tabindex="-1"]),[role="tab"]';
+  const target = (el.matches(F) ? el : el.querySelector(F)) as HTMLElement | null;
+  if (a.act === 'target') {
+    const r = (target ?? el).getBoundingClientRect();
+    return { vx: r.x + Math.min(r.width / 2, 40), vy: r.y + r.height / 2 };
+  }
+  if (a.act === 'focus') {
+    if (!target) return false;
+    target.focus();
+    return document.activeElement === target;
+  }
+  if (a.act === 'blur') {
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    return true;
+  }
+  const details = (el.matches('details') ? el : el.querySelector('details')) as HTMLDetailsElement | null;
+  if (details) {
+    details.open = !details.open;
+    return true;
+  }
+  const btn = el.querySelector('[aria-expanded]') as HTMLElement | null;
+  if (btn) {
+    btn.click();
+    return true;
+  }
+  return false;
 }

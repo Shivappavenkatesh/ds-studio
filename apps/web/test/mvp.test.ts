@@ -4,7 +4,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregate, classifyPage, parseImport, sampleCapture, siteOf, type CaptureFile } from '../src/discovery.ts';
+import { aggregate, classifyPage, elementKey, parseImport, placesOf, sampleCapture, siteOf, type CaptureFile } from '../src/discovery.ts';
+import { capturedCard } from '../src/captured.ts';
 import * as M from '../src/mvp.ts';
 import { figmaLibrary, summarize } from '../src/figma.ts';
 import { FAMILY_KINDS } from '../src/figmaComponents.ts';
@@ -40,6 +41,34 @@ test('aggregate: pages go to the right site, duplicates are counted once, varian
   assert.equal(d.variants[0]?.pages, 2);
   assert.equal(siteOf('https://brand.com/hcp/x', file.sites)?.type, 'hcp', 'longest path prefix wins');
   assert.equal(classifyPage('https://brand.com/products/zentavi', 'corporate'), 'product');
+});
+
+test('component-level capture: a variant carries its first photographed instance, its places, and the card shows them', () => {
+  const pic = (x: string) => `data:image/jpeg;base64,${x}`;
+  const file: CaptureFile = {
+    format: 'ds-studio-capture@1',
+    capturedAt: '2026-12-01T00:00:00Z',
+    sites: [{ url: 'https://brand.com', type: 'hcp', brand: 'x' }],
+    pages: [
+      { url: 'https://brand.com/', colors: {}, fonts: {}, sizes: {}, spacing: {}, elements: [{ kind: 'button', role: 'filled', fill: '#1f5fa8', radius: 6, name: 'No picture yet' }] },
+      { url: 'https://brand.com/dosing', colors: {}, fonts: {}, sizes: {}, spacing: {}, elements: [{ kind: 'button', role: 'filled', fill: '#1F5FA8', radius: 6.2, name: 'See dosing', html: 'a.btn', styles: { background: '#1F5FA8', padding: '10px 18px 10px 18px' }, shots: { default: pic('AAA'), context: pic('BBB'), hover: pic('CCC') }, states: ['hover', 'focus', 'mobile'] }, { kind: 'table', role: 'data', name: '', shots: { default: pic('DDD') }, states: [] }] },
+    ],
+  };
+  const d = aggregate(file);
+  const v = d.variants.find((x) => x.kind === 'button')!;
+  assert.equal(d.variants.filter((x) => x.kind === 'button').length, 1, 'same variant after normalising');
+  assert.equal(elementKey(file.pages[0]!.elements[0]!), elementKey(file.pages[1]!.elements[0]!), 'elementKey normalises like aggregate');
+  assert.equal(v.name, 'See dosing', 'detail comes from the photographed instance');
+  assert.equal(v.example, 'https://brand.com/dosing', 'and links to its page');
+  assert.deepEqual(placesOf(d, v.id), ['https://brand.com/', 'https://brand.com/dosing'], 'every place it was found');
+  const html = capturedCard(d, [v]);
+  for (const x of ['As found', 'On the page', 'Hover', pic('CCC'), 'See dosing', 'a.btn', 'padding', '2026-12-01', 'brand.com/dosing']) assert.ok(html.includes(x), `card shows ${x}`);
+  assert.equal(html.match(/Not captured/g)?.length, 2, 'focus and mobile apply but have no picture: shown as not captured');
+  const t = capturedCard(d, [d.variants.find((x) => x.kind === 'table')!]);
+  assert.ok(t.includes('None: a screen reader announces no name'), 'a missing accessible name is a finding, not a blank');
+  assert.ok(!t.includes('Not captured'), 'no states apply to a table');
+  assert.ok(capturedCard({ ...d, source: 'sample' }, [v]).includes('Sample data has no pictures'), 'sample data says it has none');
+  assert.equal(capturedCard(d, []), '', 'an added component has no capture');
 });
 
 test('parseImport: accepts a capture, refuses anything else with a reason', () => {

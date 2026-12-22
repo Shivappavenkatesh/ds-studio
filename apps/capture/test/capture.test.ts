@@ -9,11 +9,11 @@ import { readFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { capture, findChrome } from '../src/capture.ts';
-import { aggregate } from '../../web/src/discovery.ts';
+import { aggregate, elementKey, placesOf } from '../../web/src/discovery.ts';
 
 const ROUTES: Record<string, string> = { '/': 'index.html', '/efficacy': 'efficacy.html', '/safety': 'safety.html', '/robots.txt': 'robots.txt' };
 
-test('captures a fixture HCP site: crawl, HCP gate, foundations and pharma components', { skip: !findChrome() && 'Chrome not installed', timeout: 90_000 }, async () => {
+test('captures a fixture HCP site: crawl, HCP gate, foundations and pharma components', { skip: !findChrome() && 'Chrome not installed', timeout: 240_000 }, async () => {
   const server = createServer(async (req, res) => {
     const f = ROUTES[(req.url ?? '/').split('?')[0] as string];
     if (!f) return void res.writeHead(404).end('not found');
@@ -45,6 +45,34 @@ test('captures a fixture HCP site: crawl, HCP gate, foundations and pharma compo
     const d = aggregate(file);
     assert.equal(d.pages.length, 3);
     assert.ok(d.variants.filter((v) => v.kind === 'button' && v.role === 'filled').length >= 2, 'two filled-button variants (drift)');
+
+    // Component-level capture: pictures, states, mobile, and the data a person needs to judge it.
+    const all = file.pages.flatMap((p) => p.elements);
+    assert.ok(all.every((e) => !('cap' in e)), 'the in-page marker never reaches the file');
+    const img = (s?: string) => !!s && s.startsWith('data:image/jpeg;base64,');
+    const btn = home.elements.find((e) => e.kind === 'button' && e.role === 'filled' && e.shots)!;
+    assert.ok(btn, 'a filled button was photographed');
+    assert.ok(img(btn.shots!.default) && img(btn.shots!.context), 'cropped picture and its place on the page');
+    assert.ok(img(btn.shots!.hover) && btn.shots!.hover !== btn.shots!.default, 'hover picture differs from default');
+    assert.ok(img(btn.shots!.focus) && btn.shots!.focus !== btn.shots!.default, 'focus picture shows the focus ring');
+    assert.ok(img(btn.shots!.mobile), 'mobile picture');
+    assert.deepEqual(btn.states, ['hover', 'focus', 'mobile']);
+    assert.ok(btn.name && btn.name.length > 1, `accessible name recorded: ${btn.name}`);
+    assert.match(btn.html ?? '', /^(button|a)\b/, 'HTML outline starts at the element');
+    assert.ok(btn.styles?.background && btn.styles.radius && btn.styles.padding, 'styles recorded');
+    const acc = saf.elements.find((e) => e.kind === 'accordion' && e.shots);
+    assert.ok(acc && img(acc.shots!.open), 'accordion photographed open');
+    const v = d.variants.find((x) => x.kind === 'button' && x.role === 'filled' && x.shots)!;
+    assert.ok(v && img(v.shots!.default), 'the variant carries the pictures of its first photographed instance');
+    assert.ok(placesOf(d, v.id).length >= 1, 'every place it was found');
+    const keys = new Set(all.filter((e) => e.shots).map(elementKey));
+    assert.equal(keys.size, all.filter((e) => e.shots).length, 'one photographed instance per variant');
+
+    const few = await capture({ sites: [{ url: origin, type: 'hcp', brand: 'fixture' }], max: 1, thumbs: 0, components: 2 });
+    assert.equal(few.pages.flatMap((p) => p.elements).filter((e) => e.shots).length, 2, 'component budget respected');
+    const none = await capture({ sites: [{ url: origin, type: 'hcp', brand: 'fixture' }], max: 1, thumbs: 0, components: 0 });
+    assert.ok(none.pages[0]!.elements.every((e) => !e.shots), 'pictures off');
+    assert.ok(none.pages[0]!.elements.some((e) => e.name || e.styles), 'data is still recorded without pictures');
   } finally {
     server.close();
   }
@@ -64,4 +92,7 @@ test('captures a folder of HTML emails as the brand’s email set', { skip: !fin
   const d = aggregate(file);
   assert.deepEqual(d.pages.map((p) => p.type), ['email', 'email']);
   assert.ok(d.fonts.some((f) => f.family === 'Arial'));
+  const shot = file.pages.flatMap((p) => p.elements).find((e) => e.shots);
+  assert.ok(shot?.shots?.default && shot.shots.context, 'emails get a picture and its place in the email');
+  assert.ok(!shot.shots.hover && !shot.shots.mobile && (shot.states ?? []).length === 0, 'no states or mobile pass for email');
 });

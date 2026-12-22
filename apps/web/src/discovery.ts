@@ -49,8 +49,34 @@ export const PAGE_TYPES: { id: PageType; label: string }[] = [
   { id: 'email', label: 'Email templates' },
 ];
 
+/** Pictures of one captured instance, as JPEG data URLs. */
+export interface Shots {
+  /** The component itself, cropped. */
+  default?: string;
+  /** Its place on the page, outlined. */
+  context?: string;
+  hover?: string;
+  focus?: string;
+  /** Opened (an accordion panel, a disclosure). */
+  open?: string;
+  /** The same component at mobile width (375px). */
+  mobile?: string;
+}
+export type ShotState = 'hover' | 'focus' | 'open' | 'mobile';
+/** What the capture records about one instance, so a person can judge it and the app can rebuild it. */
+export interface ElementDetail {
+  /** Accessible name, as a screen reader would announce it. */
+  name?: string;
+  /** HTML structure, as a short outline: `button > (span, svg)`. */
+  html?: string;
+  /** Computed styles that define its look. */
+  styles?: Record<string, string>;
+  shots?: Shots;
+  /** States that apply to it. One without a picture was not captured, and shows as such. */
+  states?: ShotState[];
+}
 /** One element the capture recognised on a page, with the styles that make it a distinct variant. */
-export interface RawElement {
+export interface RawElement extends ElementDetail {
   kind: Kind;
   role: string;
   fill?: string;
@@ -83,7 +109,8 @@ export interface CaptureFile {
   pages: RawPage[];
 }
 
-export interface Variant {
+/** Detail and pictures come from the first instance the capture photographed. */
+export interface Variant extends ElementDetail {
   id: string;
   kind: Kind;
   role: string;
@@ -171,6 +198,11 @@ export function classifyPage(url: string, site: SiteType): PageType {
 }
 
 const variantKey = (e: RawElement) => [e.kind, e.role, e.fill ?? '', e.border ?? '', e.radius ?? '', e.size ?? ''].join('|');
+/** The variant an element belongs to: the same key the aggregation groups by, after normalising its values. */
+export const elementKey = (e: Pick<RawElement, 'kind' | 'role' | 'fill' | 'border' | 'radius' | 'size'>) =>
+  variantKey({ kind: e.kind, role: e.role, ...(e.fill ? { fill: normHex(e.fill) ?? undefined } : {}), ...(e.border ? { border: normHex(e.border) ?? undefined } : {}), ...(e.radius !== undefined ? { radius: Math.round(e.radius) } : {}), ...(e.size !== undefined ? { size: e.size } : {}) });
+/** A variant's places: every page it was found on. */
+export const placesOf = (d: Pick<Discovery, 'pages'>, variantId: string) => d.pages.filter((p) => p.variants.includes(variantId)).map((p) => p.url);
 
 /** Raw per-page observations → the Discovery the app shows. */
 export function aggregate(file: CaptureFile, source: Discovery['source'] = 'capture'): Discovery {
@@ -227,6 +259,11 @@ export function aggregate(file: CaptureFile, source: Discovery['source'] = 'capt
       const e: RawElement = { ...e0, ...(e0.fill ? { fill: normHex(e0.fill) ?? undefined } : {}), ...(e0.border ? { border: normHex(e0.border) ?? undefined } : {}), ...(e0.radius !== undefined ? { radius: Math.round(e0.radius) } : {}) };
       const k = variantKey(e);
       const r = vars.get(k) ?? { e, pages: new Set<string>(), uses: 0, sites: new Set<string>(), example: pg.url };
+      // The variant shows the first instance that was photographed, and links to the page it was on.
+      if (!r.e.shots && e.shots) {
+        r.e = e;
+        r.example = pg.url;
+      }
       r.uses += 1;
       r.pages.add(pg.url);
       r.sites.add(site.url);
