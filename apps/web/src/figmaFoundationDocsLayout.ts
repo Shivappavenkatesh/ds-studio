@@ -34,19 +34,19 @@ export interface LayoutCtx {
   pages: { grid: string; responsive: string; motion: string; icons: string };
 }
 
-const sv = (name: string): VarRef => ({ collection: 'Scales', name });
+export const sv = (name: string): VarRef => ({ collection: 'Scales', name });
 const rv = (name: string): VarRef => ({ collection: 'Responsive', name });
-const lit = (value: number): RadiusRef => ({ collection: '', name: '', value });
-const mono = (text: string): Cell => ({ text, mono: true });
-const OK = '#067647';
-const BAD = '#B42318';
+export const lit = (value: number): RadiusRef => ({ collection: '', name: '', value });
+export const mono = (text: string): Cell => ({ text, mono: true });
+export const OK = '#067647';
+export const BAD = '#B42318';
 /** A titled card with optional note, like the job cards on the other pages. */
-const card = (title: string, w: number, children: NodeSpec[], note?: string): FrameSpec =>
+export const card = (title: string, w: number, children: NodeSpec[], note?: string): FrameSpec =>
   fr({ name: title, dir: 'V', w, pad: 20, gap: 12, stroke: { ...LINE, weight: 1 }, radius: lit(12), children: [txt(title, 16, 700, INK), ...children, ...(note ? [txt(note, 12, 400, MUTED, { w: w - 40 })] : [])] });
-const rule = (title: string, text: string, per = 3): NodeSpec => fr({ name: title, dir: 'V', w: widthFor(per), pad: 20, gap: 8, fill: SOFT, radius: lit(10), children: [txt(title, 16, 700, INK), txt(text, 13, 400, MUTED, { w: widthFor(per) - 40 })] });
-const rules = (items: [string, string][], per = 3) => grid(items.map(([t, x]) => rule(t, x, per)), per);
-const pair = (ok: boolean, title: string, demo: NodeSpec, text: string): NodeSpec => fr({ name: ok ? 'Do' : 'Don’t', dir: 'V', w: widthFor(2), pad: 20, gap: 12, fill: plain(ok ? '#ECFDF3' : '#FEF3F2'), stroke: { ...plain(ok ? OK : BAD), weight: 3, side: 'top' }, radius: lit(8), children: [txt(`${ok ? '✓ Do' : '✕ Don’t'} · ${title}`, 13, 700, plain(ok ? OK : BAD)), demo, txt(text, 12, 400, MUTED, { w: widthFor(2) - 40 })] });
-const code = (lines: string[]): FrameSpec => fr({ name: 'Code', dir: 'V', w: W, pad: 20, gap: 6, fill: plain('#17181C'), radius: lit(8), children: lines.map((l) => txt(l, 12, 400, plain('#FFFFFF'), { mono: true, w: W - 40 })) });
+export const rule = (title: string, text: string, per = 3): NodeSpec => fr({ name: title, dir: 'V', w: widthFor(per), pad: 20, gap: 8, fill: SOFT, radius: lit(10), children: [txt(title, 16, 700, INK), txt(text, 13, 400, MUTED, { w: widthFor(per) - 40 })] });
+export const rules = (items: [string, string][], per = 3) => grid(items.map(([t, x]) => rule(t, x, per)), per);
+export const pair = (ok: boolean, title: string, demo: NodeSpec, text: string): NodeSpec => fr({ name: ok ? 'Do' : 'Don’t', dir: 'V', w: widthFor(2), pad: 20, gap: 12, fill: plain(ok ? '#ECFDF3' : '#FEF3F2'), stroke: { ...plain(ok ? OK : BAD), weight: 3, side: 'top' }, radius: lit(8), children: [txt(`${ok ? '✓ Do' : '✕ Don’t'} · ${title}`, 13, 700, plain(ok ? OK : BAD)), demo, txt(text, 12, 400, MUTED, { w: widthFor(2) - 40 })] });
+export const code = (lines: string[]): FrameSpec => fr({ name: 'Code', dir: 'V', w: W, pad: 20, gap: 6, fill: plain('#17181C'), radius: lit(8), children: lines.map((l) => txt(l, 12, 400, plain('#FFFFFF'), { mono: true, w: W - 40 })) });
 /** Blocks of `spans` columns (after `offset`) on a `cols`-column grid `w` wide. */
 function spans(w: number, cols: number, gap: number, list: number[], offset: number, fill: ColorRef, ink: ColorRef, h = 44): FrameSpec {
   const cw = (w - gap * (cols - 1)) / cols;

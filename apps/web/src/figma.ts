@@ -26,7 +26,7 @@
  */
 
 import { tokenBinder } from './figmaTokenBinding.ts';
-import { BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, RESPONSIVE, containerWidth, cubicBezier, gridStyle, RAMP_STEPS, SPACE_ROLES, boxShadow, colorPlan, components, coreTheme, elevationStyle, layoutsOf, motionPlan, ramp, spaceStepFor, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState, type ShadowLayer } from './mvp.ts';
+import { BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, IMAGE_RATIOS, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, RESPONSIVE, containerWidth, cubicBezier, gridStyle, ratioCss, ratioLabel, RAMP_STEPS, SPACE_ROLES, boxShadow, colorPlan, components, coreTheme, elevationStyle, layoutsOf, motionPlan, ramp, spaceStepFor, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState, type ShadowLayer } from './mvp.ts';
 import { BUTTON_VARIANT, STATUS_LABEL, componentTree, fingerprint, type FrameSpec, type FrameVars, type NodeSpec, type SetProperty, type TreeSet, type TreeVariantList, type VarRef } from './figmaComponents.ts';
 import { ICON_NAMES, buttonFamily, contrast, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
 import { FAMILY_SET_KIND, KIND_FAMILY_SET, componentFamilies } from './figmaFamilies.ts';
@@ -37,6 +37,7 @@ import { PATTERN_SET_KIND, patternFamilies, patternSetFor } from './figmaPattern
 import { foundationDocs, type DocPage } from './figmaFoundationDocs.ts';
 import { shapeDocs } from './figmaFoundationDocsShape.ts';
 import { layoutDocs } from './figmaFoundationDocsLayout.ts';
+import { contentDocs } from './figmaFoundationDocsContent.ts';
 import { KIND_META } from './discovery.ts';
 import type { Discovery } from './discovery.ts';
 
@@ -126,7 +127,7 @@ export interface FigmaPayload {
 }
 
 export const COLL = { primitives: 'Primitives', color: 'Color', shape: 'Shape', scales: 'Scales', responsive: 'Responsive' } as const;
-export const PAGES = { foundations: 'Foundations', foundationsColor: 'Foundations / Color', foundationsType: 'Foundations / Typography', foundationsSpacing: 'Foundations / Spacing', foundationsShape: 'Foundations / Shape', foundationsElevation: 'Foundations / Elevation', foundationsGrid: 'Foundations / Grid & Layout', foundationsResponsive: 'Foundations / Responsive', foundationsMotion: 'Foundations / Motion', foundationsIcons: 'Foundations / Iconography', components: 'Components', button: 'Components / Button', forms: 'Components / Forms', link: 'Components / Link', card: 'Components / Card', accordion: 'Components / Accordion', tabs: 'Components / Tabs', header: 'Components / Header', section: 'Components / Section navigation', rightRail: 'Components / Right Rail', footer: 'Components / Footer', isi: 'Components / ISI', alerts: 'Components / Alerts', references: 'Components / References', dataCallout: 'Components / Data Callout', highlight: 'Components / Highlight', table: 'Components / Table', dataViz: 'Components / Data Visualization', quote: 'Components / Quote', media: 'Components / Image', hero: 'Components / Hero', banner: 'Components / Internal Banner', carousel: 'Components / Carousel', video: 'Components / Video', locationFinder: 'Components / Location Finder', glossary: 'Components / Glossary', videoCarousel: 'Components / Video Carousel', playlist: 'Components / Video Playlist', modal: 'Components / Modal', tooltip: 'Components / Tooltip', pagination: 'Components / Pagination', search: 'Components / Search', list: 'Components / List', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
+export const PAGES = { foundations: 'Foundations', foundationsColor: 'Foundations / Color', foundationsType: 'Foundations / Typography', foundationsSpacing: 'Foundations / Spacing', foundationsShape: 'Foundations / Shape', foundationsElevation: 'Foundations / Elevation', foundationsGrid: 'Foundations / Grid & Layout', foundationsResponsive: 'Foundations / Responsive', foundationsMotion: 'Foundations / Motion', foundationsIcons: 'Foundations / Iconography', foundationsContent: 'Foundations / Content', foundationsImagery: 'Foundations / Imagery', components: 'Components', button: 'Components / Button', forms: 'Components / Forms', link: 'Components / Link', card: 'Components / Card', accordion: 'Components / Accordion', tabs: 'Components / Tabs', header: 'Components / Header', section: 'Components / Section navigation', rightRail: 'Components / Right Rail', footer: 'Components / Footer', isi: 'Components / ISI', alerts: 'Components / Alerts', references: 'Components / References', dataCallout: 'Components / Data Callout', highlight: 'Components / Highlight', table: 'Components / Table', dataViz: 'Components / Data Visualization', quote: 'Components / Quote', media: 'Components / Image', hero: 'Components / Hero', banner: 'Components / Internal Banner', carousel: 'Components / Carousel', video: 'Components / Video', locationFinder: 'Components / Location Finder', glossary: 'Components / Glossary', videoCarousel: 'Components / Video Carousel', playlist: 'Components / Video Playlist', modal: 'Components / Modal', tooltip: 'Components / Tooltip', pagination: 'Components / Pagination', search: 'Components / Search', list: 'Components / List', pharma: 'Components / Pharma', email: 'Components / Email', icons: 'Icons', screens: 'Responsive layouts' } as const;
 
 const styleName = (token: string) => token.split('.').map((w) => w[0]?.toUpperCase() + w.slice(1)).join(' '); // heading.1 → Heading 1
 const varSlug = (token: string) => token.replace(/\./g, '-'); // body.large → body-large
@@ -250,6 +251,7 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   for (const x of MOTION_PLAN) ops.push({ op: 'ensureVariable', collection: COLL.scales, name: x.token.replace('.', '/'), type: 'FLOAT', valuesByMode: { Value: { number: x.ms } }, scopes: [], description: x.use });
   // Easing has no Figma property to bind: string variables, for code and handoff.
   for (const e of EASING) ops.push({ op: 'ensureVariable', collection: COLL.scales, name: `easing/${e.name}`, type: 'STRING', valuesByMode: { Value: { string: cubicBezier(e.curve) } }, scopes: [], description: e.use });
+  for (const r of IMAGE_RATIOS) ops.push({ op: 'ensureVariable', collection: COLL.scales, name: `ratio/${r.name}`, type: 'STRING', valuesByMode: { Value: { string: ratioCss(r) } }, scopes: [], description: `${ratioLabel(r)}: ${r.use}` });
   for (const x of ICON_SIZES) ops.push({ op: 'ensureVariable', collection: COLL.scales, name: `icon-size/${x.name}`, type: 'FLOAT', valuesByMode: { Value: { number: x.px } }, scopes: ['WIDTH_HEIGHT'], description: x.use });
 
   // ---- responsive: one mode per layout
@@ -541,6 +543,19 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
     },
     icons: { page: PAGES.icons, groups: iconGroups, sizes: ICON_SIZES },
     pages: { grid: PAGES.foundationsGrid, responsive: PAGES.foundationsResponsive, motion: PAGES.foundationsMotion, icons: PAGES.foundationsIcons },
+  }));
+  // Content and Imagery (figmaFoundationDocsContent.ts): specimens in the first layout's text styles.
+  const specLayout = layouts[0]!;
+  docs.push(...contentDocs({
+    color: Object.fromEntries(SEM.map((s) => [s.name, hexOf[s.name] ?? '#FF00FF'])),
+    product: brand,
+    type: Object.fromEntries(TYPE_STEPS.map((t) => [t.token, { style: `${specLayout.label}/${styleName(t.token)}`, px: t.by[specLayout.id][0], lh: t.by[specLayout.id][1] }])),
+    layout: specLayout.label,
+    measure: 75,
+    ratios: IMAGE_RATIOS.map((r) => ({ ...r, label: ratioLabel(r), css: ratioCss(r) })),
+    cardRadius: 8,
+    icons: PAGES.icons,
+    pages: { content: PAGES.foundationsContent, imagery: PAGES.foundationsImagery },
   }));
   for (const dp of docs) {
     ops.push({ op: 'ensurePage', name: dp.page });

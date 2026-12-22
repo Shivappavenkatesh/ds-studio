@@ -596,6 +596,17 @@ export const ICON_GROUPS: { name: string; icons: string[] }[] = [
   { name: 'Contact & content', icons: ['mail', 'phone', 'location', 'calendar', 'image'] },
 ];
 
+/** Image ratios: Scales `ratio/<name>` (string variables holding the CSS aspect-ratio, for code) and number tokens. */
+export const IMAGE_RATIOS: { name: string; w: number; h: number; use: string }[] = [
+  { name: '16-9', w: 16, h: 9, use: 'Video, wide heroes and banners, image beside text on Desktop' },
+  { name: '3-2', w: 3, h: 2, use: 'Photography in articles and carousels' },
+  { name: '4-3', w: 4, h: 3, use: 'Card and list images, image beside text on Tablet' },
+  { name: '1-1', w: 1, h: 1, use: 'Thumbnails, playlist items, people and avatars' },
+  { name: '4-5', w: 4, h: 5, use: 'Portrait photography: people in Mobile heroes' },
+];
+export const ratioLabel = (r: { w: number; h: number }) => `${r.w}:${r.h}`;
+export const ratioCss = (r: { w: number; h: number }) => `${r.w} / ${r.h}`;
+
 /** Containers: how wide content runs inside the grid. Full and wide come from the layout; text and narrow are Responsive variables. */
 export const CONTAINERS: { name: string; use: string; by?: Record<LayoutId, number> }[] = [
   { name: 'full', use: 'Edge to edge: heroes, banners, footers, the ISI tray. What sits inside them returns to wide.' },
@@ -882,6 +893,7 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
   // Presets alias the duration and easing tokens, so a change to either flows through.
   core.transition = Object.fromEntries(MOTION_PRESETS.map((p) => [p.name, { $type: 'transition', $description: `${p.use}. Moves: ${p.moves}. Reduced motion: ${p.reduced}`, $value: { duration: `{duration.${p.duration}}`, delay: '0ms', timingFunction: `{easing.${p.easing}}` } }]));
   core.iconSize = Object.fromEntries(ICON_SIZES.map((x) => [x.name, { $type: 'dimension', $value: `${x.px}px`, $description: x.use }]));
+  core.aspectRatio = Object.fromEntries(IMAGE_RATIOS.map((r) => [r.name, { $type: 'number', $value: Math.round((r.w / r.h) * 10000) / 10000, $description: `${ratioLabel(r)} (CSS aspect-ratio: ${ratioCss(r)}). ${r.use}` }]));
   // One set per layout: the same token names, so code switches them with a media query (or the email build).
   const responsive = Object.fromEntries(
     layoutsOf(m).map((l) => [

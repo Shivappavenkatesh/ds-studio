@@ -975,7 +975,7 @@ test('Foundations documentation: Color and Typography pages laid out like BDS, b
   m.consolidated = true;
   const payload = figmaLibrary('acme', m, d);
   const docOps = payload.batches.flatMap((b) => b.ops).filter((o) => o.op === 'ensureDocPage') as Any[];
-  assert.deepEqual(docOps.map((o) => o.page), ['Foundations / Color', 'Foundations / Typography', 'Foundations / Spacing', 'Foundations / Shape', 'Foundations / Elevation', 'Foundations / Grid & Layout', 'Foundations / Responsive', 'Foundations / Motion', 'Foundations / Iconography']);
+  assert.deepEqual(docOps.map((o) => o.page), ['Foundations / Color', 'Foundations / Typography', 'Foundations / Spacing', 'Foundations / Shape', 'Foundations / Elevation', 'Foundations / Grid & Layout', 'Foundations / Responsive', 'Foundations / Motion', 'Foundations / Iconography', 'Foundations / Content', 'Foundations / Imagery']);
   assert.ok(!JSON.stringify(docOps).includes('#FF00FF'), 'every documented color resolves');
   const mock = mockFigma(['Inter', 'Arial']);
   vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
@@ -1197,6 +1197,66 @@ test('Foundations documentation: Grid & Layout, Responsive, Motion and Iconograp
   await send('undo');
   assert.equal(mock.gridStyles.length, 0, 'undo removes the grid styles');
   assert.equal(pg('Foundations / Motion').children.length, 0);
+});
+
+test('Foundations documentation: Content and Imagery, with ratio tokens, specimens in the text styles and images on the card radius', async () => {
+  const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
+  const m = M.sampleState('acme');
+  const d = M.sampleDiscovery('acme')!;
+  m.discovery = d;
+  m.consolidated = true;
+  const payload = figmaLibrary('acme', m, d);
+  const flat = payload.batches.flatMap((b) => b.ops) as Any[];
+  // Ratio tokens: CSS aspect-ratio strings in Scales, numbers in the code export.
+  assert.deepEqual(flat.filter((o) => o.op === 'ensureVariable' && o.name.startsWith('ratio/')).map((o) => [o.name, o.valuesByMode.Value.string]), [['ratio/16-9', '16 / 9'], ['ratio/3-2', '3 / 2'], ['ratio/4-3', '4 / 3'], ['ratio/1-1', '1 / 1'], ['ratio/4-5', '4 / 5']]);
+  const t = M.tokens(m, d) as Any;
+  assert.equal(t.core.aspectRatio['16-9'].$value, 1.7778);
+  assert.equal(t.core.aspectRatio['4-5'].$value, 0.8);
+  const docs = flat.filter((o) => o.op === 'ensureDocPage');
+  assert.ok(!JSON.stringify(docs).includes('#FF00FF'), 'every documented color resolves');
+
+  const mock = mockFigma(['Inter', 'Arial']);
+  vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
+  const send = (type: string, p?: unknown) => mock.figma.ui.onmessage({ type, payload: p });
+  await send('load', JSON.parse(JSON.stringify(payload)));
+  await send('apply');
+  const result = mock.messages.find((x: Any) => x.type === 'result');
+  assert.equal(result.failed.length, 0, result.failed.map((f: Any) => f.error).join('; '));
+  assert.equal(result.warnings?.length ?? 0, 0, (result.warnings ?? []).join('; '));
+
+  const pg = (n: string) => mock.pages.find((p: Any) => p.name === n);
+  const find = (n: Any, f: (x: Any) => boolean, out: Any[] = []): Any[] => { if (f(n)) out.push(n); (n.children ?? []).forEach((c: Any) => find(c, f, out)); return out; };
+  const tok = (n: string) => mock.variables.find((x: Any) => x.name === n);
+  const names = (page: string, prefix: string) => pg(page).children.map((f: Any) => f.name.replace(prefix, ''));
+  assert.deepEqual(names('Foundations / Content', 'Foundations · Content · '), ['CT00 Voice, tone & writing', 'CT01 Regulatory copy patterns']);
+  assert.deepEqual(names('Foundations / Imagery', 'Foundations · Imagery · '), ['IM00 Ratios, crops & corners', 'IM01 Photography, text on images & alt text']);
+
+  // Content: specimens set in the Desktop text styles; the claim anatomy has its 7 numbered parts.
+  const [ct0, ct1] = pg('Foundations / Content').children;
+  const style = (n: string) => mock.styles.find((s: Any) => s.name === n).id;
+  assert.ok(find(ct0, (x) => x.type === 'TEXT' && x.textStyleId === style('Desktop/Heading 3')).length >= 2, 'audience specimens use Heading 3');
+  const anatomy = find(ct1, (x) => x.name === 'Claim anatomy')[0];
+  assert.equal(find(anatomy, (x) => /^Marker \d$/.test(x.name)).length, 7);
+  assert.ok(find(anatomy, (x) => x.type === 'TEXT' && x.textStyleId === style('Desktop/Heading 1')).length === 1);
+  assert.ok(find(anatomy, (x) => x.type === 'TEXT' && x.textStyleId === style('Desktop/Legal')).length >= 3, 'footnote, reference and job code in Legal');
+  assert.ok(find(ct1, (x) => x.type === 'TEXT' && x.characters.includes('is a prescription medicine')).length >= 1, 'indication is in the specimen');
+
+  // Imagery: one sample per ratio at the true ratio, on the card radius, with the image icon.
+  const [im0, im1] = pg('Foundations / Imagery').children;
+  for (const [label, w] of [['16:9', 284], ['3:2', 240], ['4:3', 213], ['1:1', 160], ['4:5', 128]] as const) {
+    const img = find(im0, (x) => x.name === `Image ${label}`)[0];
+    assert.deepEqual([img.width, img.height], [w, 160], label);
+    assert.equal(img.boundVariables.topLeftRadius.id, tok('radius/card').id, `${label} on radius/card`);
+    assert.equal(find(img, (x) => x.type === 'INSTANCE' && x.mainComponent?.name === 'Icon/image').length, 1);
+  }
+  assert.equal(find(im0, (x) => x.name === 'Focal point').length, 5);
+  assert.ok(find(im1, (x) => x.type === 'TEXT' && /Actor portrayal\.$/.test(x.characters)).length >= 1);
+
+  const verify = mock.messages.find((x: Any) => x.type === 'verify');
+  assert.equal(verify.mismatches.length, 0, verify.mismatches.join('; '));
+  await send('undo');
+  assert.equal(pg('Foundations / Imagery').children.length, 0);
+  assert.ok(!mock.variables.some((x: Any) => x.name.startsWith('ratio/')), 'undo removes the ratio tokens');
 });
 
 test('Components bound to the foundation tokens: padding, gaps, borders, icon sizes and overlay elevation', async () => {
