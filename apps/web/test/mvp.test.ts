@@ -15,6 +15,7 @@ import * as E from '../src/evidence.ts';
 import { preview as previewOf } from '../src/preview.ts';
 import * as D from '../src/componentDocs.ts';
 import { SPECS, specById } from '../src/specs.ts';
+import * as S from '../src/specs.ts';
 import { drawSpec, stressCases } from '../src/specPreview.ts';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -272,7 +273,7 @@ test('figma library: brand and layout modes, aliases resolve, a style set per la
   assert.ok(pl.components.filter((c) => comps.find((x) => x.id === c.id)?.kind === 'input').every((c) => c.set === 'Text Input'), 'found inputs map to the Text Input family');
   assert.equal(new Set(sum.componentSets).size, sum.componentSets.length, 'no two sets share a name');
   assert.equal(pl.components.length, comps.length, 'every proposed component is indexed');
-  assert.ok(pl.components.filter((c) => c.set === 'Button').length === comps.filter((c) => c.kind === 'button').length);
+  assert.ok(pl.components.filter((c) => c.set === 'Button').length === comps.filter((c) => c.kind === 'button' && c.role !== 'icon').length, 'every button type except the icon button, which is its own component');
   const trees = ops.flatMap((o) => (o.op === 'ensureComponentTree' ? [o] : []));
   assert.ok(trees.some((t) => t.page === 'Components / ISI' && t.name === 'Boxed Warning'));
   assert.ok(comps.filter((c) => c.kind === 'isi').every((c) => pl.components.find((x) => x.id === c.id)?.set === 'ISI'), 'found ISI modules map to the ISI family');
@@ -319,7 +320,7 @@ test('edits from Figma: classified and locked, accepted into the system and back
   assert.equal(by(incoming[2]!.key).locked, true, 'safety border is locked');
   assert.equal(by(incoming[3]!.key).item, 'f-type');
   const field = M.components(m, d).find((c) => c.kind === 'input')!;
-  assert.equal(by(incoming[4]!.key).item, `c-${field.id}`);
+  assert.equal(by(incoming[4]!.key).item, M.itemOf(field), 'a found field belongs to the system component that replaces it');
   assert.ok(by(incoming[5]!.key).locked && by(incoming[5]!.key).structure, 'boxed warning is pharma-locked');
   assert.equal(mergeIncoming(m, d, incoming, 'Acme DS', 'T2'), 0, 'the same report adds nothing');
 
@@ -508,7 +509,7 @@ test('tokens: DTCG 2025.10, three levels, modes never in names, and checks that 
   assert.equal(t.base.color.primary['500'].$extensions['com.ds-studio'].origin, 'inferred');
   assert.equal(t.base.space['1'].$extensions['com.ds-studio'].origin, 'default');
   assert.equal(t.component.button.radius.$value, '{role.radius.control}', 'Button’s tokens come from its spec');
-  assert.equal(t.component.card.content.radius.$value, '{role.radius.surface}');
+  assert.equal(t.component.card.radius.$value, '{role.radius.surface}', 'Card’s tokens come from its spec too');
   const checks = tokenChecks(t, m.brands.map((b) => b.id));
   assert.deepEqual(tokenErrors(checks), [], 'the generated tokens pass');
   const fail = (mutate: (x: Any) => void, id: string) => {
@@ -653,7 +654,7 @@ test('proof components: one record for tokens, previews and docs; Stable only wh
   m.consolidated = true;
   const d = m.discovery!;
   const t = tokens(m, d) as Any;
-  assert.deepEqual(M.systemSpecs(m, d).map((s) => s.id), ['button', 'hero', 'isi'], 'the capture found all three');
+  assert.ok(['button', 'hero', 'isi'].every((id) => M.systemSpecs(m, d).some((s) => s.id === id)), 'the capture found all three');
   assert.ok(d.variants.some((v) => v.kind === 'hero'), 'heroes are captured');
   // One review item per proof component, in place of the found roles it replaces.
   const ids = M.items(m).map((i) => i.id);
@@ -661,7 +662,7 @@ test('proof components: one record for tokens, previews and docs; Stable only wh
   assert.equal(M.itemOf(M.components(m, d).find((c) => c.kind === 'isi')!), 'c-isi');
   // Tokens: every spec value is a component token pointing at a role token; the build still passes.
   assert.deepEqual(tokenErrors(tokenChecks(t, m.brands.map((b) => b.id))), []);
-  for (const s of SPECS) for (const x of s.tokens) assert.match(t.component[s.id] ? JSON.stringify(D.chainOf(t, `component.${s.id}.${x.name}`, {})) : '', /role\./, `${s.id}.${x.name}`);
+  for (const s of M.systemSpecs(m, d)) for (const x of s.tokens) assert.match(JSON.stringify(D.chainOf(t, `component.${s.id}.${x.name}`, {})), /role\./, `${s.id}.${x.name}`);
   assert.equal(t.component.button.primary.background.$value, '{role.brand.primary}');
   // Previews draw the resolved values, per brand and per width.
   const btn = specById('button')!;
@@ -710,4 +711,76 @@ test('proof components: one record for tokens, previews and docs; Stable only wh
   assert.deepEqual(rec.props.emphasis.values, ['primary', 'secondary', 'tertiary', 'danger']);
   assert.equal(rec.tokens['--ds-button-radius'], 'var(--ds-radius-control)');
   assert.equal(D.platformMap(btn).length, 6);
+});
+
+test('the 25 components: one record each, drawn from tokens, and the phase 4 gate', () => {
+  const m = M.sampleState('lumen');
+  m.discovery = M.sampleDiscovery('lumen');
+  m.consolidated = true;
+  const d = m.discovery!;
+  const t = tokens(m, d) as Any;
+  // The scope's 25, in its order, each with a permanent ID.
+  assert.deepEqual(SPECS.map((s) => s.name), ['Button', 'Icon Button', 'Link', 'Text Field', 'Select', 'Checkbox', 'Radio', 'Search', 'Hero', 'Card', 'Accordion', 'Tabs', 'Table', 'Alert', 'Dialog', 'Global Header', 'Footer', 'Important Safety Information', 'Boxed Warning', 'Safety Callout', 'References', 'Footnote', 'Data Callout', 'HCP Gate', 'Exit-Site Notice']);
+  assert.equal(new Set(SPECS.map((s) => s.uid)).size, 25);
+  assert.deepEqual(M.systemSpecs(m, d).length, 25, 'the Lumen sample has every one');
+  for (const s of SPECS) {
+    const names = new Set(s.tokens.map((x) => x.name));
+    assert.equal(names.size, s.tokens.length, `${s.id}: token names are unique`);
+    assert.equal(s.mlr, s.layer === 'pharma', `${s.id}: pharma components need the MLR reviewer, core ones don’t`);
+    for (const p of s.pairs) assert.ok(names.has(p.fg) && names.has(p.bg), `${s.id}: pair ${p.label} uses its own tokens`);
+    for (const x of s.targets) assert.ok(names.has(x.token), `${s.id}: target ${x.token}`);
+    for (const st of s.states) for (const k of st.tokens) assert.ok(names.has(k), `${s.id}: state ${st.id} token ${k}`);
+    for (const z of s.sizes) for (const k of z.tokens) assert.ok(names.has(k), `${s.id}: size token ${k}`);
+    for (const l of s.looks ?? []) for (const [k, v] of Object.entries(l.choice ?? {})) assert.ok(s.choices.find((c) => c.id === k)?.options.some((o) => o.id === v), `${s.id}: look ${l.label} uses a real option`);
+    if (s.mlr) for (const f of s.fields.filter((x) => x.type === 'rich text')) assert.equal(f.max, undefined, `${s.id}.${f.id}: approved text is never shortened`);
+    // Every token resolves to a value in every brand.
+    for (const b of m.brands) {
+      const v = D.specValues(t, s, { brand: b.id, layout: 'desktop' });
+      for (const x of s.tokens) assert.ok(v[x.name], `${s.id}.${x.name} resolves in ${b.name}`);
+    }
+    // Drawings use only token values: no typed-in colors, no realistic figures in the text.
+    const v = D.specValues(t, s, { brand: m.brands[0]!.id, layout: 'mobile' });
+    const button = D.specValues(t, specById('button')!, { brand: m.brands[0]!.id, layout: 'mobile' });
+    const allowed = new Set([...Object.values(v), ...Object.values(button)].flatMap((x) => x.match(/#[0-9A-F]{6}\b/gi) ?? []).map((h) => h.toUpperCase()));
+    for (const k of stressCases(s.id)) {
+      const html = drawSpec(s, v, { ...k.opts, button });
+      assert.ok(html.length > 100, `${s.id} draws ${k.label}`);
+      assert.deepEqual((html.match(/#[0-9A-F]{6}\b/gi) ?? []).filter((h) => !allowed.has(h.toUpperCase())), [], `${s.id}: ${k.label} draws from its tokens`);
+      assert.ok(!/\b\d+(\.\d+)?\s?(mo|months)\b|\b\d+%/.test(html.replace(/<[^>]+>/g, ' ')), `${s.id}: no realistic figures`);
+    }
+    // Checks that run on the values pass in this sample.
+    assert.ok(D.specEvidence(m, d, s, t).proof.done, `${s.id}: contrast and size pass in Lumen`);
+  }
+  // Found roles map to the right component; anything else goes to the backlog.
+  const of = (kind: string, role: string, splitFrom?: string) => S.specFor({ kind: kind as Any, role, ...(splitFrom ? { splitFrom } : {}) })?.id;
+  assert.equal(of('checkbox', 'radio'), 'radio');
+  assert.equal(of('checkbox', 'checkbox'), 'checkbox');
+  assert.equal(of('input', 'search'), 'search');
+  assert.equal(of('button', 'icon'), 'icon-button');
+  assert.equal(of('modal', 'exit'), 'exit-notice');
+  assert.equal(of('modal', 'dialog'), 'dialog');
+  assert.equal(of('references', 'footnote'), 'footnote');
+  assert.equal(of('navigation', 'portal-header'), 'header');
+  assert.equal(of('clinical', 'chart'), undefined, 'charts are on the backlog');
+  assert.equal(of('button', 'filled', 'c-x'), undefined, 'a component split off in the review stays its own');
+  const back = D.backlog(m, d);
+  assert.ok(back.some((x) => x.c.kind === 'clinical' && x.c.role === 'chart' && x.c.pages > 0), 'the backlog keeps page counts');
+  assert.ok(!M.items(m).some((i) => back.some((x) => i.id === `c-${x.c.id}`)), 'backlog components aren’t review items');
+  // The phase 4 gate: 21 of 25 Stable, every safety component among them.
+  const stable = (id: string) => {
+    const s = specById(id)!;
+    D.recordDocs(m, id, { builtBy: 'Noor Haddad', when: 'x', whenNot: 'x', dos: 'x', donts: 'x', devNotes: 'x', srNotes: 'x', why: 'x', visual: { by: 'Ana Ruiz', at: '2026-12-22T10:00:00Z' }, ...(s.mlr ? { mlr: { by: 'Dana Wells', at: '2026-12-22T10:00:00Z' } } : {}) }, 'Docs');
+    E.recordEvidence(m, id, s.layer === 'pharma' ? { precedent: [E.CLIENT_PAGES], precedentNote: 'As approved', regulatory: 'Client SOP 12' } : { precedent: ['Carbon', 'Material', 'GOV.UK'], precedentNote: 'Same anatomy' });
+    m.checks = { ...m.checks, stress: { ...m.checks?.stress, [id]: { at: '2026-12-22T10:00:00Z', total: 6, failures: [], fp: D.specFingerprint(m, d, s) } as Any } };
+    m.status[`c-${id}`] = 'review';
+    M.decide(m, `c-${id}`, true, 'Ben Okafor');
+    assert.equal(D.specLifecycle(m, d, s), 'stable', `${id} reaches Stable`);
+  };
+  const gate = () => D.phase4Gate(m, d).map((r) => r.ok);
+  assert.deepEqual(gate(), [null, null, null, null], 'nothing is Stable yet');
+  const first = SPECS.map((s) => s.id).filter((id) => id !== 'boxed-warning').slice(0, 21);
+  first.slice(0, 20).forEach(stable);
+  assert.deepEqual(gate(), [null, true, null, true], '20 Stable, the boxed warning not yet');
+  stable('boxed-warning');
+  assert.deepEqual(gate(), [true, true, true, true], '21 Stable with every safety component: the gate passes');
 });

@@ -7,7 +7,7 @@
 import type { Discovery } from './discovery.ts';
 import { CLIENT_PAGES, contrastRatio, precedentNeeded, precedentSources, standardFor, type Evidence, type Lifecycle, type ProofCheck, type ThemeProof } from './evidence.ts';
 import { components, statusOf, systemSpecs, themes, type LayoutId, type MvpState, type Signed, type SpecDocs } from './mvp.ts';
-import { REQUIRED_STATES, SPECS, specById, specFor, tokenPath, type Spec, type SpecId } from './specs.ts';
+import { PROOF_IDS, REQUIRED_STATES, SAFETY_IDS, SPECS, specById, specFor, tokenPath, type Spec, type SpecId } from './specs.ts';
 import type { Vals } from './specPreview.ts';
 import { EXT, cssNameOf, tokenChecks, tokens, type Token } from './tokensExport.ts';
 
@@ -124,7 +124,7 @@ export function specEvidence(m: MvpState, d: Discovery, s: Spec, t = tokens(m, d
   const layer = { layer: s.layer };
   const sources = (input.precedent ?? []).filter((x) => precedentSources(layer).includes(x));
   const note = input.precedentNote?.trim() ?? '';
-  const st = standardFor({ kind: s.kinds[0] ?? 'button', role: '' });
+  const st = standardFor({ kind: s.kinds[0] ?? 'button', role: s.roles?.[0] ?? '' });
   const regulatory = input.regulatory?.trim() ?? '';
   const byTheme = specProof(m, d, s, t);
   const all = byTheme.flatMap((x) => x.checks);
@@ -280,7 +280,7 @@ export function phase3Gate(m: MvpState, d: Discovery): GateRow[] {
   const pr = m.proofReviews ?? {};
   const gaps = (pr.developer?.gaps ?? '').split('\n').map((x) => x.trim()).filter(Boolean);
   return [
-    ...SPECS.map((s) => {
+    ...SPECS.filter((s) => PROOF_IDS.includes(s.id)).map((s) => {
       if (!inSystem.includes(s)) return { label: `${s.name} reaches Stable`, ok: false, detail: 'Not in this system: the capture didn’t find it and no reviewer has requested it' };
       const rows = checklist(m, d, s, t);
       const left = rows.filter((r) => r.ok !== true);
@@ -289,6 +289,30 @@ export function phase3Gate(m: MvpState, d: Discovery): GateRow[] {
     { label: 'An outside designer builds a page from the docs alone', ok: pr.designer ? pr.designer.ok : null, detail: pr.designer ? `${pr.designer.by}, ${pr.designer.at.slice(0, 10)}: ${pr.designer.page}${pr.designer.ok ? '' : ' (needed help)'}${pr.designer.notes ? ` · ${pr.designer.notes}` : ''}` : 'Not done yet' },
     { label: 'A developer finds no gaps in the handoff', ok: pr.developer ? !gaps.length : null, detail: pr.developer ? `${pr.developer.by}, ${pr.developer.at.slice(0, 10)}: ${gaps.length ? `${gaps.length} ${gaps.length === 1 ? 'gap' : 'gaps'}: ${gaps.join('; ')}` : 'no gaps'}` : 'Not done yet' },
   ];
+}
+// ---------------------------------------------------------------- the phase 4 gate: the 25 components
+/** Stable needed for the phase 4 gate: at least 21 of the 25, including every safety component. */
+export const PHASE4_STABLE = 21;
+export function phase4Gate(m: MvpState, d: Discovery): GateRow[] {
+  const t = tokens(m, d);
+  const inSystem = systemSpecs(m, d);
+  const lifeOf = (s: Spec) => (inSystem.includes(s) ? specLifecycle(m, d, s, t) : null);
+  const stable = SPECS.filter((s) => lifeOf(s) === 'stable');
+  return [
+    { label: `At least ${PHASE4_STABLE} of the ${SPECS.length} components are Stable`, ok: stable.length >= PHASE4_STABLE ? true : null, detail: `${stable.length} Stable${stable.length ? `: ${stable.map((s) => s.name).join(', ')}` : ''}` },
+    ...SAFETY_IDS.map((id) => {
+      const s = specById(id) as Spec;
+      const life = lifeOf(s);
+      return { label: `${s.name} is Stable`, ok: life === 'stable' ? true : life ? null : false, detail: !life ? 'Not in this system: the capture didn’t find it and no reviewer has requested it. Every safety component must be Stable.' : life === 'stable' ? 'Every checklist item done, with the MLR sign-off' : `${life === 'candidate' ? 'Candidate' : 'Draft'}: ${checklist(m, d, s, t).filter((r) => r.ok === true).length} of 9 checklist items done` };
+    }),
+  ];
+}
+/** Found on the client's sites but not one of the 25: kept on a backlog with its page count, not built in this release. */
+export function backlog(m: MvpState, d: Discovery): { c: ReturnType<typeof components>[number]; why: string }[] {
+  return components(m, d)
+    .filter((c) => !specFor(c))
+    .map((c) => ({ c, why: c.splitFrom ? 'Split off in the capture review' : c.addedOn ? 'Added in the capture review' : 'Not one of the 25 components of this release' }))
+    .sort((a, b) => b.c.pages - a.c.pages);
 }
 /** A person who built a component isn't an outside reviewer of its docs. */
 export function builders(m: MvpState): string[] {

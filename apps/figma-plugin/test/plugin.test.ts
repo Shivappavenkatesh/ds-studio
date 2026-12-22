@@ -546,7 +546,7 @@ test('Button family at BDS depth: 144 variants, component tokens, typography var
   const page = mock.pages.find((p: Any) => p.name === 'Components / Button');
   const set = (n: string) => page.children.find((x: Any) => x.type === 'COMPONENT_SET' && x.name === n);
   const button = set('Button');
-  const types = M.components(m, d).filter((c) => c.kind === 'button').length;
+  const types = M.components(m, d).filter((c) => c.kind === 'button' && c.role !== 'icon').length; // Icon Button is its own component
   assert.equal(button.children.length, types * 4 * 3 * 2 * 2, 'Type × State × Icon position × Theme × Size');
   const v = (name: string) => button.children.find((c: Any) => c.name === name);
   const comp = (n: string) => mock.variables.find((x: Any) => x.name === n);

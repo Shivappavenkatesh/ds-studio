@@ -351,6 +351,13 @@ const ROLE_NAMES: Record<string, string> = {
   'button|outline': 'Secondary button',
   'button|text': 'Tertiary button',
   'button|danger': 'Danger button',
+  'button|icon': 'Icon button',
+  'link|inline': 'Link in text',
+  'link|standalone': 'Standalone link',
+  'alert|info': 'Info alert',
+  'alert|success': 'Success alert',
+  'alert|warning': 'Warning alert',
+  'alert|danger': 'Error alert',
   'hero|hero': 'Hero',
   'card|feature': 'Feature card',
   'card|content': 'Content card',
@@ -375,6 +382,7 @@ const ROLE_NAMES: Record<string, string> = {
   'safety|boxed-warning': 'Boxed warning',
   'safety|callout': 'Safety callout',
   'references|list': 'Reference list',
+  'references|footnote': 'Footnote',
   'hcp-gate|interstitial': 'HCP verification gate',
   'clinical|chart': 'Efficacy chart',
   'clinical|study-design': 'Study design',
@@ -534,7 +542,7 @@ export const systemSpecs = (m: MvpState, d: Discovery): Spec[] => {
   return SPECS.filter((s) => cs.some((c) => specFor(c) === s) || !!m.docs?.[s.id]?.request);
 };
 /** The review item a found component belongs to: its proof component's, if one replaces it. */
-export const itemOf = (c: Pick<Component, 'id' | 'kind' | 'splitFrom'>) => `c-${specFor(c)?.id ?? c.id}`;
+export const itemOf = (c: Pick<Component, 'id' | 'kind' | 'role' | 'splitFrom'>) => `c-${specFor(c)?.id ?? c.id}`;
 export function components(m: MvpState, d: Discovery): Component[] {
   const gs = groupsOf(m, d).filter((g) => !excluded(m, g.id));
   const merged = gs.filter((g) => g.decide && m.decisions[g.id] === 'merge' && !excluded(m, g.decide.into));
@@ -927,6 +935,7 @@ export function componentChannels(m: MvpState, c: Pick<Component, 'kind'>): Chan
 export const RESPONSIVE: Record<Kind, Record<LayoutId, string>> = {
   button: { desktop: 'Hugs its label, 40px tall', tablet: 'Hugs its label, 40px tall', mobile: 'Full width in forms and stacked actions, 48px tall', email: 'Bulletproof table cell, 44px tall, square in Outlook' },
   hero: { desktop: 'Text and media side by side, section padding top and bottom', tablet: 'Text and media side by side, narrower', mobile: 'Media above the text, full width; buttons stack full width', email: '' },
+  link: { desktop: 'Inline in text or on its own line', tablet: 'Same', mobile: 'Standalone links get a 44px tap area', email: 'Underlined, in the brand color' },
   card: { desktop: '3 across', tablet: '2 across', mobile: '1 across, full width', email: '2 across, stacking to 1 on phones' },
   input: { desktop: 'Fixed width in a 2-column form', tablet: 'Full column width', mobile: 'Full width, 16px text so iOS does not zoom', email: '' },
   dropdown: { desktop: 'Custom list', tablet: 'Custom list', mobile: 'Native picker', email: '' },
@@ -936,6 +945,7 @@ export const RESPONSIVE: Record<Kind, Record<LayoutId, string>> = {
   table: { desktop: 'All columns', tablet: 'All columns, tighter padding', mobile: 'First column fixed, the rest scroll sideways', email: '3 columns at most' },
   navigation: { desktop: 'Full menu in the header', tablet: 'Condensed menu', mobile: 'Menu button opens a full-screen menu', email: 'Logo bar only; footer keeps unsubscribe and legal links' },
   modal: { desktop: 'Centred, 560px', tablet: 'Centred, 560px', mobile: 'Full-screen sheet', email: '' },
+  alert: { desktop: 'Full width of its column', tablet: 'Full width', mobile: 'Full width; the close button has a 44px tap area', email: '' },
   isi: { desktop: 'Pinned tray, 25% of the viewport', tablet: 'Pinned tray, 25% of the viewport', mobile: 'Collapsed tray with Expand; full text stays in the page', email: 'Full ISI in the body after the message; summary above the fold' },
   safety: { desktop: 'Same structure on every layout', tablet: 'Same structure', mobile: 'Same structure, full width', email: 'Same structure, full width' },
   references: { desktop: 'Legal size, numbered', tablet: 'Legal size, numbered', mobile: 'Legal size, numbered', email: '13px, numbered' },
@@ -1010,9 +1020,9 @@ export function items(m: MvpState): Item[] {
   if (!d || !m.consolidated) return [];
   return [
     ...FOUNDATION_ITEMS.map((f) => ({ id: f.id, area: 'foundations' as const, name: f.name, reviewer: reviewerFor(m, ['foundations']) })),
-    // A proof component is one review item, in place of the found components it replaces.
+    // A system component is one review item, in place of the found components it replaces. Found components that
+    // aren't one of the 25 are on the backlog: not built in this release, so not reviewed.
     ...systemSpecs(m, d).map((s) => ({ id: `c-${s.id}`, area: 'components' as const, name: s.name, layer: s.layer, reviewer: reviewerFor(m, s.layer === 'pharma' ? ['pharma', 'components'] : ['components']) })),
-    ...components(m, d).filter((c) => !specFor(c)).map((c) => ({ id: `c-${c.id}`, area: 'components' as const, name: c.name, layer: c.layer, reviewer: reviewerFor(m, c.layer === 'pharma' ? ['pharma', 'components'] : ['components']) })),
     ...m.brands.map((b) => ({ id: `b-${b.id}`, area: 'brands' as const, name: `${b.name} theme`, reviewer: reviewerFor(m, [b.id, 'brands']) })),
   ];
 }

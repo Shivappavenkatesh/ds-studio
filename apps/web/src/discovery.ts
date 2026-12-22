@@ -8,12 +8,13 @@
 /** 'email': a set of HTML email templates, captured as pages of the site `email://<brand>`. */
 export type SiteType = 'corporate' | 'hcp' | 'patient' | 'support' | 'email';
 export type PageType = 'home' | 'corporate' | 'product' | 'hcp' | 'patient' | 'support' | 'email';
-export type Kind = 'button' | 'hero' | 'card' | 'input' | 'dropdown' | 'checkbox' | 'tabs' | 'accordion' | 'table' | 'navigation' | 'modal' | 'isi' | 'safety' | 'references' | 'hcp-gate' | 'clinical';
+export type Kind = 'button' | 'hero' | 'link' | 'card' | 'input' | 'dropdown' | 'checkbox' | 'tabs' | 'accordion' | 'table' | 'navigation' | 'modal' | 'alert' | 'isi' | 'safety' | 'references' | 'hcp-gate' | 'clinical';
 export type Layer = 'core' | 'pharma';
 
 export const KIND_META: Record<Kind, { label: string; layer: Layer }> = {
   button: { label: 'Buttons', layer: 'core' },
   hero: { label: 'Heroes', layer: 'core' },
+  link: { label: 'Links', layer: 'core' },
   card: { label: 'Cards', layer: 'core' },
   input: { label: 'Inputs', layer: 'core' },
   dropdown: { label: 'Dropdowns', layer: 'core' },
@@ -23,6 +24,7 @@ export const KIND_META: Record<Kind, { label: string; layer: Layer }> = {
   table: { label: 'Tables', layer: 'core' },
   navigation: { label: 'Navigation', layer: 'core' },
   modal: { label: 'Modals', layer: 'core' },
+  alert: { label: 'Alerts', layer: 'core' },
   isi: { label: 'ISI modules', layer: 'pharma' },
   safety: { label: 'Safety blocks', layer: 'pharma' },
   references: { label: 'References', layer: 'pharma' },
@@ -410,6 +412,14 @@ function sampleElements(site: SampleSite, path: string, i: number, r: () => numb
   if (/efficacy|os-data|pfs-data/.test(path)) add('clinical', 'chart', { fill: drift });
   if (/study-design|clinical-trials/.test(path)) add('clinical', 'study-design');
   if (/efficacy|moa/.test(path)) add('clinical', 'endpoint-stat', { size: [36, 40, 48][i % 3] });
+  // Fixed, colorless additions (no random draws, no fills), so the palettes and the other samples stay as they were.
+  if (i % 2 === 0) add('button', 'icon', { radius: site.radius });
+  add('link', 'inline');
+  if (/resources|downloads|publications|site-map|support/.test(path)) add('link', 'standalone');
+  if (/enroll|eligibility|request-rep|samples|sign-up/.test(path)) add('checkbox', 'radio');
+  if (/enroll|eligibility|request-rep|contact|forms/.test(path)) add('alert', 'info');
+  if (/report-ae|safety-update|refills/.test(path)) add('alert', 'warning');
+  if (site.type === 'hcp' && /efficacy|dosing|os-data|pfs-data|moa/.test(path)) add('references', 'footnote');
   return out;
 }
 

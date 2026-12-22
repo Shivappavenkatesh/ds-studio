@@ -128,6 +128,7 @@ async function launch(chrome: string): Promise<{ proc: ChildProcess; port: numbe
 /** States worth a picture, by kind. Every web component is also photographed at mobile width. */
 const STATES: Partial<Record<Kind, Exclude<ShotState, 'mobile'>[]>> = {
   button: ['hover', 'focus'],
+  link: ['hover', 'focus'],
   input: ['hover', 'focus'],
   dropdown: ['hover', 'focus', 'open'],
   checkbox: ['hover', 'focus'],

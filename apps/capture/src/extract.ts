@@ -170,6 +170,11 @@ export function extractPage(): Extracted {
     const c = cls(el);
     if (/reference|citation|footnote/.test(c) && (el.matches('ol,ul') || el.querySelector('ol,ul'))) add(el, 'references', 'list', { size: Math.round(parseFloat(getComputedStyle(el).fontSize)) });
   }
+  // A footnote: a short note named footnote with no list in it (a list of them is the reference list above).
+  for (const el of q('[class*="footnote" i]')) {
+    if (seen.has(el) || el.matches('ol,ul') || el.querySelector('ol,ul') || el.closest('ol,ul') || !text(el) || text(el).length > 600) continue;
+    add(el, 'references', 'footnote');
+  }
   for (const el of q('canvas,svg,[class*="chart" i],[class*="graph" i]')) {
     if (el.matches('svg') && el.getBoundingClientRect().width < 160) continue;
     if (/chart|graph/.test(cls(el)) || el.matches('canvas')) add(el, 'clinical', 'chart');
@@ -196,6 +201,14 @@ export function extractPage(): Extracted {
     if (hex(s.backgroundColor) || s.backgroundImage !== 'none' || el.querySelector('img,picture,video')) hero = el;
   }
   if (hero) add(hero, 'hero', 'hero', { size: Math.round(parseFloat(getComputedStyle(hero.querySelector('h1,h2') ?? hero).fontSize)) });
+  // Alerts: a live region or a block named alert, notice or notification. Safety callouts were taken above.
+  for (const el of q('[role="alert"],[role="status"],[class*="alert" i],[class*="notice" i],[class*="notification" i]')) {
+    if (seen.has(el) || el.closest('header,footer,nav,dialog,[role="dialog"]') || el.parentElement?.closest('[role="alert"],[role="status"],[class*="alert" i],[class*="notice" i],[class*="notification" i]')) continue;
+    const t = text(el);
+    if (!t || t.length > 400 || el.getBoundingClientRect().width < 120) continue;
+    const c = `${cls(el)} ${el.getAttribute('role') ?? ''}`;
+    add(el, 'alert', /error|danger|critical/.test(c) ? 'danger' : /warn|caution/.test(c) ? 'warning' : /success|confirm/.test(c) ? 'success' : 'info');
+  }
   for (const el of q('header,[role="banner"]')) add(el, 'navigation', /hcp|portal/.test(cls(el)) ? 'portal-header' : 'header');
   for (const el of q('footer,[role="contentinfo"]')) add(el, 'navigation', 'footer');
   for (const el of q('button,[role="button"],input[type="submit"],input[type="button"],a[class*="btn" i],a[class*="button" i],a[class*="cta" i]')) {
@@ -205,7 +218,9 @@ export function extractPage(): Extracted {
     const bordered = parseFloat(s.borderTopWidth) > 0 && !!hex(s.borderTopColor);
     const m = fill ? /#(..)(..)(..)/.exec(fill) : null;
     const red = m ? parseInt(m[1] as string, 16) > 150 && parseInt(m[2] as string, 16) < 90 && parseInt(m[3] as string, 16) < 90 : false;
-    const role = red || /adverse event|report (a |an )?side effect/i.test(text(el)) ? 'danger' : fill && fill !== '#FFFFFF' ? 'filled' : bordered ? 'outline' : 'text';
+    // An icon button: no visible words, only an icon (it is named by aria-label or a title).
+    const iconOnly = !text(el) && !!el.querySelector('svg,img,i,[class*="icon" i]');
+    const role = iconOnly ? 'icon' : red || /adverse event|report (a |an )?side effect/i.test(text(el)) ? 'danger' : fill && fill !== '#FFFFFF' ? 'filled' : bordered ? 'outline' : 'text';
     add(el, 'button', role, { size: Math.round(parseFloat(s.fontSize)) });
   }
   // Email ("bulletproof") buttons: a short link that is the only content of a filled table cell, or a padded link with a fill.
@@ -248,6 +263,13 @@ export function extractPage(): Extracted {
   }
   for (const el of q('table')) add(el, 'table', /compar|formulary|coverage/.test(cls(el)) ? 'comparison' : 'data');
 
+  // Links: in a sentence, or on their own line. Navigation, buttons and links inside other components are theirs.
+  for (const el of q('a[href]')) {
+    if (seen.has(el) || el.closest('nav,header,footer,[role="tablist"],[role="dialog"],dialog,button,[data-ds-cap]') || !text(el)) continue;
+    const block = el.closest('p,li,td,dd,figcaption');
+    const inline = !!block && text(block).length > text(el).length + 3;
+    add(el, 'link', inline ? 'inline' : 'standalone', { size: Math.round(parseFloat(getComputedStyle(el).fontSize)) });
+  }
   // Same-origin links for the crawl.
   const links = new Set<string>();
   for (const a of Array.from(document.querySelectorAll('a[href]'))) {

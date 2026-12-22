@@ -175,6 +175,17 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
   put(['role', 'motion', 'micro'], 'transition', ref('base', 'transition', 'micro'), 'Hover and pressed changes', 'default');
   put(['role', 'motion', 'expand'], 'transition', ref('base', 'transition', 'expand'), 'Opening and closing in place: accordions, the ISI tray', 'default');
   put(['role', 'media', 'hero'], 'number', ref('base', 'aspect-ratio', '4-3'), 'Shape of hero media', 'default');
+  // Feedback, overlays and small controls (the phase 4 components).
+  roleColor(['status', 'info'], ['primary', 600], 'Information messages');
+  for (const [k, ramp] of [['info', 'primary'], ['success', 'success'], ['warning', 'warning'], ['danger', 'danger']] as const) { roleColor(['status', `${k}-surface`], [ramp, 50], `Background of ${k} messages`); roleColor(['status', `${k}-strong`], [ramp, 800], `Bar and icon of ${k} messages: 3:1 on their background`); }
+  roleColor(['surface', 'inverse'], ['neutral', 900], 'Dark surface: the footer');
+  put(['role', 'overlay', 'scrim'], 'color', colorValue('#000000', 0.5), 'Covers the page behind dialogs and gates', 'default');
+  put(['role', 'radius', 'small'], 'dimension', px(4), 'Small corners: checkboxes, alerts', 'default');
+  put(['role', 'radius', 'full'], 'dimension', px(999), 'Fully round: radios, pills, search', 'default');
+  put(['role', 'size', 'indicator'], 'dimension', px(20), 'Checkbox and radio box', 'default');
+  put(['role', 'size', 'target'], 'dimension', px(24), 'Smallest tap area: 24px, 44px on mobile', 'default', perLayout((l) => px(l.id === 'mobile' ? 44 : 24)));
+  put(['role', 'size', 'header'], 'dimension', px(72), 'Height of the global header; shorter on mobile', 'default', perLayout((l) => px(l.id === 'mobile' ? 56 : 72)));
+  put(['role', 'motion', 'dialog'], 'transition', ref('base', 'transition', 'dialog'), 'Dialogs and notices opening', 'default');
   // Layout modes.
   // Audience modes: for a token that also changes by layout, each audience holds its value per layout.
   const perAudience = (f: (a: Audience) => Value) => ({ audience: Object.fromEntries(AUDIENCES.map((a) => [a.id, f(a.id)])) });
@@ -244,7 +255,19 @@ export interface TokenCheck {
  * The checks the token build runs. Any error fails the build: the tokens file is not handed over.
  * `brands` is the project's current brand list, so values left behind for a removed brand are caught.
  */
+/** Token checks are pure on the tokens object, so each object is checked once (the Components page asks 25 times). */
+const checked = new WeakMap<object, Map<string, TokenCheck[]>>();
 export function tokenChecks(t: Record<string, unknown>, brands: string[]): TokenCheck[] {
+  const key = brands.join('|');
+  const byT = checked.get(t) ?? new Map<string, TokenCheck[]>();
+  checked.set(t, byT);
+  const hit = byT.get(key);
+  if (hit) return hit;
+  const out = runTokenChecks(t, brands);
+  byT.set(key, out);
+  return out;
+}
+function runTokenChecks(t: Record<string, unknown>, brands: string[]): TokenCheck[] {
   const all = walk(t);
   const declared = ((t.$extensions as Record<string, { modes?: Record<string, string[]> }> | undefined)?.[EXT]?.modes ?? {}) as Record<string, string[]>;
   const byPath = new Set(all.map((x) => x.path.join('.')));

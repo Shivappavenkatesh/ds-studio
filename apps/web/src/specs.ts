@@ -7,116 +7,12 @@
  * options of a choice: filled, outline and text buttons are Button with Emphasis = Primary, Secondary or Tertiary.
  * Every value is a component token that points at a role token: there are no typed-in values anywhere in a spec.
  */
-import type { Kind, Layer } from './discovery.ts';
+import type { Kind } from './discovery.ts';
+import { pair, t, type Choice, type ChoiceOption, type Spec } from './specKit.ts';
+import { CORE_SPECS } from './specsCore.ts';
+import { PHARMA_SPECS } from './specsPharma.ts';
 
-export type SpecId = 'button' | 'hero' | 'isi';
-/** The four flexibility levels: what people may change, from nothing to a logged exception. */
-export type Flex = 'locked' | 'choose' | 'fill' | 'extend';
-export const FLEX_LABEL: Record<Flex, string> = { locked: 'Locked', choose: 'Choose', fill: 'Fill', extend: 'Extend' };
-export const FLEX_HELP: Record<Flex, string> = {
-  locked: 'Nobody changes it',
-  choose: 'Pick from a short list',
-  fill: 'Put approved content into an open area (a slot)',
-  extend: 'Request an exception, which is logged; three or more pages asking for the same one sends it to the system',
-};
-export type StateId = 'default' | 'hover' | 'focus' | 'pressed' | 'disabled' | 'error' | 'open';
-/** The states the Stable checklist asks for. `open` is added where a component opens. */
-export const REQUIRED_STATES: StateId[] = ['default', 'hover', 'focus', 'pressed', 'disabled', 'error'];
-export const STATE_LABEL: Record<StateId, string> = { default: 'Default', hover: 'Hover', focus: 'Focus', pressed: 'Pressed', disabled: 'Disabled', error: 'Error', open: 'Open' };
-
-/** A component token: `component.<spec>.<name>`, pointing at a role token. */
-export interface SpecToken {
-  name: string;
-  role: string;
-  type: 'color' | 'dimension' | 'fontFamily' | 'fontWeight' | 'shadow' | 'transition' | 'number';
-  purpose: string;
-}
-export interface ChoiceOption {
-  id: string;
-  label: string;
-  use: string;
-  /** Found roles (from the capture) this option replaces. */
-  covers?: string[];
-}
-export interface Choice {
-  id: string;
-  label: string;
-  options: ChoiceOption[];
-  default: string;
-}
-export interface Field {
-  id: string;
-  label: string;
-  type: 'text' | 'rich text' | 'link' | 'icon';
-  required: boolean | 'when media is an image';
-  /** Maximum characters. Safety text has none: it is never shortened. */
-  max?: number;
-  note: string;
-}
-export interface Slot {
-  id: string;
-  label: string;
-  approved: string[];
-  max: number;
-  note: string;
-}
-export interface StateSpec {
-  id: StateId;
-  applies: boolean;
-  /** What changes (tokens by name), or why the state doesn't apply. */
-  change: string;
-  tokens: string[];
-}
-export interface SizeSpec {
-  id: string;
-  label: string;
-  tokens: string[];
-  use: string;
-}
-export interface KeyRow {
-  keys: string;
-  does: string;
-}
-/** A color pair the proof checks measure, by component token name. Disabled controls are exempt (WCAG 1.4.3). */
-export interface SpecPair {
-  label: string;
-  fg: string;
-  bg: string;
-  need: 4.5 | 3;
-  /** The choice option or state the pair belongs to. */
-  when: string;
-}
-export interface Spec {
-  id: SpecId;
-  /** Permanent ID: never changes, even if the component is renamed. Code and CMS components are keyed by it. */
-  uid: string;
-  name: string;
-  group: string;
-  layer: Layer;
-  /** Found kinds this system component replaces. */
-  kinds: Kind[];
-  purpose: string;
-  /** Freedom follows risk: Hero is flexible, Button less so, safety components are locked. */
-  freedom: string;
-  flex: { level: Flex; what: string }[];
-  choices: Choice[];
-  fields: Field[];
-  slots: Slot[];
-  states: StateSpec[];
-  sizes: SizeSpec[];
-  keyboard: KeyRow[];
-  tokens: SpecToken[];
-  pairs: SpecPair[];
-  /** Interactive heights, checked against the 24px target minimum (WCAG 2.5.8). */
-  targets: { label: string; token: string }[];
-  limits: string[];
-  behavior: string[];
-  /** Safety components also need the client's medical, legal and regulatory reviewer. */
-  mlr: boolean;
-}
-
-const t = (name: string, role: string, type: SpecToken['type'], purpose: string): SpecToken => ({ name, role, type, purpose });
-const pair = (label: string, fg: string, bg: string, need: 4.5 | 3, when: string): SpecPair => ({ label, fg, bg, need, when });
+export * from './specKit.ts';
 
 // ---------------------------------------------------------------- Button: a simple control
 const BUTTON: Spec = {
@@ -126,6 +22,9 @@ const BUTTON: Spec = {
   group: 'Actions',
   layer: 'core',
   kinds: ['button'],
+  roles: ['filled', 'outline', 'text', 'danger'],
+  canvas: 'inline',
+  looks: ['primary', 'secondary', 'tertiary', 'danger'].map((em) => ({ label: em, choice: { emphasis: em, size: 'lg', icon: 'trailing' } })),
   purpose: 'Starts an action or moves to the next step.',
   freedom: 'Low: a control people must recognise on every page.',
   flex: [
@@ -264,6 +163,8 @@ const HERO: Spec = {
   group: 'Content',
   layer: 'core',
   kinds: ['hero'],
+  canvas: 'page',
+  looks: [{ label: 'split, dark', choice: { layout: 'split', surface: 'dark' } }, { label: 'stacked, light', choice: { layout: 'stacked', surface: 'light' } }],
   purpose: 'Opens a page: says what it is about and offers the next step.',
   freedom: 'High: it frames very different pages, so its content areas are open.',
   flex: [
@@ -366,6 +267,8 @@ const ISI: Spec = {
   group: 'Pharma: safety',
   layer: 'pharma',
   kinds: ['isi'],
+  canvas: 'page',
+  looks: [{ label: 'in the page', choice: { placement: 'inline' } }, { label: 'pinned, open', choice: { placement: 'pinned' }, state: 'open' }],
   purpose: 'Shows the client’s approved safety information wherever its rules require it.',
   freedom: 'None in structure: only the approved text goes in, word for word.',
   flex: [
@@ -441,10 +344,17 @@ const ISI: Spec = {
   mlr: true,
 };
 
-export const SPECS: Spec[] = [BUTTON, HERO, ISI];
+/** The 25 components of the first release, in the scope's order. The first three are the phase 3 proof components. */
+export const PROOF_IDS = ['button', 'hero', 'isi'];
+const all = [BUTTON, HERO, ISI, ...CORE_SPECS, ...PHARMA_SPECS];
+const ORDER = ['button', 'icon-button', 'link', 'text-field', 'select', 'checkbox', 'radio', 'search', 'hero', 'card', 'accordion', 'tabs', 'table', 'alert', 'dialog', 'header', 'footer', 'isi', 'boxed-warning', 'safety-callout', 'references', 'footnote', 'data-callout', 'hcp-gate', 'exit-notice'];
+export const SPECS: Spec[] = ORDER.map((id) => all.find((s) => s.id === id)).filter((s): s is Spec => !!s);
+/** Safety components: every one must reach Stable for the phase 4 gate. */
+export const SAFETY_IDS = ['isi', 'boxed-warning', 'safety-callout'];
 export const specById = (id: string): Spec | undefined => SPECS.find((s) => s.id === id);
 /** The spec that replaces a found component, if any. Components the team split off or added stay their own. */
-export const specFor = (c: { kind: Kind; splitFrom?: string }): Spec | undefined => (c.splitFrom ? undefined : SPECS.find((s) => s.kinds.includes(c.kind)));
+export const specFor = (c: { kind: Kind; role?: string; splitFrom?: string }): Spec | undefined =>
+  c.splitFrom ? undefined : SPECS.find((s) => s.kinds.includes(c.kind) && (!s.roles || (c.role !== undefined && s.roles.includes(c.role))));
 /** The choice option a found role becomes. */
 export function optionFor(s: Spec, role: string): { choice: Choice; option: ChoiceOption } | undefined {
   for (const choice of s.choices) {

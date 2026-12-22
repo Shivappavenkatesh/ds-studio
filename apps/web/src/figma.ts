@@ -422,7 +422,7 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   if (trees.some((x) => x.tree?.page === PAGES.pharma)) ops.push({ op: 'ensurePage', name: PAGES.pharma });
   for (const { c, tree } of trees) {
     if (!tree) {
-      const setName = c.kind === 'button' ? 'Button' : c.kind === 'hero' ? 'Hero' : c.kind === 'navigation' ? (NAV_ROLE_SET[c.role] ?? 'Global Navigation') : (contentSetFor(c.kind, c.role) ?? patternSetFor(c.kind) ?? KIND_FAMILY_SET[c.kind] ?? c.name);
+      const setName = c.kind === 'button' && c.role !== 'icon' ? 'Button' : c.kind === 'hero' ? 'Hero' : c.kind === 'navigation' ? (NAV_ROLE_SET[c.role] ?? 'Global Navigation') : (contentSetFor(c.kind, c.role) ?? patternSetFor(c.kind) ?? KIND_FAMILY_SET[c.kind] ?? c.name);
       compIndex.push({ id: c.id, set: setName, fp: fingerprint([c.kind === 'button' ? buttonOp : familyOps.get(setName), statusOf(m, itemOf(c))]) });
       continue;
     }

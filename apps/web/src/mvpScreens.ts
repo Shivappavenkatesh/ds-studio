@@ -14,12 +14,14 @@ import type { FigmaEdit, Origin } from './mvp.ts';
 import { tokens, countTokens, tokenChecks, tokenErrors } from './tokensExport.ts';
 import { preview } from './preview.ts';
 import { capturedCard } from './captured.ts';
-import { listedOnTheirOwn, proofSection, specPage } from './docScreens.ts';
-import { specById } from './specs.ts';
+import { backlogSection, proofSection, specPage, systemSection } from './docScreens.ts';
+import { SPECS, specById, specFor } from './specs.ts';
+import { drawSpec, looksOf } from './specPreview.ts';
+import { brandCtxs, specValues } from './componentDocs.ts';
 import type { DocPage } from './componentDocs.ts';
 import { ACCEPT_TARGET, FOUNDATIONS, acceptance, foundationCheck, foundationOf, phase2Gate, type FoundationCheck, type FoundationId } from './foundations.ts';
 import { walk, type Token } from './tokensExport.ts';
-import { itemOf, AUDIENCES, PATIENT_STACK, PATIENT_TYPE, SPACE_ROLES, audienceStep, spaceStepFor, typeSteps, BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, boxShadow, containerWidth, cubicBezier } from './mvp.ts';
+import { itemOf, systemSpecs, AUDIENCES, PATIENT_STACK, PATIENT_TYPE, SPACE_ROLES, audienceStep, spaceStepFor, typeSteps, BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, boxShadow, containerWidth, cubicBezier } from './mvp.ts';
 export { preview };
 import { CLIENT_PAGES, LIFECYCLE_HELP, LIFECYCLE_LABEL, NOT_RUN, evidenceOf, lifecycle, looks, precedentSources, userTested, type Evidence, type Lifecycle, type Look } from './evidence.ts';
 import {
@@ -728,9 +730,22 @@ export function spacing(p: MP): View {
 function narrowFrames(p: MP): string {
   const m = p.mvp;
   const d = m.discovery as Discovery;
-  const cs = components(m, d).filter((c) => !c.addedOn);
-  return `<div class="card" style="display:grid;gap:10px"><div class="hrow">${title('At 320px')}<span class="faint">${n(cs.length, 'component')}</span></div><p class="faint" style="margin:0">Each component drawn in a 320px frame, the narrowest phone. Any that spill over are flagged above.</p>
-    <div style="display:flex;flex-wrap:wrap;gap:12px">${cs.map((c) => `<figure style="margin:0;display:grid;gap:4px"><div data-w320="${esc(c.name)}" style="width:320px;overflow:hidden;border:1px dashed var(--line2);border-radius:6px;background:#fff">${preview(c, looks(m, d, c)[0]!.look)}</div><figcaption class="faint" style="font-size:12px">${esc(c.name)}</figcaption></figure>`).join('')}</div></div>`;
+  // System components are drawn from their spec in mobile values; backlog components from their found look.
+  const t = tokens(m, d);
+  const sys = systemSpecs(m, d);
+  const b0 = brandCtxs(m, d)[0]?.id ?? '';
+  const at = { brand: b0, layout: 'mobile' as const, audience: 'hcp' as const };
+  const btn = specById('button');
+  const button = btn && sys.includes(btn) ? specValues(t, btn, at) : undefined;
+  const drawn = [
+    ...sys.map((s) => {
+      const l = looksOf(s)[0];
+      return { name: s.name, html: drawSpec(s, specValues(t, s, at), { width: 'mobile', ...(l?.choice ? { choice: l.choice } : {}), ...(l?.state ? { state: l.state } : {}), button }) };
+    }),
+    ...components(m, d).filter((c) => !c.addedOn && !specFor(c)).map((c) => ({ name: c.name, html: preview(c, looks(m, d, c)[0]!.look) })),
+  ];
+  return `<div class="card" style="display:grid;gap:10px"><div class="hrow">${title('At 320px')}<span class="faint">${n(drawn.length, 'component')}</span></div><p class="faint" style="margin:0">Each component drawn in a 320px frame, the narrowest phone. Any that spill over are flagged above.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:12px">${drawn.map((x) => `<figure style="margin:0;display:grid;gap:4px"><div data-w320="${esc(x.name)}" style="width:320px;overflow:hidden;border:1px dashed var(--line2);border-radius:6px;background:#fff">${x.html}</div><figcaption class="faint" style="font-size:12px">${esc(x.name)}</figcaption></figure>`).join('')}</div></div>`;
 }
 export function layoutPage(p: MP): View {
   const m = p.mvp;
@@ -840,19 +855,15 @@ export function componentsList(p: MP): View {
   const m = p.mvp;
   const d = m.discovery as Discovery;
   const cs = components(m, d);
-  const email = hasEmail(m);
-  const chans = (c: Component) => (componentChannels(m, c).includes('email') ? `${badge('neutral', 'Web')} ${badge('neutral', 'Email')}` : badge('neutral', 'Web'));
-  const fig = m.figma ? figmaState(p) : null;
-  const life = (c: Component) => lifeBadge(lifecycle(m, evidenceOf(m, d, c), c.id), userTested(m, c.id));
-  const row = (c: Component) => `<tr data-action="open-comp" data-arg="${esc(c.id)}" style="cursor:pointer"><td><b style="font-weight:500">${esc(c.name)}</b>${c.addedOn ? '<br><span class="faint" style="font-size:12px">Added in the capture review</span>' : ''}</td>${email ? `<td style="white-space:nowrap">${chans(c)}</td>` : ''}<td>${c.variants.length}</td><td>${c.pages}</td><td style="white-space:nowrap">${life(c)}</td><td>${statusBadge(statusOf(m, itemOf(c)))}</td>${fig ? `<td>${FIG_BADGE[fig.of(c.id)]}</td>` : ''}<td>${icon('chevron-right', 16)}</td></tr>`;
-  const table = (layer: 'core' | 'pharma', label: string, desc: string) => `<div class="card pad0"><div style="padding:16px 18px 0"><div class="hrow">${title(label)}${layer === 'pharma' ? badge('info', 'Pharma layer') : ''}</div><p class="faint" style="margin:4px 0 0">${desc}</p></div><div class="scroll"><table><thead><tr><th>Component</th>${email ? '<th>Channels</th>' : ''}<th>Replaces</th><th>Pages</th><th>Evidence</th><th>Review</th>${fig ? '<th>Figma</th>' : ''}<th></th></tr></thead><tbody>${listedOnTheirOwn(cs).filter((c) => c.layer === layer).map(row).join('')}</tbody></table></div></div>`;
+  const sys = systemSpecs(m, d);
+  const covered = cs.filter((c) => specFor(c)).reduce((a, c) => a + c.variants.length, 0);
   return {
-    main: `<div><h2 class="t">Components</h2><p class="lead">${cs.length} components replace ${d.variants.length} variants. Open one to see what it replaces, its evidence and how it is built.</p></div>
+    main: `<div><h2 class="t">Components</h2><p class="lead">${sys.length} of the ${SPECS.length} components are in this system, replacing ${covered} of ${d.variants.length} found variants. Open one to see what it replaces, its evidence and how it is built.</p></div>
     <div class="note info">${icon('sparkles', 16)}<span><b>Draft</b>: need recorded. <b>Candidate</b>: need, precedent and standard recorded. <b>Stable</b>: all four, with proof, and approved by its reviewer. <b>User-tested</b> is given only when real research is attached.</span></div>
     ${componentsFigma(p)}${figmaEditsCard(p, (e) => e.item.startsWith('c-'), 'c-')}
     ${proofSection(p)}
-    ${table('core', 'Core components', 'Shared by every brand. Brand themes change color, type and shape only.')}
-    ${table('pharma', 'Pharma components', 'Regulated content: structure is locked across brands.')}`,
+    ${systemSection(p)}
+    ${backlogSection(p)}`,
     panel: sendPanel(p, [...new Set(cs.map(itemOf))], 'Mark components ready', { route: 'brands', label: 'Brands' }),
   };
 }

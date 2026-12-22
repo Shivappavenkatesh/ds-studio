@@ -15,7 +15,9 @@ import {
   coveredBy,
   handoffRecord,
   pagesStatus,
+  backlog,
   phase3Gate,
+  phase4Gate,
   platformMap,
   specEvidence,
   specLifecycle,
@@ -27,8 +29,8 @@ import {
 } from './componentDocs.ts';
 import { NOT_RUN } from './evidence.ts';
 import { ORIGIN_LABEL, statusOf, systemSpecs, type Origin } from './mvp.ts';
-import { BUTTON_LABEL, drawSpec, stressCases, type DrawOpts, type Vals, type Width } from './specPreview.ts';
-import { FLEX_HELP, FLEX_LABEL, SPECS, STATE_LABEL, optionFor, specById, tokenPath, type Spec } from './specs.ts';
+import { BUTTON_LABEL, drawSpec, looksOf, stressCases, type DrawOpts, type Vals, type Width } from './specPreview.ts';
+import { FLEX_HELP, FLEX_LABEL, PROOF_IDS, SAFETY_IDS, SPECS, STATE_LABEL, optionFor, specById, specFor, tokenPath, type Spec } from './specs.ts';
 import { EXT, cssNameOf, tokens } from './tokensExport.ts';
 import { badge, btn, esc, icon } from './ui.ts';
 import { evidenceCard, fItem, lifeBadge, n, statusBadge, tick, title, type View } from './mvpScreens.ts';
@@ -103,11 +105,12 @@ function usage(c: Ctx): string {
   const { s, p } = c;
   const dd = p.mvp.docs?.[s.id] ?? {};
   const b0 = c.brands[0]?.id ?? '';
-  const first = s.choices[0];
+  const pic = (o: DrawOpts, zoom = 0.5) => (s.canvas === 'page' ? frame(draw(c, b0, o), 1440, zoom) : draw(c, b0, o));
+  const useOf = (choice?: Record<string, string>) => Object.entries(choice ?? {}).map(([k, x]) => s.choices.find((ch) => ch.id === k)?.options.find((y) => y.id === x)?.use ?? '').filter(Boolean)[0] ?? '';
   const examples =
     s.id === 'hero'
       ? ['light', 'dark'].flatMap((surface) => ['split', 'stacked'].map((layout) => frame(draw(c, b0, { choice: { layout, surface } }), 1440, 0.5, `${layout === 'split' ? 'Split' : 'Stacked'} · ${surface === 'light' ? 'Light' : 'Dark'} surface`))).join('')
-      : (first?.options ?? []).map((o) => `<figure style="margin:0;display:grid;gap:6px">${s.id === 'isi' ? frame(draw(c, b0, { choice: { [first?.id ?? '']: o.id }, state: o.id === 'pinned' ? 'default' : 'default' }), 1440, 0.5) : draw(c, b0, { choice: { [first?.id ?? '']: o.id } })}<figcaption><b style="font-weight:500">${esc(o.label)}</b> <span class="faint">${esc(o.use)}</span></figcaption></figure>`).join('');
+      : looksOf(s).map((l) => `<figure style="margin:0;display:grid;gap:6px">${pic({ ...(l.choice ? { choice: l.choice } : {}), ...(l.state ? { state: l.state } : {}) })}<figcaption><b style="font-weight:500">${esc(l.label[0]?.toUpperCase() + l.label.slice(1))}</b> <span class="faint">${esc(useOf(l.choice))}</span></figcaption></figure>`).join('');
   return `${card(title('Live examples'), `<div style="display:grid;gap:14px">${examples}</div>`, `Drawn from its tokens in the ${esc(c.brands[0]?.name ?? '')} theme. Content is placeholder.`)}
     ${tableCard(title('Choices'), ['Choice', 'Options', 'Default'], s.choices.map((ch) => [`<b style="font-weight:500">${esc(ch.label)}</b>`, ch.options.map((o) => `<b style="font-weight:500">${esc(o.label)}</b> <span class="faint">${esc(o.use)}</span>`).join('<br>'), esc(ch.options.find((o) => o.id === ch.default)?.label ?? ch.default)]), 'Brand, light or dark, and screen size are token modes, not variants. A new variant only for a different structure or purpose.')}
     ${tableCard(title('Flexibility'), ['Level', 'What people can do', 'Here'], s.flex.map((f) => [badge(f.level === 'locked' ? 'neutral' : f.level === 'extend' ? 'warn' : 'info', FLEX_LABEL[f.level]), `<span class="faint">${esc(FLEX_HELP[f.level])}</span>`, esc(f.what)]), esc(s.freedom))}
@@ -123,6 +126,7 @@ function style(c: Ctx): string {
   const { s, t, brands } = c;
   const b0 = brands[0]?.id ?? '';
   const isBtn = s.id === 'button';
+  const look0 = s.id === 'isi' ? { placement: 'inline' } : (looksOf(s)[0]?.choice ?? {});
   const perBrand = brands
     .map((b) => {
       const widths = isBtn
@@ -130,7 +134,9 @@ function style(c: Ctx): string {
             const v = c.vals(b.id, w.id);
             return `<figure style="margin:0;display:grid;gap:6px"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${['primary', 'secondary', 'tertiary', 'danger'].map((em) => drawSpec(s, v, { choice: { emphasis: em }, width: w.id })).join('')}</div><figcaption class="faint">${esc(w.label)} · ${esc(v['height.md'] ?? '')} tall</figcaption></figure>`;
           }).join('')
-        : WIDTHS.map((w) => frame(draw(c, b.id, { width: w.id, choice: s.id === 'isi' ? { placement: 'inline' } : {} }), w.frame, w.id === 'desktop' ? 0.5 : w.id === 'tablet' ? 0.5 : 0.75, `${w.label} · ${w.frame} wide`)).join('');
+        : s.canvas === 'inline'
+          ? WIDTHS.map((w) => `<figure style="margin:0;display:grid;gap:4px;width:${w.id === 'mobile' ? 320 : 360}px;max-width:100%">${draw(c, b.id, { width: w.id, choice: look0 })}<figcaption class="faint">${esc(w.label)} values</figcaption></figure>`).join('')
+          : WIDTHS.map((w) => frame(draw(c, b.id, { width: w.id, choice: look0 }), w.frame, w.id === 'desktop' ? 0.5 : w.id === 'tablet' ? 0.5 : 0.75, `${w.label} · ${w.frame} wide`)).join('');
       return `<div style="display:grid;gap:8px"><b style="font-weight:500">${esc(b.name)}</b><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start">${widths}</div></div>`;
     })
     .join('<hr style="border:0;border-top:1px solid var(--line);margin:4px 0">');
@@ -141,7 +147,9 @@ function style(c: Ctx): string {
         ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${['primary', 'secondary', 'tertiary', 'danger'].map((em) => draw(c, b0, { choice: { emphasis: em }, state: st.id, content: { label: BUTTON_LABEL[em] ?? '' } })).join('')}</div>`
         : s.id === 'isi'
           ? frame(draw(c, b0, { choice: { placement: st.id === 'default' ? 'inline' : 'pinned' }, state: st.id }), 1440, 0.4)
-          : frame(draw(c, b0, {}), 1440, 0.3);
+          : s.canvas === 'inline'
+            ? `<div style="max-width:360px">${draw(c, b0, { choice: look0, state: st.id })}</div>`
+            : frame(draw(c, b0, { choice: look0, state: st.id }), 1440, 0.3);
     return [`<b style="font-weight:500">${esc(STATE_LABEL[st.id])}</b>`, pic, `<span class="${st.applies ? '' : 'faint'}">${esc(st.change)}</span>${st.tokens.length ? `<br>${st.tokens.map(code).join(' ')}` : ''}`];
   });
   const v0 = c.vals(b0, 'desktop');
@@ -263,7 +271,7 @@ export function proofSection(p: MP): string {
   const d = m.discovery as Discovery;
   const t = tokens(m, d);
   const inSystem = systemSpecs(m, d);
-  const tiles = SPECS.map((s) => {
+  const tiles = SPECS.filter((s) => PROOF_IDS.includes(s.id)).map((s) => {
     const on = inSystem.includes(s);
     const rows = on ? checklist(m, d, s, t) : [];
     const life = on ? specLifecycle(m, d, s, t) : null;
@@ -290,6 +298,35 @@ export function proofSection(p: MP): string {
     <div style="display:grid;gap:8px">${gate.map((r) => `<div style="display:grid;grid-template-columns:18px 1fr;gap:6px">${mark(r.ok)}<span><span style="font-size:13px;font-weight:500">${esc(r.label)}</span><br><span class="faint">${esc(r.detail)}</span></span></div>`).join('')}</div>
     ${designer || developer ? `<div class="g2">${designer}${developer}</div><p class="faint" style="margin:0">Neither may have built the components${built.length ? ` (built by ${esc(built.join(', '))})` : ''}.</p>` : ''}</div>`;
 }
-/** Found components a proof component replaces are listed under it, not on their own. */
-export const listedOnTheirOwn = <C extends { kind: string; splitFrom?: string }>(cs: C[]) => cs.filter((c) => !SPECS.some((s) => s.kinds.includes(c.kind as Spec['kinds'][number]) && !c.splitFrom));
+/** The 25 system components, and the phase 4 gate: at least 21 Stable, every safety component among them. */
+export function systemSection(p: MP): string {
+  const m = p.mvp;
+  const d = m.discovery as Discovery;
+  const t = tokens(m, d);
+  const inSystem = systemSpecs(m, d);
+  const rows = SPECS.map((s) => {
+    const on = inSystem.includes(s);
+    const found = coveredBy(m, d, s);
+    const list = on ? checklist(m, d, s, t) : [];
+    const life = on ? specLifecycle(m, d, s, t) : null;
+    const written = pagesStatus(m, s).filter((x) => x.written).length;
+    return `<tr data-action="open-comp" data-arg="${s.id}" style="cursor:pointer"><td><b style="font-weight:500">${esc(s.name)}</b>${SAFETY_IDS.includes(s.id) ? ` ${badge('warn', 'Safety')}` : ''}<br><span class="faint" style="font-size:12px">${esc(s.group)}</span></td><td class="muted" style="font-size:13px">${found.length ? esc(found.map((f) => f.name).join(', ')) : on ? 'Requested by a reviewer' : '<span class="faint">Not found: open it to record a request</span>'}</td><td style="white-space:nowrap">${life ? lifeBadge(life) : badge('neutral', 'Not in this system')}</td><td>${on ? `${list.filter((r) => r.ok === true).length} of ${list.length}` : '—'}</td><td>${written} of 5</td><td>${on ? statusBadge(statusOf(m, `c-${s.id}`)) : ''}</td><td>${icon('chevron-right', 16)}</td></tr>`;
+  }).join('');
+  const gate = phase4Gate(m, d);
+  const done = gate.every((r) => r.ok === true);
+  return `<div class="card pad0"><div style="padding:16px 18px 0;display:grid;gap:8px"><div class="hrow">${title(`The ${SPECS.length} components`)}${done ? badge('ok', 'Gate passed') : badge('neutral', `${gate.filter((r) => r.ok === true).length} of ${gate.length}`)}</div>
+    <p class="faint" style="margin:0">One record each: tokens, previews, checks and five documentation pages. Pharma components also need the client’s MLR reviewer to reach Stable.</p>
+    <div style="display:grid;gap:8px">${gate.map((r) => `<div style="display:grid;grid-template-columns:18px 1fr;gap:6px">${mark(r.ok)}<span><span style="font-size:13px;font-weight:500">${esc(r.label)}</span><br><span class="faint">${esc(r.detail)}</span></span></div>`).join('')}</div></div>
+    <div class="scroll"><table><thead><tr><th>Component</th><th>Replaces</th><th>Lifecycle</th><th>Checklist</th><th>Pages written</th><th>Review</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+/** Found on the sites but not one of the 25: listed with page counts, not built in this release. */
+export function backlogSection(p: MP): string {
+  const m = p.mvp;
+  const d = m.discovery as Discovery;
+  const list = backlog(m, d);
+  if (!list.length) return '';
+  return tableCard(title('Backlog'), ['Found on the sites', 'Pages', 'Variants', 'Why it’s here'], list.map(({ c, why }) => [`<b style="font-weight:500">${esc(c.name)}</b>${c.layer === 'pharma' ? ` ${badge('info', 'Pharma')}` : ''}`, String(c.pages), String(c.variants.length), `<span class="faint">${esc(why)}</span>`]), 'Not built in this release. The page count says which to build next; three or more pages asking for the same one sends it to the system.');
+}
+/** Found components a system component replaces are listed under it, not on their own. */
+export const listedOnTheirOwn = <C extends { kind: Spec['kinds'][number]; role?: string; splitFrom?: string }>(cs: C[]) => cs.filter((c) => !specFor(c));
 export { lines, tick };

@@ -41,6 +41,7 @@ const SC: Record<string, string> = {
   '3.3.1': 'Error Identification',
   '3.3.2': 'Labels or Instructions',
   '4.1.2': 'Name, Role, Value',
+  '4.1.3': 'Status Messages',
 };
 const APG = 'https://www.w3.org/WAI/ARIA/apg/patterns/';
 export interface Standard {
@@ -54,7 +55,14 @@ const std = (scs: string[], aria?: [string, string], regulated = false): Standar
 /** WCAG 2.2 success criteria and ARIA patterns by kind. `role` overrides where a role is its own pattern. */
 export const STANDARDS: Record<Kind, Standard> & Record<string, Standard> = {
   button: std(['1.4.3', '1.4.11', '2.1.1', '2.4.7', '2.5.8', '4.1.2'], ['Button', 'button/']),
+  'button|icon': std(['1.1.1', '1.4.11', '2.1.1', '2.4.7', '2.5.8', '4.1.2'], ['Button', 'button/']),
   hero: std(['1.1.1', '1.3.1', '1.4.3', '1.4.4', '1.4.10', '2.4.6']),
+  link: std(['1.4.1', '1.4.3', '2.1.1', '2.4.4', '2.4.7'], ['Link', 'link/']),
+  alert: std(['1.3.1', '1.4.1', '1.4.3', '1.4.11', '4.1.3'], ['Alert', 'alert/']),
+  'input|search': std(['1.3.1', '1.4.3', '1.4.11', '2.4.6', '3.3.2', '4.1.2'], ['Combobox', 'combobox/']),
+  'modal|exit': std(['2.1.2', '2.4.3', '2.4.4', '2.4.11', '4.1.2'], ['Dialog (modal)', 'dialog-modal/'], true),
+  'references|footnote': std(['1.3.1', '1.4.3', '2.4.4'], undefined, true),
+  'clinical|endpoint-stat': std(['1.3.1', '1.4.1', '1.4.3'], undefined, true),
   card: std(['1.3.1', '1.4.3', '2.4.4', '2.5.8']),
   input: std(['1.3.1', '1.3.5', '1.4.3', '1.4.11', '2.4.6', '3.3.1', '3.3.2', '4.1.2']),
   dropdown: std(['1.4.3', '1.4.11', '2.1.1', '3.3.2', '4.1.2'], ['Combobox', 'combobox/']),

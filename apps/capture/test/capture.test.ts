@@ -42,6 +42,12 @@ test('captures a fixture HCP site: crawl, HCP gate, foundations and pharma compo
     assert.ok(kinds(home).includes('button|outline'));
     assert.ok(kinds(home).includes('input|text'));
     assert.ok(!kinds(home).includes('hcp-gate|interstitial'), 'gate was passed before extraction');
+    assert.ok(kinds(home).includes('button|icon'), 'a button with only an icon is an icon button');
+    assert.equal(home.elements.find((e) => e.kind === 'button' && e.role === 'icon')?.name, 'Open the menu', 'named by its aria-label');
+    assert.ok(kinds(home).includes('link|inline'), 'a link in a sentence');
+    assert.ok(!home.elements.some((e) => e.kind === 'link' && /Efficacy|See the data/.test(e.name ?? '')), 'header links and links in cards belong to them');
+    assert.ok(kinds(home).includes('alert|info'), 'a status message is an alert');
+    assert.ok(kinds(home).includes('references|footnote'), 'a footnote');
     const eff = file.pages.find((p) => p.url.endsWith('/efficacy'))!;
     for (const k of ['tabs|pill', 'table|data', 'clinical|chart', 'references|list']) assert.ok(kinds(eff).includes(k), `efficacy page has ${k}`);
     const saf = file.pages.find((p) => p.url.endsWith('/safety'))!;

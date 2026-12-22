@@ -233,7 +233,9 @@ function checkStress(m: MvpState, id: string): void {
     if (!frames.length || !s || !m.discovery) return;
     const scrolls = (x: HTMLElement) => ['auto', 'scroll'].includes(getComputedStyle(x).overflowX);
     const broken = (f: HTMLElement) => {
-      const all = [f, ...f.querySelectorAll<HTMLElement>('*')];
+      // Content inside a scroll area (a wide table, a row of tabs) may run past the edge: people scroll to it.
+      const inScroller = (x: HTMLElement) => { for (let q = x.parentElement; q && q !== f; q = q.parentElement) if (scrolls(q)) return true; return false; };
+      const all = [f, ...f.querySelectorAll<HTMLElement>('*')].filter((x) => !inScroller(x));
       const spills = all.some((x) => x.scrollWidth > x.clientWidth + 1 && !scrolls(x)) || all.some((x) => x.getBoundingClientRect().right > f.getBoundingClientRect().right + 1);
       const cut = all.some((x) => !x.closest('[data-clip-ok]') && getComputedStyle(x).overflowY === 'hidden' && x.scrollHeight > x.clientHeight + 1);
       const empty = [...f.querySelectorAll<HTMLElement>('[data-part]')].some((x) => !x.textContent?.trim() && x.dataset.part !== 'media' && x.getBoundingClientRect().height > 0);

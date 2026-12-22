@@ -19,6 +19,12 @@ export function preview(c: Pick<Component, 'kind' | 'role'>, look: Look): string
     }
     case 'hero':
       return `<div style="display:grid;gap:10px;padding:24px;border-radius:10px;background:${p.subtle};color:${p.text};font:16px/26px Inter"><b style="font:600 28px/36px ${f}">[Hero heading]</b><span>[Supporting text]</span><span><span style="display:inline-flex;align-items:center;height:40px;padding:0 24px;border-radius:${r};font-weight:600;background:${primary};color:${p.surface}">[Action]</span></span></div>`;
+    case 'link':
+      return box(c.role === 'standalone' ? `<span style="color:${primary};font-weight:600;text-decoration:underline">[Link text] →</span>` : `<span>[Sentence with] <span style="color:${primary};text-decoration:underline">[a link]</span> [in it].</span>`);
+    case 'alert': {
+      const tone = c.role === 'danger' ? p.danger : c.role === 'warning' ? p.warning : c.role === 'success' ? p.success : primary;
+      return box(`<div style="border-left:4px solid ${tone};padding:8px 12px;display:grid;gap:2px"><b>[Alert title]</b><span>[What happened and what to do]</span></div>`);
+    }
     case 'card':
       return box(`<div style="border:1px solid ${p.border};border-radius:8px;padding:16px;display:grid;gap:6px">${c.role === 'reference' ? `<span style="font:12px/18px Inter;color:${p.muted}">[Reference label]</span>` : ''}<b style="font:600 17px/24px ${f}">[Card title]</b><span style="color:${p.muted}">[Supporting text]</span></div>`);
     case 'input':
@@ -26,7 +32,7 @@ export function preview(c: Pick<Component, 'kind' | 'role'>, look: Look): string
     case 'dropdown':
       return box(`<label style="display:grid;gap:4px"><span style="font-weight:500">Specialty</span><span style="height:40px;border:1px solid ${p.control};border-radius:${r};padding:0 12px;display:flex;align-items:center;justify-content:space-between">[Option] <span>▾</span></span></label>`);
     case 'checkbox':
-      return box(`<span style="display:flex;gap:8px;align-items:center"><span style="width:20px;height:20px;border-radius:${c.role === 'radio' ? '50%' : '3px'};background:${primary};color:${p.surface};display:grid;place-items:center;font-size:12px">${c.role === 'radio' ? '●' : '✓'}</span>[Option label]</span>`);
+      return box(`<span style="display:flex;gap:8px;align-items:center"><span style="width:20px;height:20px;border-radius:${c.role === 'radio' ? '999px' : '3px'};background:${primary};color:${p.surface};display:grid;place-items:center;font-size:12px">${c.role === 'radio' ? '●' : '✓'}</span>[Option label]</span>`);
     case 'tabs':
       return box(`<span style="display:flex;gap:6px">${['Tab one', 'Tab two', 'Tab three'].map((t, i) => (c.role === 'pill' ? `<span style="padding:6px 14px;border-radius:16px;${i ? `background:${p.subtle};color:${p.text}` : `background:${primary};color:${p.surface}`}">${t}</span>` : `<span style="padding:6px 10px;border-bottom:2px solid ${i ? 'transparent' : primary}">${t}</span>`)).join('')}</span>`);
     case 'accordion':
