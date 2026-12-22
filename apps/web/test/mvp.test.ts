@@ -8,6 +8,9 @@ import { aggregate, classifyPage, parseImport, sampleCapture, siteOf, type Captu
 import * as M from '../src/mvp.ts';
 import { figmaLibrary, summarize } from '../src/figma.ts';
 import { FAMILY_KINDS } from '../src/figmaComponents.ts';
+import { countTokens, tokenChecks, tokenErrors, tokens, walk } from '../src/tokensExport.ts';
+import * as E from '../src/evidence.ts';
+import { preview as previewOf } from '../src/preview.ts';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const acme = () => {
@@ -143,9 +146,9 @@ test('pilot: candidates cover different page types; mapping gives coverage; deli
   assert.match(M.discoveryReport('Acme Health', m, d), /Channels: Web, Email/);
   assert.equal(M.inventoryCsv(d).split('\n').length, d.variants.length + 1);
   assert.match(M.rationalizationReport('Acme Health', m, d), /variants →/);
-  const t = M.tokens(m, d) as { themes: Record<string, Record<string, string>> };
-  assert.equal(t.themes.zentavi?.['color.brand.primary'], '#6B2C91');
-  assert.ok(M.countTokens(t) > 100);
+  const t = tokens(m, d) as Any;
+  assert.equal(t.role.brand.primary.$extensions['com.ds-studio'].modes.brand.zentavi.hex, '#6B2C91');
+  assert.ok(countTokens(t) > 100);
   assert.match(M.architectureReport('Acme Health', m, d), /Zentavi/);
   assert.match(M.pilotReport('Acme Health', m, d), /100%/);
 });
@@ -173,11 +176,12 @@ test('channels: web always, email optional; layouts, responsive type and compone
   assert.ok(M.candidates(d).every((c) => c.page.type !== 'email'), 'the pilot rebuilds a web page');
   assert.equal(M.shortPath('email://zentavi/welcome'), 'Email · welcome');
   m.consolidated = true;
-  const t = M.tokens(m, d) as { responsive: Record<string, { font: { size: Record<string, { $value: string }>; family?: unknown }; layout: { columns: { $value: number } } }> };
-  assert.deepEqual(Object.keys(t.responsive), ['desktop', 'tablet', 'mobile', 'email']);
-  assert.equal(t.responsive.mobile?.font.size.display?.$value, '32px');
-  assert.equal(t.responsive.email?.layout.columns.$value, 2);
-  assert.ok(t.responsive.email?.font.family, 'email has its own font stack');
+  const t = tokens(m, d) as Any;
+  const ext = (x: Any) => x.$extensions['com.ds-studio'];
+  assert.deepEqual(ext(t).modes.layout, ['desktop', 'tablet', 'mobile', 'email']);
+  assert.deepEqual(ext(t.role.font.size.display).modes.layout.mobile, { value: 32, unit: 'px' });
+  assert.equal(ext(t.role.layout.columns).modes.layout.email, 2);
+  assert.deepEqual(ext(t.role.font.family.text).modes.layout.email, ['Arial', 'Helvetica', 'sans-serif'], 'email has its own font stack');
 });
 
 test('figma library: brand and layout modes, aliases resolve, a style set per layout, undo covers everything', () => {
@@ -283,7 +287,7 @@ test('edits from Figma: classified and locked, accepted into the system and back
   acceptEdit(m, d, by(incoming[4]!.key).id);
   assert.equal(M.statusOf(m, 'f-color'), 'review');
   assert.equal(M.colorPlan(d, m.brands[0]?.hex, m.edits).ramps[0]?.steps[6], '#0066CC');
-  assert.equal((M.tokens(m, d) as Any).core.color.primary['600'].$value, '#0066CC', 'deliverable tokens follow');
+  assert.equal((tokens(m, d) as Any).base.color.primary['600'].$value.hex, '#0066CC', 'deliverable tokens follow');
   assert.equal(M.typeSteps(m.edits).find((t) => t.token === 'body')?.by.mobile[0], 16, 'a style size becomes the responsive type token');
   const lib = figmaLibrary('acme', m, d, 2);
   const ops = lib.batches.flatMap((b) => b.ops);
@@ -305,4 +309,150 @@ test('edits from Figma: classified and locked, accepted into the system and back
   mergeIncoming(m, d, [...incoming, { key: 'comp:Dialog|State=Default||structure', kind: 'component', label: 'layers', from: 'F', to: 'F2', set: 'Dialog', variant: 'State=Default' }], 'Acme DS', 'T3');
   acceptEdit(m, d, m.figmaEdits!.find((e) => e.set === 'Dialog')!.id);
   assert.ok(!figmaLibrary('acme', m, d, 4).batches.flatMap((b) => b.ops).some((o) => o.op === 'ensureComponentTree' && o.name === 'Dialog'));
+});
+
+test('capture review: nothing is built until the design team confirms the capture; safety groups are checked alone', () => {
+  const m = acme();
+  const d = m.discovery;
+  assert.ok(!M.captureLocked(m) && !M.stepDone(m, 'discover') && !M.canOpen(m, 'consolidate'), 'an unreviewed capture blocks Consolidate');
+  assert.equal(M.resume(m), 'discover');
+  const gs = M.groups(d);
+  const k = M.confirmClear(m, d);
+  assert.ok(k > 0 && k < gs.length, `clear matches confirmed together: ${k} of ${gs.length}`);
+  const left = new Set(M.unreviewed(m, d).map((g) => g.id));
+  for (const g of gs.filter((x) => M.SAFETY_KINDS.includes(x.kind))) assert.ok(left.has(g.id), `${g.name} is left to be checked alone`);
+  assert.ok(M.unreviewed(m, d).every((g) => M.confidence(g) !== 'high' || M.SAFETY_KINDS.includes(g.kind)));
+  assert.ok(!M.lockCapture(m, d, 'Ana'), 'cannot approve with groups left');
+  const card = gs.find((g) => g.kind === 'card')!;
+  const tiny = gs.find((g) => g.decide)!;
+  M.reviewGroup(m, card.id, 'confirmed', 'Content card');
+  M.reviewGroup(m, tiny.id, 'excluded');
+  for (const g of M.unreviewed(m, d)) M.reviewGroup(m, g.id, 'confirmed');
+  assert.equal(M.addMissed(m, 'card', 'Patient story card', 'not a url'), null, 'an addition needs the page it is on');
+  const added = M.addMissed(m, 'card', 'Patient story card', 'https://orvessa.com/stories')!;
+  assert.ok(!M.lockCapture(m, d, '  '), 'the approval needs a name');
+  assert.ok(M.lockCapture(m, d, 'Ana', '2026-12-22T10:00:00.000Z'));
+  assert.equal(m.captureReview?.lockedAt, '2026-12-22T10:00:00.000Z');
+  assert.ok(M.stepDone(m, 'discover') && M.canOpen(m, 'consolidate'));
+  const cs = M.components(m, d);
+  assert.ok(!cs.some((c) => c.id === tiny.id), 'excluded groups are not built');
+  assert.equal(cs.find((c) => c.id === card.id)?.name, 'Content card', 'renamed');
+  assert.equal(cs.find((c) => c.id === added.id)?.addedOn, 'https://orvessa.com/stories');
+  assert.ok(!M.undecided(m, d).some((g) => g.id === tiny.id), 'an excluded group needs no merge decision');
+  M.reviewGroup(m, card.id, 'excluded');
+  assert.equal(m.captureReview?.groups[card.id]?.state, 'confirmed', 'locked: later changes are refused');
+  // Projects saved before the review step count as reviewed once consolidated.
+  const old = acme();
+  old.consolidated = true;
+  assert.ok(M.captureLocked(old));
+});
+
+test('permission: a real capture needs written permission naming every HCP-gated site', () => {
+  const m = acme();
+  assert.match(M.permissionGaps(m).join(), /No written permission/);
+  m.permission = { by: 'Client legal', date: '2026-12-20', hcpSites: [] };
+  assert.match(M.permissionGaps(m).join(), /hcp\.zentavi\.com/);
+  m.permission.hcpSites = m.sites.filter((s) => s.type === 'hcp').map((s) => s.url);
+  assert.deepEqual(M.permissionGaps(m), []);
+  m.permission.hcpSites = [];
+  m.crawlOpts = m.crawlOpts.filter((x) => x !== 'hcp-gate');
+  assert.deepEqual(M.permissionGaps(m), [], 'no gate to pass, nothing to name');
+});
+
+test('evidence: Draft → Candidate → Stable, from checks that ran and evidence people recorded', () => {
+  const m = acme();
+  const d = m.discovery;
+  for (const g of M.groups(d)) M.reviewGroup(m, g.id, 'confirmed');
+  M.lockCapture(m, d, 'Ana');
+  m.consolidated = true;
+  const cs = M.components(m, d);
+  // Proof is real arithmetic, never rounded up.
+  assert.equal(Math.round(E.contrastRatio('#FFFFFF', '#000000')), 21);
+  assert.ok(E.contrastRatio('#FFFFFF', '#777777') < 4.5, '4.48:1 fails 4.5:1 even though it rounds to 4.5');
+  const btn = cs.find((c) => c.id === 'button|filled')!;
+  let e = E.evidenceOf(m, d, btn);
+  assert.ok(e.need.done && e.need.sample && e.need.pages > 0, 'need: pages from the capture, flagged as sample data');
+  assert.ok(!e.precedent.done, 'precedent is recorded by people, never assumed');
+  assert.ok(e.standard.done && e.standard.std.aria?.name === 'Button' && e.standard.std.wcag.some((x) => x.sc === '2.5.8'));
+  assert.equal(e.proof.byTheme.length, m.brands.length, 'checked in every brand theme');
+  assert.ok(e.proof.byTheme.every((t) => t.checks.some((x) => x.sc === '2.5.8' && x.value === 48 && x.pass)));
+  assert.equal(E.lifecycle(m, e, btn.id), 'draft');
+  E.recordEvidence(m, btn.id, { precedent: ['Carbon', 'Material'], precedentNote: 'Anatomy and states compared' });
+  assert.equal(E.lifecycle(m, E.evidenceOf(m, d, btn), btn.id), 'draft', 'two systems are not enough');
+  E.recordEvidence(m, btn.id, { precedent: ['Carbon', 'Material', 'GOV.UK', E.CLIENT_PAGES] });
+  e = E.evidenceOf(m, d, btn);
+  assert.deepEqual(e.precedent.sources, ['Carbon', 'Material', 'GOV.UK'], 'client pages do not count for core components');
+  assert.equal(E.lifecycle(m, e, btn.id), 'candidate');
+  M.sendForReview(m, [`c-${btn.id}`]);
+  M.decide(m, `c-${btn.id}`, true, 'Priya Nair');
+  assert.equal(E.lifecycle(m, e, btn.id), e.proof.done ? 'stable' : 'candidate', 'approved: Stable only if every proof check passed');
+  // A pharma component also needs the client's regulatory rule; one source is enough, and the client's pages count.
+  const isi = cs.find((c) => c.kind === 'isi')!;
+  E.recordEvidence(m, isi.id, { precedent: [E.CLIENT_PAGES], precedentNote: 'Matches the approved ISI tray on the HCP site' });
+  assert.ok(E.evidenceOf(m, d, isi).precedent.done);
+  assert.ok(!E.evidenceOf(m, d, isi).standard.done, 'no regulatory rule yet');
+  E.recordEvidence(m, isi.id, { regulatory: 'MLR guide 4.2: ISI placement' });
+  assert.ok(E.evidenceOf(m, d, isi).standard.done);
+  assert.ok(!E.userTested(m, isi.id));
+  E.recordEvidence(m, isi.id, { research: 'https://research.example.com/isi' });
+  assert.ok(E.userTested(m, isi.id));
+  // Field placeholders and outlines are measured like everything else: a failure shows, it is not hidden.
+  const field = cs.find((c) => c.kind === 'input')!;
+  const checks = E.evidenceOf(m, d, field).proof.byTheme[0]!.checks;
+  assert.ok(checks.some((x) => x.label === 'Field outline' && x.sc === '1.4.11' && x.need === 3));
+  assert.ok(E.NOT_RUN.some((x) => /Keyboard/.test(x)) && E.NOT_RUN.some((x) => /Screen reader/.test(x)), 'keyboard and screen reader are listed as not run');
+});
+
+test('tokens: DTCG 2025.10, three levels, modes never in names, and checks that fail the build', () => {
+  const m = acme();
+  const d = m.discovery;
+  m.consolidated = true;
+  const t = tokens(m, d) as Any;
+  const all = walk(t);
+  assert.ok(all.length > 150);
+  assert.deepEqual(Object.keys(t).filter((k) => !k.startsWith('$')), ['base', 'role', 'component']);
+  for (const { path, token } of all) {
+    assert.ok(token.$type && token.$description && token.$extensions['com.ds-studio'].cssName && token.$extensions['com.ds-studio'].origin, `${path.join('.')} records type, purpose, CSS name and origin`);
+    assert.ok(!path.some((k) => ['desktop', 'tablet', 'mobile', 'email', ...m.brands.map((b) => b.id)].includes(k)), `${path.join('.')}: no mode in the name`);
+  }
+  assert.deepEqual(t.base.color.primary['600'].$value, { colorSpace: 'srgb', components: [0.1216, 0.3725, 0.6588], hex: '#1F5FA8' });
+  assert.equal(t.base.color.primary['600'].$extensions['com.ds-studio'].origin, 'found');
+  assert.equal(t.base.color.primary['500'].$extensions['com.ds-studio'].origin, 'inferred');
+  assert.equal(t.base.space['1'].$extensions['com.ds-studio'].origin, 'default');
+  assert.equal(t.component.button.filled.radius.$value, '{role.radius.control}');
+  const checks = tokenChecks(t, m.brands.map((b) => b.id));
+  assert.deepEqual(tokenErrors(checks), [], 'the generated tokens pass');
+  const fail = (mutate: (x: Any) => void, id: string) => {
+    const x = structuredClone(t);
+    mutate(x);
+    const c = tokenChecks(x, m.brands.map((b) => b.id)).find((y) => y.id === id)!;
+    assert.ok(c.errors.length > 0, `${id} catches it`);
+  };
+  fail((x) => delete x.role.brand.primary.$extensions['com.ds-studio'].modes.brand.orvessa, 'modes');
+  fail((x) => (x.role.brand.primary.$extensions['com.ds-studio'].modes.brand.retired = x.role.brand.primary.$value), 'brands');
+  fail((x) => (x.role.text.muted.$extensions['com.ds-studio'].cssName = '--ds-text-default'), 'unique');
+  fail((x) => (x.component.button.filled.radius.$value = '{base.space.1}'), 'levels');
+  fail((x) => (x.role.text.muted.$value = '{base.color.nope.600}'), 'aliases');
+  fail((x) => (x.base.space['a.b'] = x.base.space['1']), 'names');
+  assert.ok(tokenErrors(tokenChecks(t, m.brands.filter((b) => b.id !== 'calibrin').map((b) => b.id))).some((e) => /removed brand calibrin/.test(e)), 'a removed brand’s values fail the build');
+});
+
+test('honest output: previews use placeholders, and nothing claims a check that did not run', () => {
+  const m = acme();
+  const d = m.discovery;
+  const look: E.Look = { primary: '#1F5FA8', radius: 6, heading: 'Inter', pal: M.paletteOf(M.colorPlan(d, m.brands[0]?.hex)) };
+  for (const g of M.groups(d)) {
+    const html = previewOf(g, look);
+    assert.ok(!/\b\d+(\.\d+)?\s?(mo|months)\b|\b\d+%/.test(html), `${g.name}: no realistic figures`);
+    const allowed = new Set([look.primary, ...Object.values(look.pal)].map((h) => h.toUpperCase()));
+    const typed = (html.match(/#[0-9A-F]{6}\b/gi) ?? []).filter((h) => !allowed.has(h.toUpperCase()));
+    assert.deepEqual(typed, [], `${g.name}: drawn from the palette, not typed-in colors`);
+  }
+  for (const g of M.groups(d)) M.reviewGroup(m, g.id, 'confirmed');
+  M.lockCapture(m, d, 'Ana');
+  m.consolidated = true;
+  m.pilot = { page: M.candidates(d)[0]!.page.url, built: true, checks: [], signed: false };
+  const r = M.pilotReport('Acme Health', m, d);
+  assert.ok(!/→ 0/.test(r), 'no claim that hard-coded values were removed');
+  assert.match(r, /not checks DS Studio ran/);
 });

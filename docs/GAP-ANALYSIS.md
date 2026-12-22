@@ -1,0 +1,62 @@
+# Gap analysis: product scope vs. the app
+
+Compared on 22 Dec 2026 against *DS Studio: product scope*. Status values:
+- **Done**: fixed or already there.
+- **Partly done**: some of the requirement is met; the rest is listed in the row.
+- **Open**: still to do; the Phase column says when.
+
+## Phase 1: Honest base (this change)
+
+| Scope requirement | Before | Now | Status |
+|---|---|---|---|
+| No screen shows a check that didn't run | The pilot showed "ISI words changed: 0" and "Hard-coded values N → 0", but neither was measured. Every deliverable was marked "Ready". Anyone could approve every item with "Approve all (demo)". | The pilot shows only what the capture measured, and labels its checklist "Confirmed by people". Each deliverable is marked Ready only if it is: tokens that fail their checks are blocked. Bulk approval works only on sample data. | Done |
+| Real previews drawn from the spec with real tokens | Previews used typed-in greys and realistic claims ("52% reduction", "Median PFS 11.2 mo", "WARNING: Serious infections"). | Previews use the role colors the tokens export (`paletteOf`) and obvious placeholders. A test checks both. | Done |
+| One system record | Previews, checks and tokens each used their own colors. | Previews, proof checks and tokens share one palette and one set of theme values. | Partly done: component specs (states, sizes, slots) are not a single record yet (Phase 3) |
+| Evidence: Need, Precedent, Standard, Proof | Not modelled | Shown on every component: <br>• **Need** comes from capture pages, or from a page the team added.<br>• **Precedent** is recorded by people: 3 systems from a fixed list; for pharma, 1 source, and the client's approved pages count.<br>• **Standard** lists the WCAG 2.2 criteria and the ARIA pattern; pharma components also need the client's regulatory rule.<br>• **Proof** is the contrast and target-size checks the app ran in every brand, with their numbers. Keyboard, screen reader, long content and the visual check are listed as **not run**. | Done |
+| Status labels: Draft, Candidate, Stable, User-tested | Only the review states: Draft, Under review, Approved, Changes requested | Lifecycle is worked out from the evidence. Stable needs all four types of evidence and an approval. User-tested is given only when a research link is attached. The review states stay as the approval workflow. | Done |
+| Origin label on every value: Found, Inferred or Default | None | Labels appear on color ramps, the type scale, the heading font, spacing, layouts, motion and brand themes, and on every token in `tokens.json`. | Done |
+| Capture review before Consolidate | Only keep/merge decisions on rare groups | New review on the Discover screen:<br>• Each group has a confidence level.<br>• "Confirm all clear matches" skips safety components, which are always checked one by one.<br>• Reviewers can confirm, rename, exclude, or add a missed component with its page.<br>• Merging happens at Consolidate.<br>• Approval records a name and date and locks the capture; Consolidate is blocked until then. | Partly done: **split** isn't built yet |
+| Written permission before capture, naming HCP-gated sites | None | Intake records who gave permission and when, and which HCP sites it names. A real capture won't start until it covers every HCP-gated site. | Done |
+| Component-level capture: crop, data, states and sizes, source | Captures colors, sizes and a page thumbnail per element group | Unchanged | **Open (Phase 1)**: needs cropped screenshots per component, accessible name, HTML structure, hover/focus/open states, and desktop plus mobile widths in `apps/capture` |
+| Projects saved on a server | Browser localStorage only | `web:serve` saves the workspace to `~/.ds-studio/projects.json` (or `DS_STUDIO_DATA`). Browser and server copies merge by project. Only DS Studio itself can read the file (same origin, loopback host, no CORS). | Partly done: single machine, single user. A hosted multi-user server with accounts is still to do |
+| Original token names | Already DS Studio's own names | Unchanged | Done |
+
+## Foundations and tokens
+
+| Scope requirement | Now | Status |
+|---|---|---|
+| DTCG format, stable 2025.10 | Rewritten: colors are `{colorSpace, components, hex}`, and dimensions and durations are `{value, unit}`. Dotted names (`heading.1`, `button.filled`) are fixed. | Done |
+| Three levels; components never use base values | `base`, `role` and `component`. Component radii point at `role.radius.*`, and a check enforces it. | Done |
+| Modes never in token names | A token holds its default value; its values per brand and per layout sit in `$extensions["com.ds-studio"].modes`. | Done for the exported file. Figma still names brand primitives `brand/<id>/…` (the Figma brand ramps, Phase 5) |
+| Audience mode (HCP or patient) | Missing | **Open (Phase 2)** |
+| Each token records name, purpose, CSS name, value per mode, origin | Yes, all checked | Done |
+| The build fails on an unset mode, a duplicate name, or leftover values for a removed brand | `tokenChecks` runs 7 checks: those three, plus valid names, references that resolve, recorded purpose, and the level rule. Any error blocks the tokens deliverable. | Done |
+| Eight foundations, each with a live page in the app | The app has review pages for Color, Typography, and Spacing/grid/motion. The other foundations are documented in Figma, not in the app. | **Open (Phase 2)**: pages and review items for Layout, Shape, Elevation, Motion, and Icons & content |
+| Color "must pass" rules | Proof checks cover the color pairs each component uses. | Partly done: no foundation-level check that brand and status colors are easy to tell apart |
+| Every component works from 320px | Not checked | **Open (Phase 2–3)** |
+
+## Components and documentation (Phases 3–4)
+
+| Scope requirement | Status |
+|---|---|
+| 25 components (17 core, 8 pharma) | **Open (Phase 4)**:<br>• Capture doesn't recognise Icon Button, Link, Hero, Alert or Footnote.<br>• Radio, Search, Safety Callout, Exit-Site Notice and Data Callout exist as roles, not their own components.<br>• Efficacy chart and Study design should go to the backlog with page counts. |
+| Stable checklist: every state, a keyboard spec, long content | **Open (Phase 3)**: states are drawn in Figma for a few families, but they aren't part of the evidence record |
+| Flexibility levels: Locked, Choose, Fill, Extend; slots with approved content | **Open (Phase 3)**: not modelled |
+| Five doc pages per component: Usage, Style, Handoff, Accessibility, Evidence | **Open (Phase 3)**: the app has a detail page and Figma has workbooks. The Evidence page now exists in the app. |
+| Ready-for-code record: permanent ID, props, content fields, slots | **Open (Phase 3)** |
+| An approver who didn't build the component | **Open**: approvals record the reviewer, but the app doesn't track who built each component |
+
+## Release readiness and pilot (Phase 6)
+
+| Scope requirement | Status |
+|---|---|
+| Ready / Ready with known gaps / Not ready, with reasons | **Open**: the app has M0–M3 maturity, not this result |
+| Rebuild 10 pages (5 most visited, 3 with safety content, 2 unusual) | **Open**: the pilot rebuilds 1 page |
+| A failed safety check always means Not ready | **Open** |
+
+## Decisions for you
+
+1. **Email.** The scope puts "page building, email, mobile apps and migration" out of scope, but the app already supports an email channel. Keep it, or hide it behind a flag?
+2. **Industries.** The app still offers Medical devices, Consumer health and Other, and one sample client (Kestrel Labs) is a device maker. Limit the choice to pharma and life sciences?
+3. **Uplift preview.** The hidden "uplift an existing Figma library" preview scores a client's library, which the scope rules out. Remove it?
+4. **Pharma precedent.** I read the scope as: one source is enough for pharma components, and the client's approved pages count as that source. Confirm, or require three like core components?

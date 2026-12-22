@@ -26,6 +26,12 @@ import {
   intakeReady,
   inventoryCsv,
   items,
+  addMissed,
+  captureLocked,
+  confirmClear,
+  lockCapture,
+  permissionGaps,
+  reviewGroup,
   log,
   maturity,
   pilotReport,
@@ -37,13 +43,15 @@ import {
   sendForReview,
   statusOf,
   stepDone,
-  tokens,
   undecided,
   type Channel,
   type FigmaSend,
   type MvpRoute,
 } from './mvp.ts';
-import { UP_ROUTES, isMvp, isUplift, load, newProject, reset, save, type AppState, type MP, type Project, type UpRoute } from './state.ts';
+import { tokens } from './tokensExport.ts';
+import { recordEvidence } from './evidence.ts';
+import { KINDS, type Kind } from './discovery.ts';
+import { UP_ROUTES, connectRemote, isMvp, isUplift, load, newProject, reset, save, type AppState, type MP, type Project, type UpRoute } from './state.ts';
 
 type Route = 'projects' | 'new' | MvpRoute | UpRoute;
 let state: AppState = load();
@@ -274,6 +282,8 @@ const isServed = () => location.protocol.startsWith('http');
 let captureTimer = 0;
 async function startCapture(p: MP): Promise<void> {
   const m = p.mvp;
+  const gaps = permissionGaps(m);
+  if (gaps.length) return toast(gaps[0] ?? 'Record the client’s written permission first');
   const req = captureRequest(m);
   try {
     const res = await fetch('/api/capture/start', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project: p.id, ...req }) });
@@ -726,6 +736,82 @@ root.addEventListener('click', (e) => {
         if (x) download(x.file, x.text, x.type);
       }
       return;
+    case 'cr-confirm':
+    case 'cr-exclude': {
+      if (!m.discovery || captureLocked(m)) return;
+      const input = document.getElementById(`cr-name-${arg}`) as HTMLInputElement | null;
+      // Only a changed name is a rename.
+      const name = input && input.value.trim() !== input.defaultValue.trim() ? input.value : undefined;
+      reviewGroup(m, arg, t.dataset.action === 'cr-confirm' ? 'confirmed' : 'excluded', name);
+      touched();
+      return render();
+    }
+    case 'cr-undo':
+      if (m.captureReview && !captureLocked(m)) delete m.captureReview.groups[arg];
+      touched();
+      return render();
+    case 'cr-confirm-clear': {
+      if (!m.discovery) return;
+      const k = confirmClear(m, m.discovery);
+      if (k) log(m, `Confirmed ${k} clear groups in the capture review`);
+      touched();
+      return render();
+    }
+    case 'cr-add': {
+      const kind = (document.getElementById('cr-kind') as HTMLSelectElement | null)?.value as Kind;
+      const name = (document.getElementById('cr-add-name') as HTMLInputElement | null)?.value ?? '';
+      const page = (document.getElementById('cr-add-page') as HTMLInputElement | null)?.value ?? '';
+      if (!KINDS.includes(kind)) return;
+      const a = addMissed(m, kind, name, page);
+      if (!a) return toast('Give it a name and the full address of the page it is on');
+      log(m, `Added ${a.name}, missed by the capture`);
+      touched();
+      return render();
+    }
+    case 'cr-remove-added':
+      if (m.captureReview && !captureLocked(m)) m.captureReview.added = m.captureReview.added.filter((a) => a.id !== arg);
+      touched();
+      return render();
+    case 'cr-lock': {
+      if (!m.discovery) return;
+      const by = (document.getElementById('cr-by') as HTMLInputElement | null)?.value ?? '';
+      if (!by.trim()) {
+        toast('Add your name: the approval is recorded against it');
+        document.getElementById('cr-by')?.focus();
+        return;
+      }
+      if (!lockCapture(m, m.discovery, by)) return toast('Decide every group first');
+      log(m, `Capture approved and locked by ${by.trim()}`);
+      touched();
+      toast('Capture approved: consolidate next');
+      return render();
+    }
+    case 'permission-save': {
+      const by = (document.getElementById('perm-by') as HTMLInputElement | null)?.value.trim() ?? '';
+      const date = (document.getElementById('perm-date') as HTMLInputElement | null)?.value ?? '';
+      if (!by || !date) return toast('Say who gave the permission and when');
+      const hcpSites = [...document.querySelectorAll<HTMLInputElement>('[data-perm-site]')].filter((x) => x.checked).map((x) => x.dataset.permSite ?? '');
+      m.permission = { by, date, hcpSites };
+      log(m, `Capture permission recorded: ${by}, ${date}`);
+      touched();
+      return render();
+    }
+    case 'ev-precedent': {
+      const [id, src] = splitLast(arg);
+      if (!id || !src) return;
+      const cur = m.evidence?.[id]?.precedent ?? [];
+      recordEvidence(m, id, { precedent: cur.includes(src) ? cur.filter((x) => x !== src) : [...cur, src] });
+      touched();
+      return render();
+    }
+    case 'ev-save': {
+      const val = (k: string) => (document.getElementById(`ev-${k}-${arg}`) as HTMLInputElement | null)?.value;
+      recordEvidence(m, arg, { precedentNote: val('note') ?? '', ...(val('reg') !== undefined ? { regulatory: val('reg') } : {}), research: val('research') ?? '' });
+      log(m, 'Evidence recorded');
+      touched();
+      toast('Evidence saved');
+      return render();
+    }
     case 'decide-group': {
       const [id, v] = splitLast(arg);
       if (!id || (v !== 'keep' && v !== 'merge')) return;
@@ -771,6 +857,7 @@ root.addEventListener('click', (e) => {
       return render();
     }
     case 'approve-all':
+      if (!m.sample) return toast('Record each reviewer’s decision: bulk approval is only for sample data');
       for (const it of items(m)) if (statusOf(m, it.id) === 'review') decide(m, it.id, true, it.reviewer?.name ?? 'Reviewer');
       log(m, 'Recorded all pending approvals');
       touched();
@@ -916,5 +1003,13 @@ if (!location.hash) history.replaceState(null, '', '#/projects');
 render();
 tickCrawl();
 tickApply();
+// Served by the DS Studio server: its saved projects win over this browser's copy.
+void connectRemote(state).then((remote) => {
+  if (remote) {
+    state = remote;
+    if (!state.projects.some((q) => q.mode === 'uplift')) state.projects.push(...load().projects.filter((q) => q.mode === 'uplift'));
+  }
+  render();
+});
 for (const q of state.projects) if (isMvp(q) && q.mvp.figma) pollFigma(q.id);
 for (const q of state.projects) if (isMvp(q) && q.mvp.capture?.state === 'running') pollCapture(q.id);

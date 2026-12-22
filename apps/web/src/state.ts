@@ -4,7 +4,7 @@
  */
 
 import { newUplift, SAMPLE_SCAN, type UpliftState } from './uplift.ts';
-import { groups, log, newMvp, sampleDiscovery, sampleState, sendForReview, decide, items, candidates, PILOT_CHECKS, type Brand, type MvpState, type Reviewer } from './mvp.ts';
+import { groups, lockCapture, reviewGroup, log, newMvp, sampleDiscovery, sampleState, sendForReview, decide, items, candidates, PILOT_CHECKS, type Brand, type MvpState, type Reviewer } from './mvp.ts';
 
 /** Kept for the Uplift screens: 'build' is the MVP journey. */
 export type Mode = 'build' | 'uplift';
@@ -52,7 +52,12 @@ function advance(p: MP, to: 'discover' | 'consolidate' | 'approve' | 'delivered'
   }
   m.discovery = sampleDiscovery(key);
   log(m, `Discovery finished · ${m.discovery?.pages.length ?? 0} pages`, '09:40');
-  if (to === 'consolidate' || !m.discovery) return;
+  if (!m.discovery) return;
+  // The design team checked every group and approved the capture.
+  for (const g of groups(m.discovery)) reviewGroup(m, g.id, 'confirmed');
+  lockCapture(m, m.discovery, 'Design team (sample)', '2026-12-01T09:50:00.000Z');
+  log(m, 'Capture approved and locked', '09:50');
+  if (to === 'consolidate') return;
   m.consolidated = true;
   for (const g of groups(m.discovery)) if (g.decide) m.decisions[g.id] = g.kind === 'button' ? 'keep' : 'merge';
   log(m, 'Consolidation confirmed', '10:05');
@@ -113,12 +118,54 @@ export function load(): AppState {
   return seed();
 }
 
+// ---------------------------------------------------------------- saving on the DS Studio server
+/** 'on' once the server's copy has been read: from then on every save goes to the server too. */
+let remote: 'off' | 'loading' | 'on' = 'off';
+let remoteTimer: ReturnType<typeof setTimeout> | undefined;
+export const remoteState = () => remote;
+const servedHere = () => typeof location !== 'undefined' && location.protocol.startsWith('http');
+function pushRemote(s: AppState): void {
+  clearTimeout(remoteTimer);
+  remoteTimer = setTimeout(() => {
+    void fetch('/api/projects', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: s }) }).catch(() => {
+      /* offline: the browser copy still has it, and the next save retries */
+    });
+  }, 600);
+}
+/**
+ * Reads the projects saved on the server and merges this browser's in: the server's copy of a project wins, and
+ * projects only this browser has are kept. From then on every save goes to the server too.
+ */
+export async function connectRemote(local: AppState): Promise<AppState | null> {
+  if (!servedHere()) return null;
+  remote = 'loading';
+  try {
+    const res = await fetch('/api/projects');
+    if (!res.ok) throw new Error(String(res.status));
+    const data = (await res.json()) as { state: AppState | null };
+    remote = 'on';
+    if (data.state && Array.isArray(data.state.projects) && data.state.projects.length) {
+      // The server's copy of a project wins; projects only this browser has are kept and sent up.
+      const ids = new Set(data.state.projects.map((p) => p.id));
+      const merged: AppState = { ...data.state, projects: [...data.state.projects, ...local.projects.filter((p) => !ids.has(p.id))] };
+      pushRemote(merged);
+      return merged;
+    }
+    pushRemote(local);
+    return null;
+  } catch {
+    remote = 'off';
+    return null;
+  }
+}
+
 export function save(s: AppState): void {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(s));
   } catch {
-    /* ignore: a large capture can exceed the storage quota; the session keeps working */
+    /* ignore: a large capture can exceed the storage quota; the server copy still has it */
   }
+  if (remote === 'on') pushRemote(s);
 }
 
 export function reset(): AppState {

@@ -1,0 +1,239 @@
+/**
+ * The token file DS Studio hands over, in the Design Tokens Community Group format (stable version 2025.10),
+ * so any tool can read it. Three levels: `base` (raw values), `role` (what a value is for) and `component`.
+ * Components point at roles, never at base values. Modes (brand and layout) never appear in a token's name:
+ * a token holds its default value, and its value in every mode sits in `$extensions["com.ds-studio"].modes`.
+ * Every token records its purpose ($description), CSS name and origin. `tokenChecks` fails the build on an
+ * unset mode value, a duplicated name, values left for a removed brand, or a component using a base value.
+ */
+
+import type { Discovery } from './discovery.ts';
+import {
+  BORDER_WIDTHS,
+  CONTAINERS,
+  EASING,
+  ELEVATION,
+  ICON_SIZES,
+  IMAGE_RATIOS,
+  MOTION_PRESETS,
+  PALETTE_STEPS,
+  RAMP_STEPS,
+  SPACE_ROLES,
+  channelsOf,
+  colorPlan,
+  components,
+  containerWidth,
+  coreTheme,
+  layoutsOf,
+  motionPlan,
+  ratioCss,
+  ratioLabel,
+  spaceStepFor,
+  spaceSteps,
+  themes,
+  typePlan,
+  typeSlug,
+  typeSteps,
+  type MvpState,
+  type Origin,
+} from './mvp.ts';
+
+export const DTCG_VERSION = '2025.10';
+export const EXT = 'com.ds-studio';
+
+type Value = unknown;
+export interface TokenMeta {
+  cssName: string;
+  origin: Origin;
+  /** Mode axis → mode id → value. Every mode of the axis must have one. */
+  modes?: Record<string, Record<string, Value>>;
+}
+export interface Token {
+  $type: string;
+  $value: Value;
+  $description: string;
+  $extensions: { [EXT]: TokenMeta };
+}
+type Group = { [k: string]: Group | Token | unknown };
+
+export const colorValue = (hex: string, alpha?: number) => ({
+  colorSpace: 'srgb',
+  components: [1, 3, 5].map((i) => Math.round((parseInt(hex.slice(i, i + 2), 16) / 255) * 10000) / 10000),
+  ...(alpha !== undefined && alpha !== 1 ? { alpha } : {}),
+  hex: hex.toUpperCase(),
+});
+const px = (value: number) => ({ value, unit: 'px' });
+const ms = (value: number) => ({ value, unit: 'ms' });
+const ref = (...path: (string | number)[]) => `{${path.join('.')}}`;
+/** CSS custom property: the path without its level, so names stay short and readable. */
+export const cssNameOf = (path: string[]) => `--ds-${path.slice(1).join('-')}`;
+
+/** Builds the token tree. Paths are arrays so a name can never be split or joined by accident. */
+function tree() {
+  const root: Group = {};
+  const put = (path: (string | number)[], type: string, value: Value, description: string, origin: Origin, modes?: TokenMeta['modes']) => {
+    const keys = path.map(String);
+    let g = root;
+    for (const k of keys.slice(0, -1)) g = (g[k] ??= {}) as Group;
+    const tok: Token = { $type: type, $value: value, $description: description, $extensions: { [EXT]: { cssName: cssNameOf(keys), origin, ...(modes ? { modes } : {}) } } };
+    g[keys[keys.length - 1] as string] = tok;
+  };
+  return { root, put };
+}
+
+export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
+  const { root, put } = tree();
+  const cp = colorPlan(d, m.brands[0]?.hex, m.edits);
+  const tp = typePlan(d, m.edits);
+  const scale = typeSteps(m.edits);
+  const space = spaceSteps(m.edits);
+  const layouts = layoutsOf(m);
+  const ts = themes(m, d);
+  const ct = coreTheme(d, m.brands[0]?.hex, m.edits);
+  const perLayout = (f: (l: (typeof layouts)[number]) => Value) => ({ layout: Object.fromEntries(layouts.map((l) => [l.id, f(l)])) });
+  const perBrand = (f: (t: (typeof ts)[number]) => Value) => ({ brand: Object.fromEntries(ts.map((t) => [t.brand.id, f(t)])) });
+
+  // ---- base: raw values
+  for (const r of cp.ramps) {
+    r.steps.forEach((h, i) => {
+      const step = RAMP_STEPS[i] as number;
+      const isBase = h === r.base;
+      put(['base', 'color', r.id, step], 'color', colorValue(h), `${r.name} ramp, step ${step}${isBase ? ': the ramp’s base color' : ''}`, isBase || r.origin === 'default' ? r.origin : 'inferred');
+    });
+  }
+  put(['base', 'color', 'white'], 'color', colorValue('#FFFFFF'), 'White: page and surface background', 'default');
+  put(['base', 'font', 'family', 'base'], 'fontFamily', tp.heading, 'The brand typeface for headings and text', tp.headingOrigin);
+  space.forEach((v, i) => put(['base', 'space', i + 1], 'dimension', px(v), `Space scale step ${i + 1} (4px base)`, 'default'));
+  for (const x of motionPlan(m.edits)) put(['base', 'duration', x.token.split('.')[1] as string], 'duration', ms(x.ms), x.use, 'default');
+  for (const b of BORDER_WIDTHS) put(['base', 'border-width', b.name], 'dimension', px(b.px), b.use, 'default');
+  for (const e of ELEVATION) {
+    if (!e.layers) continue; // Level 0 has no shadow: surfaces are separated by a border.
+    put(['base', 'shadow', e.level], 'shadow', [e.layers.key, e.layers.ambient].map((l) => ({ color: colorValue('#000000', l.opacity), offsetX: px(l.x), offsetY: px(l.y), blur: px(l.blur), spread: px(l.spread) })), `${e.name}: ${e.use}`, 'default');
+  }
+  for (const e of EASING) put(['base', 'easing', e.name], 'cubicBezier', e.curve, e.use, 'default');
+  for (const p of MOTION_PRESETS) put(['base', 'transition', p.name], 'transition', { duration: ref('base', 'duration', p.duration), delay: ms(0), timingFunction: ref('base', 'easing', p.easing) }, `${p.use}. Moves: ${p.moves}. Reduced motion: ${p.reduced}`, 'default');
+  for (const x of ICON_SIZES) put(['base', 'icon-size', x.name], 'dimension', px(x.px), x.use, 'default');
+  for (const r of IMAGE_RATIOS) put(['base', 'aspect-ratio', r.name], 'number', Math.round((r.w / r.h) * 10000) / 10000, `${ratioLabel(r)} (CSS aspect-ratio: ${ratioCss(r)}). ${r.use}`, 'default');
+
+  // ---- role: what a value is for. Colors point at the ramps; responsive values change per layout mode.
+  const roleColor = (path: string[], [ramp, step]: [string, number], purpose: string) => put(['role', ...path], 'color', ref('base', 'color', ramp, step), purpose, 'inferred');
+  roleColor(['action', 'primary'], ['primary', 600], 'Primary actions: filled buttons, links, selected states');
+  roleColor(['action', 'secondary'], ['secondary', 600], 'Secondary emphasis');
+  roleColor(['action', 'danger'], ['danger', 600], 'Destructive actions and reporting an adverse event');
+  roleColor(['text', 'default'], PALETTE_STEPS.text, 'Body text and headings');
+  roleColor(['text', 'muted'], PALETTE_STEPS.muted, 'Supporting text, captions, references');
+  roleColor(['text', 'inverse'], PALETTE_STEPS.inverse, 'Text on dark or brand surfaces');
+  put(['role', 'surface', 'default'], 'color', ref('base', 'color', 'white'), 'Page and card background', 'default');
+  roleColor(['surface', 'subtle'], PALETTE_STEPS.subtle, 'Quiet sections and table stripes');
+  roleColor(['border', 'default'], PALETTE_STEPS.border, 'Dividers and card outlines');
+  roleColor(['border', 'control'], PALETTE_STEPS.control, 'Field and control outlines: 3:1 against the surface');
+  put(['role', 'border', 'safety'], 'color', ref('base', 'color', 'neutral', 900), 'Boxed warning and ISI rules: locked in every brand', 'inferred');
+  roleColor(['status', 'danger'], PALETTE_STEPS.danger, 'Errors');
+  roleColor(['status', 'warning'], PALETTE_STEPS.warning, 'Warnings and safety callouts');
+  roleColor(['status', 'success'], PALETTE_STEPS.success, 'Success messages');
+  // Brand modes: each brand theme overrides these, and only these.
+  put(['role', 'brand', 'primary'], 'color', colorValue(ct.primary), 'The brand color of the active theme', ts.every((t) => t.origin.primary === 'found') ? 'found' : 'inferred', perBrand((t) => colorValue(t.primary)));
+  put(['role', 'brand', 'font-heading'], 'fontFamily', ct.heading, 'Heading typeface of the active theme', ts.every((t) => t.origin.heading === 'found') ? 'found' : 'default', perBrand((t) => t.heading));
+  put(['role', 'radius', 'control'], 'dimension', px(ct.radius), 'Corner radius of buttons and fields, set per brand', ts.every((t) => t.origin.radius === 'found') ? 'found' : 'default', perBrand((t) => px(t.radius)));
+  put(['role', 'radius', 'surface'], 'dimension', px(8), 'Corner radius of cards, dialogs and panels', 'default');
+  put(['role', 'radius', 'none'], 'dimension', px(0), 'Square corners: regulated components (ISI, boxed warning)', 'default');
+  // Layout modes.
+  for (const t of scale) {
+    const desk = t.by.desktop;
+    put(['role', 'font', 'size', typeSlug(t.token)], 'dimension', px(desk[0]), `Font size of ${t.token} text`, 'default', perLayout((l) => px(t.by[l.id][0])));
+    put(['role', 'font', 'line-height', typeSlug(t.token)], 'dimension', px(desk[1]), `Line height of ${t.token} text`, 'default', perLayout((l) => px(t.by[l.id][1])));
+  }
+  put(['role', 'font', 'family', 'text'], 'fontFamily', ref('base', 'font', 'family', 'base'), 'Typeface for text: email falls back to Arial, which every client has', tp.headingOrigin, perLayout((l) => (l.id === 'email' ? ['Arial', 'Helvetica', 'sans-serif'] : ref('base', 'font', 'family', 'base'))));
+  for (const r of SPACE_ROLES) {
+    put(['role', 'space', r.group, r.size], 'dimension', ref('base', 'space', spaceStepFor('desktop', r.steps)), r.use, 'default', perLayout((l) => ref('base', 'space', spaceStepFor(l.id, r.steps))));
+  }
+  const lay = (name: string, type: string, purpose: string, f: (l: (typeof layouts)[number]) => Value) => {
+    const first = layouts[0];
+    if (first) put(['role', 'layout', name], type, f(first), purpose, 'default', perLayout(f));
+  };
+  lay('columns', 'number', 'Grid columns', (l) => l.columns);
+  lay('gutter', 'dimension', 'Gap between grid columns', (l) => px(l.gutter));
+  lay('margin', 'dimension', 'Space between the grid and the screen edge', (l) => px(l.margin));
+  lay('max-width', 'dimension', 'Widest the content grid gets', (l) => px(l.maxWidth));
+  lay('container-text', 'dimension', 'Reading width: about 75 characters a line', (l) => px(containerWidth(CONTAINERS[2] as (typeof CONTAINERS)[number], l)));
+  lay('container-narrow', 'dimension', 'Forms and gates', (l) => px(containerWidth(CONTAINERS[3] as (typeof CONTAINERS)[number], l)));
+  lay('section', 'dimension', 'Space between page sections', (l) => px(l.section));
+  lay('min-viewport', 'dimension', 'Narrowest screen this layout applies from', (l) => px(l.min));
+
+  // ---- component: each points at a role.
+  for (const c of components(m, d)) {
+    const radius = c.kind === 'button' || c.kind === 'input' || c.kind === 'dropdown' ? 'control' : c.kind === 'isi' || c.kind === 'safety' ? 'none' : 'surface';
+    put(['component', c.kind, c.addedOn ? c.id : c.role, 'radius'], 'dimension', ref('role', 'radius', radius), `Corner radius of the ${c.name}`, 'inferred');
+  }
+
+  const brands = ts.map((t) => t.brand.id);
+  return {
+    $description: `DS Studio tokens, Design Tokens Community Group format ${DTCG_VERSION}. Levels: base, role, component.`,
+    $extensions: { [EXT]: { format: DTCG_VERSION, channels: channelsOf(m), levels: ['base', 'role', 'component'], modes: { layout: layouts.map((l) => l.id), brand: brands } } },
+    ...root,
+  };
+}
+
+const isToken = (x: unknown): x is Token => !!x && typeof x === 'object' && '$value' in (x as object);
+export function countTokens(t: unknown): number {
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return 0;
+  if (isToken(t)) return 1;
+  return Object.entries(t as object).reduce((n: number, [k, v]) => (k.startsWith('$') ? n : n + countTokens(v)), 0);
+}
+/** Every token with its path. */
+export function walk(t: unknown, path: string[] = []): { path: string[]; token: Token }[] {
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return [];
+  if (isToken(t)) return [{ path, token: t }];
+  return Object.entries(t as object).flatMap(([k, v]) => (k.startsWith('$') ? [] : walk(v, [...path, k])));
+}
+
+export interface TokenCheck {
+  id: string;
+  label: string;
+  errors: string[];
+}
+/**
+ * The checks the token build runs. Any error fails the build: the tokens file is not handed over.
+ * `brands` is the project's current brand list, so values left behind for a removed brand are caught.
+ */
+export function tokenChecks(t: Record<string, unknown>, brands: string[]): TokenCheck[] {
+  const all = walk(t);
+  const declared = ((t.$extensions as Record<string, { modes?: Record<string, string[]> }> | undefined)?.[EXT]?.modes ?? {}) as Record<string, string[]>;
+  const byPath = new Set(all.map((x) => x.path.join('.')));
+  const name = (p: string[]) => p.join('.');
+  const out: TokenCheck[] = [];
+  const check = (id: string, label: string, errors: string[]) => out.push({ id, label, errors });
+
+  check('names', 'Names use no dots, braces or a leading $', all.filter((x) => x.path.some((k) => /[.{}]/.test(k) || k.startsWith('$'))).map((x) => `${name(x.path)}: invalid name`));
+  const seen = new Map<string, string>();
+  const dup: string[] = [];
+  for (const x of all) {
+    const css = x.token.$extensions?.[EXT]?.cssName ?? '';
+    if (seen.has(css)) dup.push(`${css} is used by ${seen.get(css)} and ${name(x.path)}`);
+    else seen.set(css, name(x.path));
+  }
+  check('unique', 'Every CSS name is unique', dup);
+  check('purpose', 'Every token records its purpose, CSS name and origin', all.filter((x) => !x.token.$description || !x.token.$extensions?.[EXT]?.cssName || !x.token.$extensions?.[EXT]?.origin).map((x) => `${name(x.path)}: missing purpose, CSS name or origin`));
+  const unset: string[] = [];
+  const stale: string[] = [];
+  for (const x of all) {
+    const modes = x.token.$extensions?.[EXT]?.modes ?? {};
+    for (const [axis, values] of Object.entries(modes)) {
+      for (const mode of declared[axis] ?? []) if (values[mode] === undefined || values[mode] === null || values[mode] === '') unset.push(`${name(x.path)}: no value for ${axis} ${mode}`);
+      for (const mode of Object.keys(values)) {
+        if (!(declared[axis] ?? []).includes(mode)) unset.push(`${name(x.path)}: value for undeclared ${axis} ${mode}`);
+        if (axis === 'brand' && !brands.includes(mode)) stale.push(`${name(x.path)}: values remain for removed brand ${mode}`);
+      }
+    }
+  }
+  for (const b of declared.brand ?? []) if (!brands.includes(b)) stale.push(`Brand mode ${b} is declared but the brand was removed`);
+  check('modes', 'Every mode has a value', unset);
+  check('brands', 'No values remain for removed brands', stale);
+  const refs = (v: unknown): string[] => (typeof v === 'string' ? [...v.matchAll(/\{([^}]+)\}/g)].map((r) => r[1] as string) : v && typeof v === 'object' ? Object.values(v).flatMap(refs) : []);
+  const broken: string[] = [];
+  for (const x of all) for (const r of [...refs(x.token.$value), ...refs(x.token.$extensions?.[EXT]?.modes)]) if (!byPath.has(r)) broken.push(`${name(x.path)} points at ${r}, which does not exist`);
+  check('aliases', 'Every reference points at a token that exists', broken);
+  check('levels', 'Components use role tokens, never base values', all.filter((x) => x.path[0] === 'component').filter((x) => { const r = refs(x.token.$value); return !r.length || r.some((p) => !p.startsWith('role.')); }).map((x) => `${name(x.path)} must point at a role token`));
+  return out;
+}
+export const tokenErrors = (checks: TokenCheck[]) => checks.flatMap((c) => c.errors);

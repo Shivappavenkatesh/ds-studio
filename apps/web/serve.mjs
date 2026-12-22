@@ -6,13 +6,16 @@
 //   POST /api/figma/report?code=    plugin → server: what was applied, in which file, at which rev
 //   POST /api/figma/changes?code=   plugin → server: edits made by hand in Figma since the last apply
 //   GET  /api/figma/status?code=    app and plugin → server: { pulled, report, rev, changes, changesAt }
+//   GET  /api/projects              app → server: { state, savedAt } (state is null before the first save)
+//   PUT  /api/projects              app → server: { state }: the workspace, saved to ~/.ds-studio/projects.json
+//                                   (or DS_STUDIO_DATA), so projects outlive the browser they were made in
 // Codes last 24 hours after their last use and are kept in a file in the temp folder across restarts. Only this machine can reach the server (it listens on localhost).
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { randomInt, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -38,6 +41,25 @@ const persist = () => {
   }, 300);
 };
 const TTL = 24 * 60 * 60 * 1000;
+
+// Projects: one workspace file, written whole and atomically (to a temp file, then renamed over the old one).
+const dataDir = process.env.DS_STUDIO_DATA || join(homedir(), '.ds-studio');
+const projectsFile = join(dataDir, 'projects.json');
+const readProjects = () => {
+  try {
+    return JSON.parse(readFileSync(projectsFile, 'utf8'));
+  } catch {
+    return { state: null, savedAt: null };
+  }
+};
+const writeProjects = (state) => {
+  mkdirSync(dataDir, { recursive: true });
+  const savedAt = new Date().toISOString();
+  const tmp = `${projectsFile}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ state, savedAt }));
+  renameSync(tmp, projectsFile);
+  return savedAt;
+};
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
 
 const newCode = () => {
@@ -220,6 +242,17 @@ const handler = async (req, res) => {
       if (!s) return json(res, 404, { error: 'Unknown or expired code' });
       s.at = now; // a project that is still being worked on keeps its code
       return json(res, 200, { pulled: s.pulled, report: s.report, rev: s.rev, changes: s.changes ?? null, changesAt: s.changesAt ?? null });
+    }
+    if (url.pathname === '/api/projects') {
+      // Client work: no CORS headers, and only DS Studio itself, reached by a loopback name, may read or write it.
+      const host = (req.headers.host ?? '').replace(/:\d+$/, '');
+      if (!sameOrigin(req) || !['localhost', '127.0.0.1', '[::1]'].includes(host)) return plain(res, 403, { error: 'Projects can only be read from DS Studio itself' });
+      if (req.method === 'GET') return plain(res, 200, readProjects());
+      if (req.method === 'PUT') {
+        const data = JSON.parse(await body(req, 200 * 1024 * 1024));
+        if (!data?.state || !Array.isArray(data.state.projects)) return plain(res, 400, { error: 'Not a DS Studio workspace' });
+        return plain(res, 200, { savedAt: writeProjects(data.state) });
+      }
     }
     if (url.pathname.startsWith('/api/capture/')) return await captureApi(req, res, url);
     if (url.pathname === '/' || url.pathname === '/index.html') {

@@ -11,6 +11,7 @@ import { loadStarterRules } from '#knowledge';
 import { buildNew, type BrandInput } from '#pipeline';
 import * as M from '../../web/src/mvp.ts';
 import { figmaLibrary } from '../../web/src/figma.ts';
+import { tokens as codeTokens } from '../../web/src/tokensExport.ts';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -1052,10 +1053,12 @@ test('Foundations documentation: Spacing, Shape and Elevation, with spacing role
   assert.deepEqual([lg.collection, lg.valuesByMode.Desktop.alias.name, lg.valuesByMode.Mobile.alias.name], ['Responsive', 'space/5', 'space/4'], 'inset/lg: 24 wide, 16 narrow');
   assert.deepEqual(flat.filter((o) => o.op === 'ensureEffectStyle').map((o) => [o.name, o.shadows.length]), [['Elevation/0 Flat', 0], ['Elevation/1 Raised', 2], ['Elevation/2 Floating', 2], ['Elevation/3 Overlay', 2]]);
   // The code export has the same tokens.
-  const t = M.tokens(m, d) as Any;
-  assert.equal(t.core.borderWidth.md.$value, '2px');
-  assert.equal(t.core.shadow['2'].$value.length, 2);
-  assert.equal(t.responsive.mobile.space.inset.lg.$value, '{space.4}');
+  const t = codeTokens(m, d) as Any;
+  assert.deepEqual(t.base['border-width'].md.$value, { value: 2, unit: 'px' });
+  assert.equal(t.base.shadow['2'].$value.length, 2);
+  assert.equal(t.base.shadow['0'], undefined, 'level 0 has no shadow');
+  assert.equal(t.role.space.inset.lg.$value, '{base.space.5}');
+  assert.equal(t.role.space.inset.lg.$extensions['com.ds-studio'].modes.layout.mobile, '{base.space.4}');
 
   const mock = mockFigma(['Inter', 'Arial']);
   vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
@@ -1128,11 +1131,11 @@ test('Foundations documentation: Grid & Layout, Responsive, Motion and Iconograp
   assert.deepEqual([v('layout/container-text').valuesByMode.Desktop.number, v('layout/container-text').valuesByMode.Mobile.number], [720, 343]);
   assert.deepEqual(flat.filter((o) => o.op === 'ensureGridStyle').map((o) => [o.name, o.columns, o.gutter, o.margin]), [['Grid/Desktop · 12 columns', 12, 24, 120], ['Grid/Tablet · 8 columns', 8, 24, 32], ['Grid/Mobile · 4 columns', 4, 16, 16], ['Grid/Email · 2 columns', 2, 20, 24]]);
   // The code export: easing curves, transitions aliasing duration and easing, icon sizes, containers.
-  const t = M.tokens(m, d) as Any;
-  assert.deepEqual(t.core.easing.exit.$value, [0.3, 0, 1, 1]);
-  assert.deepEqual(t.core.transition.dialog.$value, { duration: '{duration.slow}', delay: '0ms', timingFunction: '{easing.enter}' });
-  assert.equal(t.core.iconSize.lg.$value, '24px');
-  assert.equal(t.responsive.tablet.layout.containerText.$value, '640px');
+  const t = codeTokens(m, d) as Any;
+  assert.deepEqual(t.base.easing.exit.$value, [0.3, 0, 1, 1]);
+  assert.deepEqual(t.base.transition.dialog.$value, { duration: '{base.duration.slow}', delay: { value: 0, unit: 'ms' }, timingFunction: '{base.easing.enter}' });
+  assert.deepEqual(t.base['icon-size'].lg.$value, { value: 24, unit: 'px' });
+  assert.deepEqual(t.role.layout['container-text'].$extensions['com.ds-studio'].modes.layout.tablet, { value: 640, unit: 'px' });
 
   const mock = mockFigma(['Inter', 'Arial']);
   vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
@@ -1209,9 +1212,9 @@ test('Foundations documentation: Content and Imagery, with ratio tokens, specime
   const flat = payload.batches.flatMap((b) => b.ops) as Any[];
   // Ratio tokens: CSS aspect-ratio strings in Scales, numbers in the code export.
   assert.deepEqual(flat.filter((o) => o.op === 'ensureVariable' && o.name.startsWith('ratio/')).map((o) => [o.name, o.valuesByMode.Value.string]), [['ratio/16-9', '16 / 9'], ['ratio/3-2', '3 / 2'], ['ratio/4-3', '4 / 3'], ['ratio/1-1', '1 / 1'], ['ratio/4-5', '4 / 5']]);
-  const t = M.tokens(m, d) as Any;
-  assert.equal(t.core.aspectRatio['16-9'].$value, 1.7778);
-  assert.equal(t.core.aspectRatio['4-5'].$value, 0.8);
+  const t = codeTokens(m, d) as Any;
+  assert.equal(t.base['aspect-ratio']['16-9'].$value, 1.7778);
+  assert.equal(t.base['aspect-ratio']['4-5'].$value, 0.8);
   const docs = flat.filter((o) => o.op === 'ensureDocPage');
   assert.ok(!JSON.stringify(docs).includes('#FF00FF'), 'every documented color resolves');
 

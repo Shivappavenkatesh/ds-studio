@@ -10,7 +10,11 @@ import { KIND_META, KINDS, PAGE_TYPES, SITE_TYPES, WEB_SITE_TYPES, emailSite, ho
 import { figmaLibrary, summarize as librarySummary } from './figma.ts';
 import { BUTTON_VARIANT } from './figmaComponents.ts';
 import { openEdits, pendingReverts } from './figmaEdits.ts';
-import type { FigmaEdit } from './mvp.ts';
+import type { FigmaEdit, Origin } from './mvp.ts';
+import { tokens, countTokens, tokenChecks, tokenErrors } from './tokensExport.ts';
+import { preview } from './preview.ts';
+export { preview };
+import { CLIENT_PAGES, LIFECYCLE_HELP, LIFECYCLE_LABEL, NOT_RUN, evidenceOf, lifecycle, looks, precedentSources, userTested, type Evidence, type Lifecycle, type Look } from './evidence.ts';
 import {
   CHANNELS,
   CRAWL_OPTS,
@@ -35,8 +39,16 @@ import {
   components,
   coreTheme,
   counts,
-  countTokens,
   currentStep,
+  captureLocked,
+  confidence,
+  excluded,
+  ORIGIN_HELP,
+  ORIGIN_LABEL,
+  paletteOf,
+  SAFETY_KINDS,
+  unreviewed,
+  permissionGaps,
   emailsOf,
   familyLabel,
   groups,
@@ -52,7 +64,6 @@ import {
   statusOf,
   stepDone,
   themes,
-  tokens,
   typePlan,
   undecided,
   type Brand,
@@ -64,7 +75,7 @@ import {
   type Reviewer,
 } from './mvp.ts';
 import type { AppState, MP, Project } from './state.ts';
-import { isMvp, isUplift } from './state.ts';
+import { isMvp, isUplift, remoteState } from './state.ts';
 
 export interface View {
   main: string;
@@ -88,6 +99,10 @@ const STATUS_TONE: Record<ItemStatus, Tone> = { draft: 'neutral', review: 'info'
 const STATUS_LABEL: Record<ItemStatus, string> = { draft: 'Draft', review: 'Under review', approved: 'Approved', rejected: 'Changes requested' };
 export const statusBadge = (s: ItemStatus) => badge(STATUS_TONE[s], STATUS_LABEL[s]);
 const sampleNote = (d: Discovery) => (d.source === 'sample' ? `<p class="faint" style="margin:0">Sample data: generated for this fictional client. Import a capture to see a real ecosystem.</p>` : `<p class="faint" style="margin:0">Captured ${esc(d.capturedAt.slice(0, 16).replace('T', ' '))} from the live sites.</p>`);
+/** Where a value came from: Found on the client's sources, Inferred from them, or a DS Studio Default. */
+export const originBadge = (o: Origin) => `<span title="${esc(ORIGIN_HELP[o])}">${badge(o === 'found' ? 'ok' : o === 'inferred' ? 'info' : 'neutral', ORIGIN_LABEL[o])}</span>`;
+const LIFE_TONE: Record<Lifecycle, Tone> = { draft: 'neutral', candidate: 'info', stable: 'ok' };
+export const lifeBadge = (l: Lifecycle, tested = false) => `<span title="${esc(LIFECYCLE_HELP[l])}">${badge(LIFE_TONE[l], LIFECYCLE_LABEL[l])}</span>${tested ? ` <span title="Real user research is attached">${badge('brand', 'User-tested')}</span>` : ''}`;
 const bar = (pct: number, color = 'var(--brand)') => `<span class="pbar"><i style="width:${Math.max(2, Math.min(100, pct))}%;background:${color}"></i></span>`;
 
 // ---------------------------------------------------------------- dashboard (0.1)
@@ -103,7 +118,11 @@ export function needsOf(p: Project): NeedItem[] {
   if (!intakeReady(m)) out.push({ kind: 'wait', title: 'Add brand books and websites', desc: 'Discovery needs at least one brand book and one site.' });
   else if (m.crawl === undefined && !m.discovery) out.push({ kind: 'wait', title: 'Start discovery', desc: `${n(m.sites.length, 'site')} ready to crawl.` });
   else if (!m.discovery) out.push(m.sample ? { kind: 'fyi', title: `Crawling · ${m.crawl ?? 0}%`, desc: `${n(m.sites.length, 'site')} · you’ll be told when the report is ready.` } : m.capture?.state === 'running' ? { kind: 'fyi', title: `Capturing · ${n(m.capture.pages, 'page')}`, desc: 'The report opens by itself when the capture finishes.' } : m.capture?.state === 'failed' ? { kind: 'fyi', title: 'Capture stopped', desc: 'Open Discover to try again.' } : { kind: 'fyi', title: 'Waiting for the capture', desc: 'Open Discover and start the capture.' });
-  if (m.discovery && !m.consolidated) {
+  if (m.discovery && !captureLocked(m)) {
+    const left = unreviewed(m, m.discovery).length;
+    out.push({ kind: 'wait', title: left ? `Review the capture · ${n(left, 'group')} left` : 'Approve the capture', desc: 'Confirm what was found and named correctly before anything is built from it.' });
+  }
+  if (m.discovery && captureLocked(m) && !m.consolidated) {
     const u = undecided(m, m.discovery).length;
     out.push({ kind: 'wait', title: u ? `${n(u, 'consolidation decision')}` : 'Confirm consolidation', desc: u ? 'Keep or merge rarely used variants.' : `${m.discovery.variants.length} variants → ${components(m, m.discovery).length} components.` });
   }
@@ -153,6 +172,7 @@ export function dashboard(s: AppState, filter: DashFilter): View {
     panel: `<h3 style="font:600 20px/28px Inter;margin:0">Needs you</h3>
       <div class="needs">${needItems.length ? needItems.map(({ p, x }) => `<button type="button" class="card need" data-action="open" data-arg="${esc(p.id)}" data-need="${x.kind}"><span class="hrow"><span class="faint">${esc(p.client)}</span>${x.kind === 'wait' ? badge('warn', 'Waiting on you') : badge('info', 'FYI')}</span><b>${esc(x.title)}</b><span class="muted">${esc(x.desc)}</span></button>`).join('') : '<span class="faint">Nothing waiting on you.</span>'}</div>
       <div class="grow"></div>
+      <p class="faint" style="margin:0;font-size:12px">${remoteState() === 'on' ? 'Projects are saved on the DS Studio server.' : remoteState() === 'loading' ? 'Connecting to the DS Studio server…' : 'Projects are saved in this browser only. Run npm run web:serve to save them on the DS Studio server.'}</p>
       <div class="btns">${btn('ghost', 'Reset sample data', { 'data-action': 'reset-samples' }, 'refresh')}</div>`,
   };
 }
@@ -246,6 +266,7 @@ export function intake(p: MP): View {
       <p class="faint" style="margin:0">A folder of exported HTML emails (or Veeva Approved Email templates), a single .html file, or a “view in browser” link. The capture opens each one like a page.</p>
       ${emails || '<span class="faint">No email templates yet.</span>'}
       ${locked ? '' : `<div class="addrow"><input type="text" id="email-src" placeholder="emails/zentavi/  or  https://view.brand.com/123" data-enter="add-email" style="flex:2">${brandSel('email-brand')}${btn('sec', 'Add', { 'data-action': 'add-email' }, 'plus')}</div>`}</div>` : ''}
+    ${permissionCard(p)}
     <div class="card" style="display:grid;gap:12px"><div class="hrow">${title('Existing design assets')}${badge('neutral', 'Optional')}</div>
       <p class="faint" style="margin:0">Old UI kits, design documentation or component libraries. They are listed in the discovery report next to what the sites actually use.</p>
       ${opt ? `<div class="chips">${opt}</div>` : ''}
@@ -260,6 +281,22 @@ export function intake(p: MP): View {
       <div class="grow"></div>
       <div class="btns">${locked ? btn('pri', 'Go to discovery', { 'data-route': 'discover' }, 'arrow-right') : btn('pri', 'Start discovery', { 'data-action': 'start-discovery', disabled: !ready }, 'arrow-right')}</div>`,
   };
+}
+
+function permissionCard(p: MP): string {
+  const m = p.mvp;
+  if (m.sample) return ''; // Sample data is generated, never captured.
+  const pm = m.permission;
+  const hcp = m.sites.filter((s) => s.type === 'hcp');
+  const gaps = permissionGaps(m);
+  const locked = !!m.discovery || m.capture?.state === 'running';
+  if (locked && pm) return `<div class="card" style="display:grid;gap:8px"><div class="hrow">${title('Client permission')}${badge('ok', 'Recorded')}</div><span class="muted" style="font-size:13px">Written permission from ${esc(pm.by)}, ${esc(pm.date)}.${pm.hcpSites.length ? ` Names the HCP-gated sites ${esc(pm.hcpSites.map(hostOf).join(', '))}.` : ''}</span></div>`;
+  return `<div class="card" style="display:grid;gap:12px"><div class="hrow">${title('Client permission')}${gaps.length ? badge('warn', 'Needed to capture') : badge('ok', 'Recorded')}</div>
+    <p class="faint" style="margin:0">Capture starts only with the client’s written permission, which must name any site behind a healthcare professional gate.</p>
+    <div class="addrow"><input type="text" id="perm-by" value="${esc(pm?.by ?? '')}" placeholder="Who gave it, like Priya Nair, Digital lead" aria-label="Permission given by" style="flex:2"><input type="date" id="perm-date" value="${esc(pm?.date ?? '')}" aria-label="Date of the permission"></div>
+    ${hcp.map((s) => `<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" data-perm-site="${esc(s.url)}" ${pm?.hcpSites.includes(s.url) ? 'checked' : ''}><span class="muted">The permission names ${esc(hostOf(s.url))} (HCP-gated)</span></label>`).join('')}
+    <div class="btns">${btn('sec', pm ? 'Update permission' : 'Record permission', { 'data-action': 'permission-save' }, 'check')}</div>
+    ${gaps.length && pm ? `<div class="note warn">${icon('alert', 16)}<span>${esc(gaps.join(' '))}</span></div>` : ''}</div>`;
 }
 
 // ---------------------------------------------------------------- discover (1.2 crawl · 1.3 report)
@@ -314,6 +351,14 @@ export function discover(p: MP, ui: MvpUI): View {
         panel,
       };
     }
+    const gaps = m.sample ? [] : permissionGaps(m);
+    if (served() && gaps.length && !c) {
+      return {
+        main: `${stageBanner('blocked', 'Written permission needed', `Capture starts only with the client’s written permission, naming any site behind a healthcare professional gate. ${gaps.join(' ')}`, btn('pri', 'Record it at Intake', { 'data-route': 'intake' }, 'arrow-right'))}
+      ${sample}`,
+        panel,
+      };
+    }
     if (served()) {
       const failed = c?.state === 'failed' ? `<div class="note bad">${icon('alert', 16)}<span>The capture stopped: ${esc(c.error || 'unknown error')}. Check the addresses and that Chrome or Edge is installed, then try again.</span></div>` : '';
       return {
@@ -337,8 +382,14 @@ export function discover(p: MP, ui: MvpUI): View {
     return `<tr><td><b style="font-weight:500">${esc(KIND_META[k].label)}</b></td><td>${KIND_META[k].layer === 'pharma' ? badge('info', 'Pharma') : badge('neutral', 'Core')}</td><td>${vs.length}</td><td>${pages}</td><td><span class="sws">${fills.map((h) => `<i style="background:${esc(h)}"></i>`).join('')}</span></td></tr>`;
   };
   const thumbs = d.pages.filter((x) => x.thumb).slice(0, 8);
+  const locked = captureLocked(m);
+  const left = unreviewed(m, d).length;
+  const banner = locked
+    ? stageBanner('ready', 'Capture approved', `${d.pages.length} pages across ${n(d.sites.length, 'site')}. The design team confirmed what was found; it is locked.`, btn('pri', 'Consolidate', { 'data-route': 'consolidate' }, 'arrow-right'))
+    : stageBanner(left ? 'blocked' : 'ready', left ? `Review the capture · ${n(left, 'group')} left` : 'Every group reviewed: approve the capture', 'Nothing is built from a client’s site until the design team confirms it was found and named correctly.');
   return {
-    main: `${stageBanner('ready', 'Discovery report ready', `${d.pages.length} pages across ${n(d.sites.length, 'site')}. ${d.variants.length} component variants found.`, btn('pri', 'Consolidate', { 'data-route': 'consolidate' }, 'arrow-right'))}
+    main: `${banner}
+    ${captureReviewCard(p)}
     <div class="g4">${stat('Pages', String(d.pages.length))}${stat('Component variants', String(d.variants.length))}${stat('Colors', String(d.colors.length))}${stat('Type sizes', String(d.sizes.length))}</div>
     <div class="g2"><div class="card" style="display:grid;gap:8px">${title('Sites')}${d.sites.map((s) => kv(`${siteLabel(s.url)} · ${brandName(m, s.brand)}`, s.type === 'email' ? n(s.pages, 'template') : n(s.pages, 'page'))).join('')}</div>
       <div class="card" style="display:grid;gap:8px">${title('Page inventory')}${byType.map(({ t, k }) => kv(t.label, String(k))).join('')}</div></div>
@@ -351,15 +402,46 @@ export function discover(p: MP, ui: MvpUI): View {
       ${btn('sec', 'Discovery report (.md)', { 'data-action': 'download', 'data-arg': 'discovery' }, 'file')}
       ${btn('sec', 'Component inventory (.csv)', { 'data-action': 'download', 'data-arg': 'inventory' }, 'file')}
       ${m.optional.length ? `${title('Existing assets')}${m.optional.map((o) => `<span class="faint">${esc(o.name)}</span>`).join('')}` : ''}
-      <div class="grow"></div><div class="btns">${btn('pri', 'Consolidate', { 'data-route': 'consolidate' }, 'arrow-right')}</div>`,
+      <div class="grow"></div><div class="btns">${btn('pri', 'Consolidate', { 'data-route': 'consolidate', disabled: !locked }, 'arrow-right')}</div>`,
   };
+}
+
+const CONF_BADGE = { high: badge('ok', 'High'), medium: badge('warn', 'Medium'), low: badge('bad', 'Low') };
+/** The design team's capture review: confirm, rename, merge (at Consolidate), exclude, or add what the app missed. */
+export function captureReviewCard(p: MP): string {
+  const m = p.mvp;
+  const d = m.discovery as Discovery;
+  const gs = groups(d);
+  const cr = m.captureReview;
+  if (captureLocked(m)) {
+    const rs = Object.values(cr?.groups ?? {});
+    const at = cr?.lockedAt ? cr.lockedAt.slice(0, 10) : '';
+    return `<div class="note ok">${icon('lock', 16)}<span>${cr?.lockedAt ? `Capture approved on ${esc(at)} by ${esc(cr.lockedBy ?? '')}` : 'Capture approved before the review step existed'}: ${n(rs.filter((r) => r.state === 'confirmed').length, 'group')} confirmed${rs.some((r) => r.name) ? `, ${rs.filter((r) => r.name).length} renamed` : ''}${rs.some((r) => r.state === 'excluded') ? `, ${rs.filter((r) => r.state === 'excluded').length} excluded` : ''}${cr?.added.length ? `, ${n(cr.added.length, 'component')} added` : ''}. Locked: later changes to the live sites don’t alter it.</span></div>`;
+  }
+  const clear = unreviewed(m, d).filter((g) => confidence(g) === 'high' && !SAFETY_KINDS.includes(g.kind)).length;
+  const row = (g: (typeof gs)[number]) => {
+    const r = cr?.groups[g.id];
+    const safety = SAFETY_KINDS.includes(g.kind);
+    const state = r ? (r.state === 'excluded' ? badge('neutral', 'Excluded') : badge('ok', 'Confirmed')) : '';
+    const acts = r ? btn('ghost', 'Undo', { 'data-action': 'cr-undo', 'data-arg': g.id }) : `${btn('sec', 'Confirm', { 'data-action': 'cr-confirm', 'data-arg': g.id })}${btn('ghost', 'Exclude', { 'data-action': 'cr-exclude', 'data-arg': g.id })}`;
+    const nameCell = r ? `<b style="font-weight:500">${esc(r.name ?? g.name)}</b>${r.name ? `<br><span class="faint" style="font-size:12px">Found as ${esc(g.name)}</span>` : ''}` : `<input type="text" id="cr-name-${esc(g.id)}" value="${esc(g.name)}" aria-label="Name for ${esc(g.name)}" style="height:30px;width:100%;min-width:140px;border:1px solid var(--line2);border-radius:6px;padding:0 8px;background:var(--surface)">`;
+    return `<tr><td>${nameCell}</td><td>${g.layer === 'pharma' ? badge('info', 'Pharma') : badge('neutral', 'Core')}</td><td>${g.variants.length}</td><td>${g.pages}</td><td>${CONF_BADGE[confidence(g)]}${safety ? `<br><span class="faint" style="font-size:11px">Safety: check alone</span>` : ''}</td><td>${state}</td><td><span class="btns" style="justify-content:flex-end;flex-wrap:nowrap">${acts}</span></td></tr>`;
+  };
+  const added = (cr?.added ?? []).map((a) => `<div class="hrow"><span><b style="font-weight:500">${esc(a.name)}</b> <span class="faint">${esc(KIND_META[a.kind].label)} · ${esc(shortPath(a.page))}</span></span>${btn('ghost', 'Remove', { 'data-action': 'cr-remove-added', 'data-arg': a.id })}</div>`).join('');
+  return `<div class="card pad0"><div style="padding:16px 18px 0;display:grid;gap:6px"><div class="hrow">${title('Capture review')}<span class="faint">${gs.length - unreviewed(m, d).length} of ${gs.length} decided</span></div>
+      <p class="faint" style="margin:0">Each row is a group of look-alikes. Confirm clear groups together; check doubtful ones one at a time. Safety components are always checked alone. Merge rarely used groups at Consolidate.</p>
+      <div class="btns">${btn('sec', `Confirm all clear matches (${clear})`, { 'data-action': 'cr-confirm-clear', disabled: !clear })}</div></div>
+    <div class="scroll"><table><thead><tr><th>Name</th><th>Layer</th><th>Variants</th><th>Pages</th><th>Confidence</th><th>Decision</th><th></th></tr></thead><tbody>${gs.map(row).join('')}</tbody></table></div>
+    <div style="padding:0 18px 16px;display:grid;gap:10px">${title('Missed by the capture')}${added || '<span class="faint">Nothing added.</span>'}
+      <div class="addrow"><select id="cr-kind" aria-label="Kind">${KINDS.map((k) => `<option value="${k}">${esc(KIND_META[k].label)}</option>`).join('')}</select><input type="text" id="cr-add-name" placeholder="Name, like Patient story card" aria-label="Component name"><input type="url" id="cr-add-page" placeholder="Page it is on: https://…" aria-label="Page it is on" style="flex:2">${btn('sec', 'Add', { 'data-action': 'cr-add' }, 'plus')}</div>
+      <div class="addrow" style="border-top:1px solid var(--line);padding-top:12px"><input type="text" id="cr-by" placeholder="Your name" aria-label="Approved by" style="max-width:220px">${btn('pri', 'Approve capture', { 'data-action': 'cr-lock', disabled: unreviewed(m, d).length > 0 })}<span class="faint" style="font-size:12px">Locks the capture with today’s date.</span></div></div></div>`;
 }
 
 // ---------------------------------------------------------------- consolidate (2.1)
 export function consolidate(p: MP): View {
   const m = p.mvp;
   const d = m.discovery as Discovery;
-  const gs = groups(d);
+  const gs = groups(d).filter((g) => !excluded(m, g.id)).map((g) => ({ ...g, name: m.captureReview?.groups[g.id]?.name ?? g.name }));
   const cs = components(m, d);
   const locked = m.consolidated && counts(m).total !== counts(m).draft;
   const open = undecided(m, d);
@@ -438,7 +520,10 @@ export function system(p: MP): View {
   const cp = colorPlan(d, m.brands[0]?.hex, m.edits);
   const tp = typePlan(d, m.edits);
   const sp = spacePlan(d, m.edits);
-  const t = tokens(m, d) as Record<string, unknown>;
+  const t = tokens(m, d);
+  const checks = tokenChecks(t, m.brands.map((b) => b.id));
+  const errs = tokenErrors(checks);
+  const lvl = (k: string) => countTokens((t as Record<string, unknown>)[k]);
   const tile = (route: MvpRoute, item: string, ic: string, name: string, from: string, to: string) => `<button type="button" class="card opt" data-route="${route}" style="flex-direction:column;gap:8px"><span class="hrow" style="width:100%">${iconBox(ic, 32)}${statusBadge(statusOf(m, item))}</span><b>${esc(name)}</b><span class="muted">${esc(from)} → ${esc(to)}</span></button>`;
   return {
     sub: foundationsNav('system', p),
@@ -447,7 +532,9 @@ export function system(p: MP): View {
     <div class="g2"><button type="button" class="card opt" data-route="components" style="flex-direction:column;gap:8px">${iconBox('box', 32)}<b>Components</b><span class="muted">${cs.filter((c) => c.layer === 'core').length} core · ${cs.filter((c) => c.layer === 'pharma').length} pharma</span></button>
       <button type="button" class="card opt" data-route="brands" style="flex-direction:column;gap:8px">${iconBox('layers', 32)}<b>Brand themes</b><span class="muted">${n(m.brands.length, 'brand')} on one core</span></button></div>
     <div class="card" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">${iconBox('monitor', 40)}<span style="flex:1"><b>Channels</b><br><span class="faint">${esc(channelLine(m))} · ${layoutsOf(m).length} layouts, each a mode in Figma and a media query in code</span></span>${btn('sec', 'Grid and layouts', { 'data-route': 'space' })}</div>
-    <div class="card" style="display:grid;gap:8px">${title('Tokens')}<div class="g3">${stat('Core', String(countTokens(t.core)))}${stat('Semantic', String(countTokens(t.semantic)))}${stat('Component', String(countTokens(t.component)))}</div></div>`,
+    <div class="card" style="display:grid;gap:8px"><div class="hrow">${title('Tokens')}${errs.length ? badge('bad', `${n(errs.length, 'error')}: build fails`) : badge('ok', `${checks.length} checks passed`)}</div><div class="g3">${stat('Base', String(lvl('base')))}${stat('Role', String(lvl('role')))}${stat('Component', String(lvl('component')))}</div>
+      <p class="faint" style="margin:0">Design Tokens Community Group format 2025.10. Components point at role tokens, never base values; brand and layout are modes, never part of a name.</p>
+      ${checks.map((c) => `<div class="hrow" style="justify-content:flex-start;gap:8px">${c.errors.length ? `<span class="bad">${icon('alert', 14)}</span>` : `<span class="ok">${icon('check', 14)}</span>`}<span class="muted" style="font-size:13px">${esc(c.label)}${c.errors.length ? `: ${esc(c.errors.slice(0, 3).join('; '))}${c.errors.length > 3 ? '…' : ''}` : ''}</span></div>`).join('')}</div>`,
     panel: sendPanel(p, FOUNDATION_ITEMS.map((f) => f.id), 'Mark foundations ready', { route: 'components', label: 'Components' }),
   };
 }
@@ -457,12 +544,12 @@ export function color(p: MP): View {
   const m = p.mvp;
   const d = m.discovery as Discovery;
   const cp = colorPlan(d, m.brands[0]?.hex, m.edits);
-  const ramp = (r: (typeof cp.ramps)[number]) => `<div class="card" style="display:grid;gap:10px"><span class="hrow"><b>${esc(r.name)}</b><span class="faint">${r.found.length ? `replaces ${n(r.found.length, 'found color')} · ${esc(familyLabel(r.found))}` : 'standard status color'}</span></span>
+  const ramp = (r: (typeof cp.ramps)[number]) => `<div class="card" style="display:grid;gap:10px"><span class="hrow"><span style="display:inline-flex;gap:8px;align-items:center"><b>${esc(r.name)}</b>${originBadge(r.origin)}</span><span class="faint">${r.found.length ? `replaces ${n(r.found.length, 'found color')} · ${esc(familyLabel(r.found))}` : r.origin === 'inferred' ? 'from the primary: no second brand color was found' : 'DS Studio’s standard color: none was found'}</span></span>
     <div style="display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px">${r.steps.map((h, i) => `<div style="display:grid;gap:4px"><span style="height:40px;border-radius:6px;background:${h};${h === r.base ? 'box-shadow:0 0 0 2px var(--ink)' : 'box-shadow:inset 0 0 0 1px rgba(0,0,0,.08)'}"></span><code class="faint" style="font-size:10px">${RAMP_STEPS[i]}</code></div>`).join('')}</div>
     ${r.found.length ? `<div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap"><span class="faint" style="font-size:12px">Found:</span>${r.found.slice(0, 14).map((h) => `<span title="${esc(h)}">${swatch(h, 16, 4)}</span>`).join('')}</div>` : ''}</div>`;
   return {
     sub: foundationsNav('color', p),
-    main: `${fItem(p, 'f-color')}${figmaEditsCard(p, (e) => e.item === 'f-color', 'f-color')}<div><h2 class="t">Color</h2><p class="lead">${cp.found} colors found → ${cp.ramps.length} ramps. The master brand color is kept exactly at step 600.</p></div>
+    main: `${fItem(p, 'f-color')}${figmaEditsCard(p, (e) => e.item === 'f-color', 'f-color')}<div><h2 class="t">Color</h2><p class="lead">${cp.found} colors found → ${cp.ramps.length} ramps. The base color of each ramp is kept exactly at step 600; the other steps are inferred from it.</p></div>
     ${cp.ramps.map(ramp).join('')}
     ${cp.brandOnly.length ? `<div class="note info">${icon('layers', 16)}<span>${cp.brandOnly.map((b) => esc(b.hex)).join(', ')} belong to product brands: they live in brand themes, not the core.</span></div>` : ''}
     ${cp.removed.length ? `<div class="card" style="display:grid;gap:8px">${title(`Retired · ${cp.removed.length}`)}<p class="faint" style="margin:0">One-off colors used on two pages or fewer. Those pages move to the nearest ramp step.</p><div style="display:flex;gap:6px;flex-wrap:wrap">${cp.removed.map((c) => `<span title="${esc(c.hex)} · ${c.pages} pages" style="display:inline-flex;gap:4px;align-items:center">${swatch(c.hex, 18, 4)}<code class="faint">${esc(c.hex)}</code></span>`).join('')}</div></div>` : ''}`,
@@ -479,7 +566,7 @@ export function typography(p: MP): View {
   const ls = layoutsOf(m);
   return {
     sub: foundationsNav('type', p),
-    main: `${fItem(p, 'f-type')}${figmaEditsCard(p, (e) => e.item === 'f-type', 'f-type')}<div><h2 class="t">Typography</h2><p class="lead">${tp.found} sizes found → a ${tp.steps.length}-step scale that steps down on smaller screens${hasEmail(m) ? ' and has its own email sizes' : ''}. Brand themes can change the heading font, never the scale.</p></div>
+    main: `${fItem(p, 'f-type')}${figmaEditsCard(p, (e) => e.item === 'f-type', 'f-type')}<div><h2 class="t">Typography</h2><p class="lead">${tp.found} sizes found → a ${tp.steps.length}-step scale that steps down on smaller screens${hasEmail(m) ? ' and has its own email sizes' : ''}. Brand themes can change the heading font, never the scale.</p><p class="faint" style="margin:4px 0 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap">Scale ${originBadge(tp.scaleOrigin)} Heading font ${esc(tp.heading)} ${originBadge(tp.headingOrigin)}</p></div>
     <div class="card pad0"><div class="scroll"><table><thead><tr><th>Token</th>${ls.map((l) => `<th title="${esc(l.note)}">${esc(l.label)}</th>`).join('')}<th>Sample (desktop)</th><th>Replaces</th></tr></thead><tbody>${tp.steps.map((s) => `<tr><td><code>${esc(s.token)}</code>${s.token === 'legal' ? `<br>${badge('info', 'Locked for ISI')}` : ''}</td>${ls.map((l) => `<td style="white-space:nowrap">${s.by[l.id][0]}/${s.by[l.id][1]}</td>`).join('')}<td style="max-width:240px"><span style="display:block;overflow:hidden;text-overflow:ellipsis;font:${s.weight === 'Semi Bold' ? 600 : 400} ${s.px}px/${s.lh}px ${esc(fam)};white-space:nowrap">${s.token === 'legal' ? 'Important Safety Information' : s.px >= 26 ? 'Care, simplified' : 'Talk to your doctor about treatment'}</span></td><td class="faint">${n(s.replaces, 'size')}</td></tr>`).join('')}</tbody></table></div></div>
     ${tp.belowLegal.length ? `<div class="note warn">${icon('alert', 16)}<span>Text at ${tp.belowLegal.map((x) => `${x}px`).join(', ')} was found, smaller than the legal minimum. It moves up to legal 11/16 (12/16 on mobile).</span></div>` : ''}
     ${hasEmail(m) ? `<div class="card" style="display:grid;gap:8px">${title('Email')}<p class="faint" style="margin:0">Email text styles use Arial with the same steps.</p>${EMAIL_RULES.map((r) => `<div style="display:flex;gap:8px;align-items:flex-start"><span style="flex:none;margin-top:2px">${icon('mail', 14)}</span><span class="muted" style="font-size:13px">${esc(r)}</span></div>`).join('')}</div>` : ''}`,
@@ -494,7 +581,7 @@ export function spacing(p: MP): View {
   const sp = spacePlan(d, m.edits);
   return {
     sub: foundationsNav('space', p),
-    main: `${fItem(p, 'f-space')}${figmaEditsCard(p, (e) => e.item === 'f-space', 'f-space')}<div><h2 class="t">Spacing, grid + motion</h2><p class="lead">${sp.found.length} spacing values found → ${sp.steps.length} steps on a 4px base.</p></div>
+    main: `${fItem(p, 'f-space')}${figmaEditsCard(p, (e) => e.item === 'f-space', 'f-space')}<div><h2 class="t">Spacing, grid + motion</h2><p class="lead">${sp.found.length} spacing values found → ${sp.steps.length} steps on a 4px base.</p><p class="faint" style="margin:4px 0 0;display:flex;gap:8px;align-items:center">Scale, layouts and motion ${originBadge('default')}</p></div>
     <div class="card" style="display:grid;gap:8px">${title('Spacing')}${sp.steps.map((s) => `<div class="hrow" style="justify-content:flex-start;gap:12px"><code style="width:64px">${esc(s.token)}</code><span style="width:${s.px * 3}px;height:14px;border-radius:3px;background:var(--brand);flex:none"></span><span class="muted">${s.px}px</span><span class="faint" style="margin-left:auto">${n(s.replaces, 'value')}</span></div>`).join('')}</div>
     <div class="card" style="display:grid;gap:10px">${title('Grid')}<p class="faint" style="margin:0">Found on the sites: ${d.grids.map((g) => `${g.columns} columns (${n(g.pages, 'page')})`).join(', ') || 'no clear grid'}.</p>${layoutsOf(m).map((g) => `<div style="display:grid;gap:4px"><span class="hrow"><b style="font-weight:500">${esc(g.label)}</b><span class="faint">${esc(g.note)} · ${g.gutter} gutter · ${g.margin} margin</span></span><span style="display:grid;grid-template-columns:repeat(${g.columns},1fr);gap:${Math.round(g.gutter / 6)}px;padding:0 ${Math.round((g.margin / g.frame) * 100)}%;max-width:${g.id === 'desktop' ? 100 : g.id === 'tablet' ? 70 : g.id === 'email' ? 52 : 34}%">${Array.from({ length: g.columns }, () => '<i style="height:20px;border-radius:3px;background:var(--brandSoft)"></i>').join('')}</span></div>`).join('')}</div>
     <div class="card pad0"><div style="padding:16px 18px 0">${title('Layout spacing')}<p class="faint" style="margin:4px 0 0">Responsive tokens: the same names, a different value per layout.</p></div><div class="scroll"><table><thead><tr><th>Token</th>${layoutsOf(m).map((l) => `<th>${esc(l.label)}</th>`).join('')}</tr></thead><tbody>${([['layout.section', 'section'], ['layout.margin', 'margin'], ['layout.gutter', 'gutter'], ['layout.max-width', 'maxWidth']] as const).map(([t, k]) => `<tr><td><code>${t}</code></td>${layoutsOf(m).map((l) => `<td>${l[k]}px</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
@@ -504,48 +591,6 @@ export function spacing(p: MP): View {
 }
 
 // ---------------------------------------------------------------- components (3.5) and detail (3.6 / 3.7)
-export function preview(c: Pick<Component, 'kind' | 'role'>, primary: string, radius: number, heading = 'Inter'): string {
-  const r = `${radius}px`;
-  const f = `'${heading.replace(/'/g, '')}', Inter, sans-serif`;
-  const box = (inner: string) => `<div style="display:grid;gap:10px;padding:18px;border-radius:10px;background:#fff;color:#1C2430;border:1px solid #E5E7EB;font:14px/22px Inter">${inner}</div>`;
-  switch (c.kind) {
-    case 'button': {
-      const st = c.role === 'outline' ? `background:#fff;color:${primary};border:1.5px solid ${primary}` : c.role === 'text' ? `background:none;color:${primary};border:0;text-decoration:underline` : c.role === 'danger' ? 'background:#B42318;color:#fff;border:0' : `background:${primary};color:#fff;border:0`;
-      const label = c.role === 'danger' ? 'Report an adverse event' : c.role === 'outline' ? 'Download PI' : c.role === 'text' ? 'Learn more' : 'Request a rep';
-      return box(`<span><span style="display:inline-flex;align-items:center;height:40px;padding:0 18px;border-radius:${r};font-weight:600;${st}">${label}</span></span>`);
-    }
-    case 'card':
-      return box(`<div style="border:1px solid #E5E7EB;border-radius:${r};padding:16px;display:grid;gap:6px">${c.role === 'reference' ? '<span style="font:12px/18px Inter;color:#5E6B7D">Reference · Phase 3 trial</span>' : ''}<b style="font:600 17px/24px ${f}">${c.role === 'feature' ? 'Proven in clinical trials' : 'Living with your condition'}</b><span style="color:#5E6B7D">Short supporting text for this card.</span></div>`);
-    case 'input':
-      return box(`<label style="display:grid;gap:4px"><span style="font-weight:500">${c.role === 'search' ? 'Search' : 'Email address'}</span><span style="height:40px;border:1px solid #8A96A8;border-radius:${c.role === 'search' ? '20px' : r};padding:0 12px;display:flex;align-items:center;color:#8A96A8">${c.role === 'search' ? 'Search resources' : 'name@clinic.org'}</span></label>`);
-    case 'dropdown':
-      return box(`<label style="display:grid;gap:4px"><span style="font-weight:500">Specialty</span><span style="height:40px;border:1px solid #8A96A8;border-radius:${r};padding:0 12px;display:flex;align-items:center;justify-content:space-between">Oncology <span>▾</span></span></label>`);
-    case 'checkbox':
-      return box(`<span style="display:flex;gap:8px;align-items:center"><span style="width:18px;height:18px;border-radius:3px;background:${primary};color:#fff;display:grid;place-items:center;font-size:12px">✓</span>I am a US healthcare professional</span>`);
-    case 'tabs':
-      return box(`<span style="display:flex;gap:6px">${['Efficacy', 'Safety', 'Dosing'].map((t, i) => (c.role === 'pill' ? `<span style="padding:6px 14px;border-radius:16px;${i ? 'background:#F3F4F6' : `background:${primary};color:#fff`}">${t}</span>` : `<span style="padding:6px 10px;border-bottom:2px solid ${i ? 'transparent' : primary}">${t}</span>`)).join('')}</span>`);
-    case 'accordion':
-      return box(['What are the side effects?', 'How is it taken?'].map((q, i) => `<div style="border-bottom:1px solid #DDD;padding:8px 0;display:grid;gap:4px"><span style="display:flex;justify-content:space-between;font-weight:500">${q}<span>${i ? '+' : '−'}</span></span>${i ? '' : '<span style="color:#5E6B7D">The most common side effects are listed in the full Prescribing Information.</span>'}</div>`).join(''));
-    case 'table':
-      return box(`<table style="border-collapse:collapse;font-size:13px"><tr>${['Endpoint', 'Drug', 'Placebo'].map((h) => `<th style="text-align:left;padding:6px 8px;border-bottom:2px solid ${primary}">${h}</th>`).join('')}</tr><tr><td style="padding:6px 8px">Median PFS</td><td style="padding:6px 8px">11.2 mo</td><td style="padding:6px 8px">5.6 mo</td></tr></table>`);
-    case 'navigation':
-      return c.role === 'footer' ? `<div style="padding:16px;border-radius:10px;background:#1C2430;color:#fff;font:13px/20px Inter;display:flex;gap:16px">Privacy · Terms · Contact · Report an adverse event</div>` : box(`<span style="display:flex;justify-content:space-between;align-items:center"><b style="color:${primary}">Brand</b><span style="display:flex;gap:14px;font-size:13px">${c.role === 'portal-header' ? 'Efficacy · Safety · Dosing · Resources' : 'About · Products · Science · Careers'}</span></span>`);
-    case 'modal':
-      return `<div style="padding:18px;border-radius:10px;background:rgba(28,36,48,.5)"><div style="background:#fff;color:#1C2430;border-radius:${r};padding:18px;display:grid;gap:10px;font:14px/22px Inter"><b>${c.role === 'exit' ? 'You are leaving this site' : 'Before you continue'}</b><span style="color:#5E6B7D">${c.role === 'exit' ? 'The site you are going to is not controlled by us.' : 'Confirm to continue.'}</span><span style="display:flex;gap:8px;justify-content:flex-end"><span style="padding:6px 12px;border:1px solid #CCC;border-radius:${r}">Cancel</span><span style="padding:6px 12px;background:${primary};color:#fff;border-radius:${r}">Continue</span></span></div></div>`;
-    case 'isi':
-      return `<div style="border-top:3px solid #1C2430;background:#fff;color:#1C2430;padding:12px 16px;font:11px/16px Inter;display:grid;gap:4px;border-radius:${c.role === 'pinned' ? '0' : '2px'};box-shadow:0 -4px 12px rgba(0,0,0,.08)"><span style="display:flex;justify-content:space-between"><b style="font-size:12px">IMPORTANT SAFETY INFORMATION</b>${c.role === 'pinned' ? '<span>Expand ▴</span>' : ''}</span><span><b>WARNING:</b> Serious infections and other risks. Sample text: the client’s approved ISI is placed here word for word.</span></div>`;
-    case 'safety':
-      return c.role === 'boxed-warning' ? `<div style="border:2px solid #1C2430;padding:12px;background:#fff;color:#1C2430;font:13px/20px Inter"><b>WARNING: SERIOUS RISKS</b><br>Sample boxed warning text, placed verbatim from the label.</div>` : box(`<div style="border-left:4px solid #B54708;padding-left:12px"><b>Talk to your doctor</b> if you notice any of these symptoms.</div>`);
-    case 'references':
-      return box(`<ol style="margin:0;padding-left:18px;font:11px/16px Inter;color:#5E6B7D"><li>Author A, et al. Sample citation. J Clin Oncol. 2025.</li><li>Prescribing Information. 2026.</li></ol>`);
-    case 'hcp-gate':
-      return `<div style="padding:18px;border-radius:10px;background:${primary};color:#fff;display:grid;gap:10px;font:14px/22px Inter"><b style="font-size:16px">This site is for US healthcare professionals</b><span style="display:flex;gap:8px"><span style="padding:6px 14px;background:#fff;color:${primary};border-radius:${r};font-weight:600">I am a healthcare professional</span><span style="padding:6px 14px;border:1px solid #fff;border-radius:${r}">I am a patient</span></span></div>`;
-    case 'clinical':
-      if (c.role === 'endpoint-stat') return box(`<b style="font:600 44px/48px ${f};color:${primary}">52%</b><span style="color:#5E6B7D">reduction in risk of progression (sample)</span>`);
-      if (c.role === 'study-design') return box(`<span style="display:flex;gap:6px;align-items:center;font-size:12px">${['Screening', 'Randomized 2:1', 'Drug + SoC', 'Primary endpoint: PFS'].map((x) => `<span style="padding:6px 8px;border:1px solid ${primary};border-radius:${r}">${x}</span>`).join('→')}</span>`);
-      return box(`<span style="display:flex;gap:16px;align-items:flex-end;height:90px">${[80, 42].map((h, i) => `<span style="display:grid;gap:4px;justify-items:center"><i style="width:44px;height:${h}px;background:${i ? '#C8CFD8' : primary};border-radius:3px 3px 0 0"></i><span style="font-size:11px">${i ? 'Placebo' : 'Drug'}</span></span>`).join('')}</span>`);
-  }
-}
 const PHARMA_RULES: Partial<Record<Kind, string>> = {
   isi: 'Text is placed verbatim and never edited by the system. Type is locked to legal 11/16, the frame stays visible on scroll, and brand themes cannot change its color or size.',
   safety: 'Border, weight and placement are locked in every brand. Content comes from the approved label.',
@@ -602,10 +647,12 @@ export function componentsList(p: MP): View {
   const email = hasEmail(m);
   const chans = (c: Component) => (componentChannels(m, c).includes('email') ? `${badge('neutral', 'Web')} ${badge('neutral', 'Email')}` : badge('neutral', 'Web'));
   const fig = m.figma ? figmaState(p) : null;
-  const row = (c: Component) => `<tr data-action="open-comp" data-arg="${esc(c.id)}" style="cursor:pointer"><td><b style="font-weight:500">${esc(c.name)}</b></td>${email ? `<td style="white-space:nowrap">${chans(c)}</td>` : ''}<td>${c.variants.length}</td><td>${c.pages}</td><td>${statusBadge(statusOf(m, `c-${c.id}`))}</td>${fig ? `<td>${FIG_BADGE[fig.of(c.id)]}</td>` : ''}<td>${icon('chevron-right', 16)}</td></tr>`;
-  const table = (layer: 'core' | 'pharma', label: string, desc: string) => `<div class="card pad0"><div style="padding:16px 18px 0"><div class="hrow">${title(label)}${layer === 'pharma' ? badge('info', 'Pharma layer') : ''}</div><p class="faint" style="margin:4px 0 0">${desc}</p></div><div class="scroll"><table><thead><tr><th>Component</th>${email ? '<th>Channels</th>' : ''}<th>Replaces</th><th>Pages</th><th>Status</th>${fig ? '<th>Figma</th>' : ''}<th></th></tr></thead><tbody>${cs.filter((c) => c.layer === layer).map(row).join('')}</tbody></table></div></div>`;
+  const life = (c: Component) => lifeBadge(lifecycle(m, evidenceOf(m, d, c), c.id), userTested(m, c.id));
+  const row = (c: Component) => `<tr data-action="open-comp" data-arg="${esc(c.id)}" style="cursor:pointer"><td><b style="font-weight:500">${esc(c.name)}</b>${c.addedOn ? '<br><span class="faint" style="font-size:12px">Added in the capture review</span>' : ''}</td>${email ? `<td style="white-space:nowrap">${chans(c)}</td>` : ''}<td>${c.variants.length}</td><td>${c.pages}</td><td style="white-space:nowrap">${life(c)}</td><td>${statusBadge(statusOf(m, `c-${c.id}`))}</td>${fig ? `<td>${FIG_BADGE[fig.of(c.id)]}</td>` : ''}<td>${icon('chevron-right', 16)}</td></tr>`;
+  const table = (layer: 'core' | 'pharma', label: string, desc: string) => `<div class="card pad0"><div style="padding:16px 18px 0"><div class="hrow">${title(label)}${layer === 'pharma' ? badge('info', 'Pharma layer') : ''}</div><p class="faint" style="margin:4px 0 0">${desc}</p></div><div class="scroll"><table><thead><tr><th>Component</th>${email ? '<th>Channels</th>' : ''}<th>Replaces</th><th>Pages</th><th>Evidence</th><th>Review</th>${fig ? '<th>Figma</th>' : ''}<th></th></tr></thead><tbody>${cs.filter((c) => c.layer === layer).map(row).join('')}</tbody></table></div></div>`;
   return {
-    main: `<div><h2 class="t">Components</h2><p class="lead">${cs.length} components replace ${d.variants.length} variants. Open one to see what it replaces and how it is built.</p></div>
+    main: `<div><h2 class="t">Components</h2><p class="lead">${cs.length} components replace ${d.variants.length} variants. Open one to see what it replaces, its evidence and how it is built.</p></div>
+    <div class="note info">${icon('sparkles', 16)}<span><b>Draft</b>: need recorded. <b>Candidate</b>: need, precedent and standard recorded. <b>Stable</b>: all four, with proof, and approved by its reviewer. <b>User-tested</b> is given only when real research is attached.</span></div>
     ${componentsFigma(p)}${figmaEditsCard(p, (e) => e.item.startsWith('c-'), 'c-')}
     ${table('core', 'Core components', 'Shared by every brand. Brand themes change color, type and shape only.')}
     ${table('pharma', 'Pharma components', 'Regulated content: structure is locked across brands.')}`,
@@ -617,7 +664,6 @@ export function componentDetail(p: MP, id: string): View {
   const d = m.discovery as Discovery;
   const c = components(m, d).find((x) => x.id === id);
   if (!c) return componentsList(p);
-  const core = coreTheme(d, m.brands[0]?.hex, m.edits);
   const item = `c-${c.id}`;
   const pages = d.pages.filter((x) => x.variants.some((v) => c.variants.some((cv) => cv.id === v)));
   const attrsOf = (v: (typeof c.variants)[number]) => [v.fill && `fill ${v.fill}`, v.border && `border ${v.border}`, v.radius !== undefined && `radius ${v.radius}`, v.size && `${v.size}px`].filter(Boolean).join(' · ') || 'default styles';
@@ -625,16 +671,46 @@ export function componentDetail(p: MP, id: string): View {
     main: `<div>${btn('ghost', '← All components', { 'data-route': 'components', style: 'padding:0' })}</div>
     ${fItem(p, item)}${figmaEditsCard(p, (e) => e.item === item, item)}
     <div class="hrow"><div><h2 class="t">${esc(c.name)}</h2><p class="lead">${esc(KIND_META[c.kind].label)} · replaces ${n(c.variants.length, 'variant')} on ${n(c.pages, 'page')}</p></div>${c.layer === 'pharma' ? badge('info', 'Pharma layer') : badge('neutral', 'Core')}</div>
-    <div class="g2">${themes(m, d).slice(0, 2).map((t) => `<div style="display:grid;gap:6px"><span class="faint" style="font-size:12px">${esc(t.brand.name)} theme</span>${preview(c, c.layer === 'pharma' && c.kind !== 'hcp-gate' && c.kind !== 'clinical' ? core.primary : t.primary, c.layer === 'pharma' ? core.radius : t.radius, t.heading)}</div>`).join('')}</div>
+    <div class="g2">${looks(m, d, c).slice(0, 2).map((x) => `<div style="display:grid;gap:6px"><span class="faint" style="font-size:12px">${esc(x.theme)} theme</span>${preview(c, x.look)}</div>`).join('')}</div>
+    ${evidenceCard(p, c, evidenceOf(m, d, c))}
     ${PHARMA_RULES[c.kind] ? `<div class="note info">${icon('lock', 16)}<span><b>Locked rules.</b> ${esc(PHARMA_RULES[c.kind] ?? '')}</span></div>` : ''}
     <div class="card pad0"><div style="padding:16px 18px 0"><div class="hrow">${title('Responsive behaviour')}<span>${componentChannels(m, c).map((ch) => badge('neutral', ch === 'web' ? 'Web' : 'Email')).join(' ')}</span></div>${hasEmail(m) && !componentChannels(m, c).includes('email') ? '<p class="faint" style="margin:4px 0 0">Not used in email: it needs a browser.</p>' : ''}</div><table><tbody>${layoutsOf(m).filter((l) => RESPONSIVE[c.kind][l.id]).map((l) => `<tr><td style="width:120px"><b style="font-weight:500">${esc(l.label)}</b><br><span class="faint" style="font-size:12px">${l.id === 'email' ? '600 wide' : `${l.frame} frame`}</span></td><td class="muted">${esc(RESPONSIVE[c.kind][l.id])}</td></tr>`).join('')}</tbody></table></div>
+    ${c.addedOn ? `<div class="note info">${icon('plus', 16)}<span>Added by the design team in the capture review, from ${esc(shortPath(c.addedOn))}. The capture did not find it, so it replaces no variants.</span></div>` : ''}
     <div class="card pad0"><div style="padding:16px 18px 0">${title('Variants it replaces')}</div><div class="scroll"><table><thead><tr><th>Found</th><th>Styles</th><th>Pages</th><th>Sites</th></tr></thead><tbody>${c.variants.map((v) => `<tr><td><code>${esc(v.id)}</code> ${esc(roleName(v.kind, v.role))}</td><td><span style="display:inline-flex;gap:6px;align-items:center">${v.fill ? swatch(v.fill, 14, 3) : ''}${v.border ? swatch(v.border, 14, 3) : ''}<span class="faint">${esc(attrsOf(v))}</span></span></td><td>${v.pages}</td><td class="faint">${esc(v.sites.map(hostOf).join(', '))}</td></tr>`).join('')}</tbody></table></div></div>`,
-    panel: `${title('Status')}${statusBadge(statusOf(m, item))}
+    panel: `${title('Evidence')}${lifeBadge(lifecycle(m, evidenceOf(m, d, c), c.id), userTested(m, c.id))}
+      ${title('Review')}${statusBadge(statusOf(m, item))}
       ${title('Used on')}${pages.slice(0, 8).map((x) => `<span class="faint" style="font-size:12px">${esc(shortPath(x.url))}</span>`).join('')}${pages.length > 8 ? `<span class="faint" style="font-size:12px">and ${pages.length - 8} more</span>` : ''}
       ${figmaDetail(p, c)}
       <div class="grow"></div>
       <div class="btns">${statusOf(m, item) === 'draft' ? btn('pri', 'Mark ready', { 'data-action': 'send', 'data-arg': item }) : ''}${btn('sec', 'All components', { 'data-route': 'components' })}</div>`,
   };
+}
+
+const tick = (ok: boolean) => (ok ? `<span class="ok">${icon('check', 16)}</span>` : `<span class="faint">${icon('alert', 16)}</span>`);
+const fieldStyle = 'height:32px;border:1px solid var(--line2);border-radius:6px;padding:0 8px;background:var(--surface)';
+/** The four kinds of evidence. Need and proof come from the app; precedent, regulatory rules and research come from people. */
+function evidenceCard(p: MP, c: Component, e: Evidence): string {
+  const m = p.mvp;
+  const life = lifecycle(m, e, c.id);
+  const inp = m.evidence?.[c.id] ?? {};
+  const head = (ok: boolean, name: string, q: string) => `<div class="hrow" style="justify-content:flex-start;gap:8px">${tick(ok)}<b>${esc(name)}</b><span class="faint" style="font-size:12px">${esc(q)}</span></div>`;
+  const need = `${head(e.need.done, 'Need', 'Does this client need it?')}<span class="muted" style="font-size:13px;padding-left:24px">${e.need.page ? `Added by the team from ${esc(shortPath(e.need.page))}.` : `Found on ${n(e.need.pages, 'page')} across ${esc(e.need.sites.map(hostOf).join(', ') || 'no site')}.`}${e.need.sample ? ' ' + badge('warn', 'Sample data') : ''}</span>`;
+  const chips = precedentSources(c).map((x) => `<button type="button" class="chip" style="border:1px solid var(--line2)" data-action="ev-precedent" data-arg="${esc(c.id)}|${esc(x)}" aria-pressed="${e.precedent.sources.includes(x)}">${esc(x)}</button>`).join('');
+  const prec = `${head(e.precedent.done, 'Precedent', c.layer === 'pharma' ? 'How is it solved elsewhere? One source is enough; the client’s approved pages count.' : 'How do mature systems solve it? Compare three.')}
+    <div style="padding-left:24px;display:grid;gap:8px"><div class="chips">${chips}</div><input type="text" id="ev-note-${esc(c.id)}" value="${esc(inp.precedentNote ?? '')}" placeholder="What the comparison showed: anatomy, states, behavior" aria-label="Precedent note" style="${fieldStyle}"><span class="faint" style="font-size:12px">${e.precedent.sources.length} of ${e.precedent.needed} ${e.precedent.needed === 1 ? 'source' : 'sources'}${e.precedent.note ? '' : ' · add a note'}${c.layer === 'pharma' ? '' : ` · ${esc(CLIENT_PAGES)} don’t count for core components`}</span></div>`;
+  const st = e.standard.std;
+  const stdRow = `${head(e.standard.done, 'Standard', 'What must it meet?')}
+    <div style="padding-left:24px;display:grid;gap:6px"><span class="muted" style="font-size:13px">WCAG 2.2: ${st.wcag.map((x) => `${esc(x.sc)} ${esc(x.name)}`).join(' · ')}</span><span class="muted" style="font-size:13px">ARIA pattern: ${st.aria ? `<a href="${esc(st.aria.url)}" target="_blank" rel="noopener">${esc(st.aria.name)}</a>` : 'none applies: native HTML semantics'}</span>
+    ${st.regulated ? `<input type="text" id="ev-reg-${esc(c.id)}" value="${esc(inp.regulatory ?? '')}" placeholder="The client’s regulatory rule, like MLR guide §4.2: ISI placement" aria-label="Regulatory rule" style="${fieldStyle}">` : ''}</div>`;
+  const checkRow = (x: Evidence['proof']['byTheme'][number]['checks'][number]) => `<tr><td>${x.pass ? `<span class="ok">${icon('check', 14)}</span>` : `<span class="bad">${icon('alert', 14)}</span>`} ${esc(x.label)}</td><td class="faint">${esc(x.sc)}</td><td style="white-space:nowrap">${x.unit === ':1' ? `${x.value.toFixed(2)}:1` : `${x.value}px`} <span class="faint">need ${x.unit === ':1' ? `${x.need}:1` : `${x.need}px`}</span></td></tr>`;
+  const proof = `${head(e.proof.done, 'Proof', 'Does ours work? Checks the app ran on the preview.')}
+    <div style="padding-left:24px;display:grid;gap:8px">${e.proof.byTheme.map((t) => `<details ${t.checks.some((x) => !x.pass) ? 'open' : ''}><summary class="muted" style="cursor:pointer;font-size:13px">${esc(t.theme)} theme · ${t.checks.filter((x) => x.pass).length} of ${t.checks.length} passed</summary><table><tbody>${t.checks.map(checkRow).join('')}</tbody></table></details>`).join('')}
+    <span class="faint" style="font-size:12px">Not run, so never shown as passed: ${esc(NOT_RUN.join(' · '))}.</span></div>`;
+  const research = `<div class="hrow" style="justify-content:flex-start;gap:8px">${tick(userTested(m, c.id))}<b>User-tested</b><span class="faint" style="font-size:12px">An extra mark, only with real research attached</span></div><div style="padding-left:24px"><input type="url" id="ev-research-${esc(c.id)}" value="${esc(inp.research ?? '')}" placeholder="Link to the research report" aria-label="User research link" style="${fieldStyle};width:100%"></div>`;
+  return `<div class="card" style="display:grid;gap:14px"><div class="hrow">${title('Evidence')}${lifeBadge(life, userTested(m, c.id))}</div>
+    <p class="faint" style="margin:0">${esc(LIFECYCLE_HELP[life])}.${life === 'candidate' && statusOf(m, `c-${c.id}`) === 'approved' ? ' Approved, but it reaches Stable only when every proof check passes.' : ''}</p>
+    ${need}${prec}${stdRow}${proof}${research}
+    <div class="btns">${btn('sec', 'Save evidence', { 'data-action': 'ev-save', 'data-arg': c.id }, 'check')}</div></div>`;
 }
 
 function figmaDetail(p: MP, c: Component): string {
@@ -653,11 +729,13 @@ export function brands(p: MP): View {
   const d = m.discovery as Discovery;
   const core = coreTheme(d, m.brands[0]?.hex, m.edits);
   const ts = themes(m, d);
+  const pal = paletteOf(colorPlan(d, m.brands[0]?.hex, m.edits));
+  const okv = (k: string, v: string, o: Origin) => `<div class="hrow"><span class="muted" style="font-size:13px">${esc(k)}</span><span style="display:inline-flex;gap:6px;align-items:center"><b style="font-weight:500;font-size:13px">${esc(v)}</b>${originBadge(o)}</span></div>`;
   const card = (t: (typeof ts)[number]) => {
     const item = `b-${t.brand.id}`;
     return `<div class="card" style="display:grid;gap:12px"><span class="hrow"><span class="pcl"><span class="cl" style="background:${esc(t.primary)}">${esc(t.brand.name.slice(0, 1))}</span><span><b>${esc(t.brand.name)}</b><br><span class="faint">${esc(t.brand.area)}</span></span></span>${statusBadge(statusOf(m, item))}</span>
-      ${preview({ kind: 'button', role: 'filled' }, t.primary, t.radius, t.heading)}
-      ${kv('Primary', t.primary)}${kv('Heading font', t.heading)}${kv('Button radius', `${t.radius}px`)}${kv('Pages', String(t.pages))}
+      ${preview({ kind: 'button', role: 'filled' }, { primary: t.primary, radius: t.radius, heading: t.heading, pal })}
+      ${okv('Primary', t.primary, t.origin.primary)}${okv('Heading font', t.heading, t.origin.heading)}${okv('Button radius', `${t.radius}px`, t.origin.radius)}${kv('Pages', String(t.pages))}
       ${t.hasBook ? '' : `<div class="note warn">${icon('alert', 16)}<span>No brand book: derived from ${esc(t.sites.map(hostOf).join(', ') || 'no site')}. Ask the brand lead to confirm.</span></div>`}
       ${m.comments.filter((c) => c.item === item).map((c) => `<div class="note bad">${icon('message', 16)}<span><b>${esc(c.who)}:</b> ${esc(c.text)}</span></div>`).join('')}
       <div class="btns">${statusOf(m, item) === 'draft' ? btn('sec', 'Mark ready', { 'data-action': 'send', 'data-arg': item }) : statusOf(m, item) === 'rejected' ? btn('sec', 'Revise and resend', { 'data-action': 'revise', 'data-arg': item }) : ''}</div></div>`;
@@ -697,7 +775,7 @@ export function approve(p: MP, ui: MvpUI): View {
       return `<div style="display:grid;gap:4px"><span class="hrow"><span><b style="font-weight:500">${esc(r.name)}</b><br><span class="faint" style="font-size:12px">${esc(r.role)}</span></span><span class="faint">${done}/${mine.length}</span></span>${bar(mine.length ? (done / mine.length) * 100 : 0, 'var(--ok)')}</div>`;
     }).join('')}
       <div class="grow"></div>
-      ${c.review ? btn('sec', 'Approve all pending (demo)', { 'data-action': 'approve-all' }) : ''}
+      ${c.review && m.sample ? btn('sec', 'Approve all pending (sample data only)', { 'data-action': 'approve-all' }) : ''}
       <div class="btns">${btn('pri', 'Start the pilot', { 'data-route': 'pilot', disabled: !allApproved(m) }, 'arrow-right')}</div>`,
   };
 }
@@ -717,16 +795,18 @@ export function pilot(p: MP): View {
   }
   const r = pilotRows(m, d, pl.page);
   const t = themes(m, d).find((x) => x.sites.includes(r.page?.site ?? '')) ?? themes(m, d)[0];
+  const pal = paletteOf(colorPlan(d, m.brands[0]?.hex, m.edits));
   const allChecked = PILOT_CHECKS.every((c) => pl.checks.includes(c.id));
   const before = r.rows.map((x) => `<div style="padding:8px 10px;border:1px dashed var(--line2);border-radius:6px;display:flex;gap:8px;align-items:center;font-size:12px">${x.variant.fill ? swatch(x.variant.fill, 12, 3) : ''}<span>${esc(roleName(x.variant.kind, x.variant.role))}</span><code class="faint" style="margin-left:auto">${esc(x.variant.id)}</code></div>`).join('');
   const after = r.rows.map((x) => `<div style="padding:8px 10px;border:1px solid ${x.component ? 'var(--ok)' : 'var(--warn)'};border-radius:6px;display:flex;gap:8px;align-items:center;font-size:12px;background:${x.component ? 'var(--okBg)' : 'var(--warnBg)'}">${x.component ? icon('check', 12) : icon('alert', 12)}<span>${esc(x.component?.name ?? 'Kept custom')}</span></div>`).join('');
   return {
     main: `${pl.signed ? stageBanner('approved', 'Pilot signed off', 'The system works on a live page. Hand over the deliverables.', btn('pri', 'Deliverables', { 'data-route': 'deliver' }, 'arrow-right')) : allChecked ? stageBanner('ready', 'All checks done', 'Sign off the pilot.', btn('pri', 'Sign off pilot', { 'data-action': 'pilot-sign' })) : stageBanner('working', `Rebuilding ${shortPath(pl.page)}`, `${r.mapped} of ${r.rows.length} elements map to system components.`, '', r.coverage)}
-    <div class="g4">${stat('System coverage', `${r.coverage}%`, 'ok')}${stat('Components mapped', String(r.mapped))}${stat('Hard-coded values', `${r.before} → 0`)}${stat('ISI words changed', '0')}</div>
+    <div class="g3">${stat('System coverage', `${r.coverage}%`, r.coverage >= 90 ? 'ok' : 'warn')}${stat('Components mapped', `${r.mapped} of ${r.rows.length}`)}${stat('Hard-coded values on the live page', String(r.before))}</div>
+    <div class="note info">${icon('alert', 16)}<span>Coverage is measured from the capture. DS Studio has not checked the rebuilt page itself: hard-coded values and unchanged safety wording are confirmed by people, on the right.</span></div>
     <div class="g2"><div class="card" style="display:grid;gap:8px">${title('Before · live page')}${r.page?.thumb ? `<img class="thumb" src="${esc(r.page.thumb)}" alt="">` : ''}${before}</div>
       <div class="card" style="display:grid;gap:8px">${title(`After · ${t?.brand.name ?? ''} theme`)}${after}</div></div>
-    <div class="card" style="display:grid;gap:10px">${title('Preview with the system')}<div class="g2">${r.rows.filter((x) => x.component).slice(0, 6).map((x) => preview(x.component as Component, t?.primary ?? '#1F5FA8', t?.radius ?? 6, t?.heading)).join('')}</div></div>`,
-    panel: `${title('Verify')}
+    <div class="card" style="display:grid;gap:10px">${title('Preview with the system')}<div class="g2">${r.rows.filter((x) => x.component).slice(0, 6).map((x) => preview(x.component as Component, { primary: t?.primary ?? '#1F5FA8', radius: t?.radius ?? 6, heading: t?.heading ?? 'Inter', pal })).join('')}</div></div>`,
+    panel: `${title('Confirmed by people')}<p class="faint" style="margin:0;font-size:12px">Tick only what someone has confirmed. These are not checks DS Studio ran.</p>
       ${PILOT_CHECKS.map((c) => `<label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer"><input type="checkbox" data-action="pilot-check" data-arg="${c.id}" ${pl.checks.includes(c.id) ? 'checked' : ''} ${pl.signed ? 'disabled' : ''}><span class="muted" style="font-size:13px">${esc(c.label)}</span></label>`).join('')}
       ${btn('sec', 'Adoption report (.md)', { 'data-action': 'download', 'data-arg': 'pilot' }, 'file')}
       <div class="grow"></div>
@@ -765,14 +845,30 @@ export function figmaCard(p: MP): string {
     ${isServed ? '' : `<p class="faint" style="margin:0">Sending straight to Figma needs DS Studio running with <code>npm run web:serve</code>. Opened as a file, download the library and load it in the plugin instead.</p>`}</div>`;
 }
 const TYPE_COUNT = 9;
+/** Why a deliverable can't be handed over yet, or null when it is ready. */
+export function deliverableBlock(p: MP, id: string): string | null {
+  const m = p.mvp;
+  const d = m.discovery;
+  if (!d) return 'No discovery yet';
+  if (id === 'pilot' && !m.pilot) return 'No pilot yet';
+  if (id === 'tokens') {
+    const errs = tokenErrors(tokenChecks(tokens(m, d), m.brands.map((b) => b.id)));
+    if (errs.length) return `Token checks failed: ${errs[0]}`;
+  }
+  return null;
+}
 export function deliver(p: MP): View {
   const m = p.mvp;
+  const blocked = DELIVERABLES.filter((x) => deliverableBlock(p, x.id));
   return {
-    main: `${m.delivered ? stageBanner('approved', 'Delivered', `${p.client} reached M3 Defined. Phase 2 takes it to adoption.`) : stageBanner('ready', 'Six deliverables ready', 'Download them, then mark the project delivered.', btn('pri', 'Mark as delivered', { 'data-action': 'deliver' }))}
+    main: `${m.delivered ? stageBanner('approved', 'Delivered', `${p.client} reached M3 Defined. Phase 2 takes it to adoption.`) : blocked.length ? stageBanner('blocked', `${n(blocked.length, 'deliverable')} not ready`, blocked.map((x) => `${x.name}: ${deliverableBlock(p, x.id)}`).join(' · ')) : stageBanner('ready', 'Six deliverables ready', 'Download them, then mark the project delivered.', btn('pri', 'Mark as delivered', { 'data-action': 'deliver' }))}
     ${figmaCard(p)}
-    <div class="g2">${DELIVERABLES.map((x, i) => `<div class="card" style="display:grid;gap:8px"><span class="hrow"><span class="rk">${i + 1}</span>${badge('ok', 'Ready')}</span><b>${esc(x.name)}</b><span class="faint">${esc(x.desc)}</span><div>${btn('sec', x.file, { 'data-action': 'download', 'data-arg': x.id }, 'file')}</div></div>`).join('')}</div>
+    <div class="g2">${DELIVERABLES.map((x, i) => {
+      const why = deliverableBlock(p, x.id);
+      return `<div class="card" style="display:grid;gap:8px"><span class="hrow"><span class="rk">${i + 1}</span>${why ? badge('bad', 'Not ready') : badge('ok', 'Ready')}</span><b>${esc(x.name)}</b><span class="faint">${esc(why ?? x.desc)}</span><div>${btn('sec', x.file, { 'data-action': 'download', 'data-arg': x.id, disabled: !!why }, 'file')}</div></div>`;
+    }).join('')}</div>
     <div class="card" style="display:grid;gap:10px;opacity:.85"><div class="hrow">${title('Phase 2 · M3 → M4 Adoption')}${badge('neutral', 'Later')}</div><p class="faint" style="margin:0">Roll out to more pages, sync with Figma libraries and code, and uplift the client’s existing Figma kits.</p><div>${btn('sec', 'Preview: uplift an existing Figma library', { 'data-action': 'open-uplift' }, 'refresh')}</div></div>`,
-    panel: `${title('Out of scope for Phase 1')}${['Accessibility auditing', 'UX analytics', 'Regulatory compliance validation', 'Code generation', 'Two-way Figma sync', 'DesignOps automation'].map((x) => `<span class="faint" style="font-size:13px">${esc(x)}</span>`).join('')}
+    panel: `${title('Out of scope for the first release')}${['Production code and CMS components', 'UX reviews and accessibility audits of client sites', 'Page building, mobile apps and migration', 'Writing or approving medical, legal or safety content', 'Industries other than pharma and life sciences'].map((x) => `<span class="faint" style="font-size:13px">${esc(x)}</span>`).join('')}
       <div class="grow"></div><div class="btns">${btn('sec', 'Download all', { 'data-action': 'download-all' }, 'file')}</div>`,
   };
 }

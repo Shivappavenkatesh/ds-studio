@@ -162,6 +162,53 @@ export function captureRequest(m: MvpState): { sites: SiteInput[]; emails: { src
   };
 }
 
+/** Where a value came from: the client's own sources, worked out from them, or DS Studio's default. */
+export type Origin = 'found' | 'inferred' | 'default';
+export const ORIGIN_LABEL: Record<Origin, string> = { found: 'Found', inferred: 'Inferred', default: 'Default' };
+export const ORIGIN_HELP: Record<Origin, string> = {
+  found: 'Found on the client’s sources',
+  inferred: 'Inferred from the client’s sources',
+  default: 'DS Studio default: nothing on the client’s sources set it',
+};
+
+/** One group of look-alikes the capture found, as the design team judged it. */
+export interface GroupReview {
+  state: 'confirmed' | 'excluded';
+  /** A better name than the one the app gave it. */
+  name?: string;
+}
+/** A component the capture missed, added by the team with the page it is on. */
+export interface AddedComponent {
+  id: string;
+  kind: Kind;
+  name: string;
+  page: string;
+}
+export interface CaptureReview {
+  groups: Record<string, GroupReview>;
+  added: AddedComponent[];
+  /** Set when the team approves the capture: from then on it is locked, and later changes to the live sites don't alter it. */
+  lockedAt?: string;
+  lockedBy?: string;
+}
+export interface Permission {
+  /** Who at the client gave written permission. */
+  by: string;
+  date: string;
+  /** HCP-gated sites the permission names: only those may pass the HCP gate. */
+  hcpSites: string[];
+}
+/** What the team records for a component's evidence. Need and proof come from the app; these come from people. */
+export interface EvidenceInput {
+  /** Public systems (or, for pharma, the client's approved pages) compared for anatomy, states and behavior. */
+  precedent?: string[];
+  precedentNote?: string;
+  /** The client's regulatory rule that applies (pharma components). */
+  regulatory?: string;
+  /** Link to user research on this component: earns the User-tested mark. */
+  research?: string;
+}
+
 export interface MvpState {
   industry: string;
   /** Missing in projects saved before channels existed: web only. */
@@ -194,12 +241,19 @@ export interface MvpState {
   edits?: Edits;
   /** Component sets whose drawing the team chose to keep as edited in Figma: DS Studio no longer redraws them. */
   figmaOwned?: string[];
+  /** The design team's review of what the capture found, before anything is built from it. */
+  captureReview?: CaptureReview;
+  /** Written permission from the client to capture its sites. Needed before a real capture starts. */
+  permission?: Permission;
+  /** Evidence the team recorded per component id: precedent, regulatory rules, user research. */
+  evidence?: Record<string, EvidenceInput>;
   delivered: boolean;
   log: { at: string; text: string }[];
 }
 
 export const INDUSTRIES = ['Pharma & life sciences', 'Medical devices', 'Consumer health', 'Other'];
-export const INSPIRATION = ['Material Design', 'Carbon', 'Fluent', 'Polaris'];
+/** Reference systems: each lends a working method (structure, token levels, status labels, contribution criteria), never its look. */
+export const INSPIRATION = ['Carbon', 'Material', 'Atlassian', 'GOV.UK'];
 export const CRAWL_OPTS: { id: string; label: string }[] = [
   { id: 'links', label: 'Follow links within each site' },
   { id: 'hcp-gate', label: 'Pass the “I am a healthcare professional” gate on HCP pages' },
@@ -218,6 +272,13 @@ export const channelsOf = (m: MvpState): Channel[] => ['web', ...(m.channels ?? 
 export const hasEmail = (m: MvpState) => channelsOf(m).includes('email');
 export const emailsOf = (m: MvpState): EmailSource[] => m.emails ?? [];
 export const intakeReady = (m: MvpState) => m.books.length > 0 && m.sites.length > 0;
+/** What still stops a real capture: written permission, naming every HCP-gated site the crawler would pass. */
+export function permissionGaps(m: MvpState): string[] {
+  const pm = m.permission;
+  if (!pm || !pm.by.trim() || !pm.date) return ['No written permission is recorded.'];
+  const gated = m.crawlOpts.includes('hcp-gate') ? m.sites.filter((s) => s.type === 'hcp' && !pm.hcpSites.includes(s.url)) : [];
+  return gated.map((s) => `${hostOf(s.url)} is behind an HCP gate, but the permission doesn’t name it.`);
+}
 
 // ---------------------------------------------------------------- consolidation
 const ROLE_NAMES: Record<string, string> = {
@@ -286,7 +347,55 @@ export function groups(d: Discovery): Group[] {
   }
   return out.sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || b.pages - a.pages);
 }
-export const undecided = (m: MvpState, d: Discovery) => groups(d).filter((g) => g.decide && !m.decisions[g.id]);
+export const undecided = (m: MvpState, d: Discovery) => groups(d).filter((g) => g.decide && !m.decisions[g.id] && !excluded(m, g.id) && !excluded(m, g.decide.into));
+
+// ---------------------------------------------------------------- capture review
+/** Safety components are always checked one at a time, never confirmed in bulk. */
+export const SAFETY_KINDS: Kind[] = ['isi', 'safety', 'references'];
+export type Confidence = 'high' | 'medium' | 'low';
+/**
+ * How sure the app is that a group is one real component, named right: rare groups and groups with many
+ * different looks are doubtful. The team confirms clear groups together and checks doubtful ones one by one.
+ */
+export function confidence(g: Pick<Group, 'pages' | 'variants'>): Confidence {
+  if (g.pages <= TINY_PAGES) return 'low';
+  if (g.variants.length > 6 || g.pages < 10) return 'medium';
+  return 'high';
+}
+const reviewOf = (m: MvpState, id: string): GroupReview | undefined => m.captureReview?.groups[id];
+export const excluded = (m: MvpState, id: string) => reviewOf(m, id)?.state === 'excluded';
+/** Projects saved before the capture review existed count as reviewed once they were consolidated. */
+export const captureLocked = (m: MvpState) => !!m.captureReview?.lockedAt || (!m.captureReview && m.consolidated);
+/** Groups the team has not confirmed or excluded yet. */
+export const unreviewed = (m: MvpState, d: Discovery) => groups(d).filter((g) => !reviewOf(m, g.id));
+export function reviewGroup(m: MvpState, id: string, state: GroupReview['state'], name?: string): void {
+  if (captureLocked(m)) return;
+  m.captureReview ??= { groups: {}, added: [] };
+  const prev = m.captureReview.groups[id];
+  const nm = name?.trim() || prev?.name;
+  m.captureReview.groups[id] = { state, ...(nm ? { name: nm } : {}) };
+}
+/** Confirms every high-confidence group at once, except safety components. Returns how many. */
+export function confirmClear(m: MvpState, d: Discovery): number {
+  const xs = unreviewed(m, d).filter((g) => confidence(g) === 'high' && !SAFETY_KINDS.includes(g.kind));
+  for (const g of xs) reviewGroup(m, g.id, 'confirmed');
+  return xs.length;
+}
+export function addMissed(m: MvpState, kind: Kind, name: string, page: string): AddedComponent | null {
+  if (captureLocked(m) || !name.trim() || !/^(https?|email):\/\//.test(page.trim())) return null;
+  m.captureReview ??= { groups: {}, added: [] };
+  const a: AddedComponent = { id: `added-${m.captureReview.added.length + 1}`, kind, name: name.trim(), page: page.trim() };
+  m.captureReview.added.push(a);
+  return a;
+}
+/** Approves the capture: every group decided. It is locked and dated, and building can start. */
+export function lockCapture(m: MvpState, d: Discovery, by: string, at = new Date().toISOString()): boolean {
+  if (captureLocked(m) || unreviewed(m, d).length || !by.trim()) return false;
+  m.captureReview ??= { groups: {}, added: [] };
+  m.captureReview.lockedAt = at;
+  m.captureReview.lockedBy = by.trim();
+  return true;
+}
 
 export interface Component {
   id: string;
@@ -296,18 +405,22 @@ export interface Component {
   layer: Layer;
   variants: Variant[];
   pages: number;
+  /** Added by the team in the capture review: the page it is on. */
+  addedOn?: string;
 }
-/** The proposed components once the team's keep/merge decisions are applied. */
+/** The proposed components once the capture review (renames, exclusions, additions) and keep/merge decisions are applied. */
 export function components(m: MvpState, d: Discovery): Component[] {
-  const gs = groups(d);
-  const merged = gs.filter((g) => g.decide && m.decisions[g.id] === 'merge');
-  return gs
+  const gs = groups(d).filter((g) => !excluded(m, g.id));
+  const merged = gs.filter((g) => g.decide && m.decisions[g.id] === 'merge' && !excluded(m, g.decide.into));
+  const found: Component[] = gs
     .filter((g) => !merged.includes(g))
     .map((g) => {
       const extra = merged.filter((x) => x.decide?.into === g.id).flatMap((x) => x.variants);
       const variants = [...g.variants, ...extra];
-      return { id: g.id, name: g.name, kind: g.kind, role: g.role, layer: g.layer, variants, pages: extra.length ? pagesWith(d, new Set(variants.map((v) => v.id))).length : g.pages };
+      return { id: g.id, name: reviewOf(m, g.id)?.name ?? g.name, kind: g.kind, role: g.role, layer: g.layer, variants, pages: extra.length ? pagesWith(d, new Set(variants.map((v) => v.id))).length : g.pages };
     });
+  const added: Component[] = (m.captureReview?.added ?? []).map((a) => ({ id: a.id, name: a.name, kind: a.kind, role: 'added', layer: KIND_META[a.kind].layer, variants: [], pages: 1, addedOn: a.page }));
+  return [...found, ...added];
 }
 /** Which component replaces a found variant. */
 export function componentFor(m: MvpState, d: Discovery, variantId: string): Component | undefined {
@@ -359,6 +472,8 @@ export interface Ramp {
   steps: string[];
   found: string[];
   pages: number;
+  /** Found: the base is a color from the client's sites. Default: DS Studio's status or fallback color. The other steps are inferred from the base. */
+  origin: Origin;
 }
 export interface ColorPlan {
   found: number;
@@ -382,14 +497,14 @@ export function colorPlan(d: Discovery, prefer?: string, edits?: Edits): ColorPl
   const top = (f: Family) => (fams.get(f) ?? []).slice().sort((a, b) => b.uses - a.uses)[0];
   const mk = (id: Ramp['id'], name: string, f: Family | undefined, fallback: string): Ramp => {
     const list = f ? (fams.get(f) ?? []) : [];
-    const base = f ? (top(f)?.hex ?? fallback) : fallback;
-    return { id, name, base, steps: ramp(base), found: list.map((c) => c.hex), pages: f ? pagesOf(f) : 0 };
+    const base0 = f ? top(f)?.hex : undefined;
+    return { id, name, base: base0 ?? fallback, steps: ramp(base0 ?? fallback), found: list.map((c) => c.hex), pages: f ? pagesOf(f) : 0, origin: base0 ? 'found' : 'default' };
   };
   const [p1, p2, ...more] = brandFams;
   const status = (f: Family) => (fams.has(f) && !brandFams.includes(f) ? f : undefined);
   const ramps = [
     mk('primary', 'Primary', p1, '#1F5FA8'),
-    mk('secondary', 'Secondary', p2, p1 ? (top(p1)?.hex ?? '#1F5FA8') : '#1F5FA8'),
+    { ...mk('secondary', 'Secondary', p2, p1 ? (top(p1)?.hex ?? '#1F5FA8') : '#1F5FA8'), ...(!p2 && p1 ? { origin: 'inferred' as Origin } : {}) },
     mk('neutral', 'Neutral', 'neutral', STATUS_DEFAULT.neutral),
     mk('danger', 'Danger', status('red'), STATUS_DEFAULT.danger),
     mk('warning', 'Warning', status('orange') ?? status('yellow'), STATUS_DEFAULT.warning),
@@ -400,12 +515,45 @@ export function colorPlan(d: Discovery, prefer?: string, edits?: Edits): ColorPl
   const mid = (fams.get('neutral') ?? []).filter((c) => hsl(c.hex).l > 0.25 && hsl(c.hex).l < 0.6).sort((a, b) => b.uses - a.uses)[0];
   neutral.base = mid?.hex ?? STATUS_DEFAULT.neutral;
   neutral.steps = ramp(neutral.base);
+  neutral.origin = mid ? 'found' : 'default';
   // Steps edited in Figma and accepted: the edited step wins; an edited 600 is the ramp's new base.
   for (const r of ramps) {
     r.steps = r.steps.map((h, i) => editHex(edits, `var:Primitives/${r.id}/${RAMP_STEPS[i]}@Value`) ?? h);
     r.base = editHex(edits, `var:Primitives/${r.id}/600@Value`) ?? r.base;
   }
   return { found: d.colors.length, ramps, removed: removed.map((c) => ({ hex: c.hex, pages: c.pages })), brandOnly: more.map((f) => ({ hex: top(f)?.hex ?? '', pages: pagesOf(f) })) };
+}
+/** The role colors every preview and check uses: the same values the tokens export. */
+export interface Palette {
+  text: string;
+  muted: string;
+  border: string;
+  /** Field and control outlines: must reach 3:1 against the surface. */
+  control: string;
+  surface: string;
+  subtle: string;
+  inverse: string;
+  danger: string;
+  warning: string;
+  success: string;
+}
+/** Ramp step names the role tokens point at. Kept here so previews, checks and tokens agree. */
+export const PALETTE_STEPS: Record<Exclude<keyof Palette, 'surface'>, [Ramp['id'], number]> = {
+  text: ['neutral', 900],
+  muted: ['neutral', 600],
+  border: ['neutral', 200],
+  control: ['neutral', 500],
+  subtle: ['neutral', 50],
+  inverse: ['neutral', 50],
+  danger: ['danger', 600],
+  warning: ['warning', 600],
+  success: ['success', 600],
+};
+export function paletteOf(cp: ColorPlan): Palette {
+  const at = ([id, step]: [Ramp['id'], number]) => cp.ramps.find((r) => r.id === id)?.steps[RAMP_STEPS.indexOf(step)] ?? '#000000';
+  const out = { surface: '#FFFFFF' } as Palette;
+  for (const k of Object.keys(PALETTE_STEPS) as (keyof typeof PALETTE_STEPS)[]) out[k] = at(PALETTE_STEPS[k]);
+  return out;
 }
 export const familyLabel = (hexes: string[]) => {
   const fs = [...new Set(hexes.map(family))].map((f) => FAMILY_LABEL[f]);
@@ -482,7 +630,8 @@ export function typeSteps(edits?: Edits): typeof TYPE_STEPS {
 export function typePlan(d: Discovery, edits?: Edits) {
   const scale = typeSteps(edits);
   const steps = scale.map((s, i) => ({ ...s, replaces: d.sizes.filter((x) => nearest(x.px, TYPE_STEPS.map((t) => t.px)) === TYPE_STEPS[i]?.px).length }));
-  return { found: d.sizes.length, fonts: d.fonts, steps, belowLegal: d.sizes.filter((s) => s.px < 11).map((s) => s.px), heading: edits?.['font:heading'] || (d.fonts[0]?.family ?? 'Inter') };
+  const headingOrigin: Origin = edits?.['font:heading'] || d.fonts[0] ? 'found' : 'default';
+  return { found: d.sizes.length, fonts: d.fonts, steps, belowLegal: d.sizes.filter((s) => s.px < 11).map((s) => s.px), heading: edits?.['font:heading'] || (d.fonts[0]?.family ?? 'Inter'), headingOrigin, scaleOrigin: 'default' as Origin };
 }
 export const SPACE_STEPS = [4, 8, 12, 16, 24, 32, 48, 64];
 export const spaceSteps = (edits?: Edits): number[] => SPACE_STEPS.map((px, i) => editNum(edits, `var:Scales/space/${i + 1}@Value`) ?? px);
@@ -663,6 +812,7 @@ export interface Theme {
   hasBook: boolean;
   sites: string[];
   pages: number;
+  origin: { primary: Origin; heading: Origin; radius: Origin };
 }
 const mode = (xs: number[]) => {
   const c = new Map<number, number>();
@@ -682,7 +832,11 @@ export function themes(m: MvpState, d: Discovery): Theme[] {
     const btns = d.variants.filter((v) => v.kind === 'button' && v.role === 'filled' && on(v.sites));
     const radius = mode(btns.flatMap((v) => Array(v.pages).fill(v.radius ?? 6) as number[]));
     const e = m.edits;
-    return { brand, primary: editHex(e, `var:Primitives/brand/${brand.id}/600@Value`) ?? color?.hex ?? brand.hex, heading: font?.family ?? 'Inter', radius: editNum(e, `var:Shape/radius/control@${brand.name}`) ?? radius ?? 6, hasBook: m.books.some((b) => b.brand === brand.id), sites, pages: d.pages.filter((p) => sites.includes(p.site)).length };
+    const editedPrimary = editHex(e, `var:Primitives/brand/${brand.id}/600@Value`);
+    const editedRadius = editNum(e, `var:Shape/radius/control@${brand.name}`);
+    // The setup color is what the team typed for the brand: inferred, not found on the sites.
+    const origin = { primary: (editedPrimary || color ? 'found' : 'inferred') as Origin, heading: (font ? 'found' : 'default') as Origin, radius: (editedRadius !== undefined || radius !== undefined ? 'found' : 'default') as Origin };
+    return { brand, primary: editedPrimary ?? color?.hex ?? brand.hex, heading: font?.family ?? 'Inter', radius: editedRadius ?? radius ?? 6, hasBook: m.books.some((b) => b.brand === brand.id), sites, pages: d.pages.filter((p) => sites.includes(p.site)).length, origin };
   });
 }
 
@@ -785,7 +939,7 @@ export function stepDone(m: MvpState, s: Step): boolean {
   };
   switch (s) {
     case 'intake': return m.crawl !== undefined || !!m.discovery;
-    case 'discover': return !!m.discovery;
+    case 'discover': return !!m.discovery && captureLocked(m);
     case 'consolidate': return m.consolidated;
     case 'foundations': return sent('foundations');
     case 'components': return sent('components');
@@ -799,7 +953,7 @@ export function canOpen(m: MvpState, s: Step): boolean {
   switch (s) {
     case 'intake': return true;
     case 'discover': return m.crawl !== undefined || !!m.discovery;
-    case 'consolidate': return !!m.discovery;
+    case 'consolidate': return !!m.discovery && captureLocked(m);
     case 'foundations':
     case 'components':
     case 'brands':
@@ -818,7 +972,7 @@ export function resume(m: MvpState): MvpRoute {
     if (counts(m, 'components').draft) return 'components';
     return 'brands';
   }
-  if (m.discovery) return 'consolidate';
+  if (m.discovery) return captureLocked(m) ? 'consolidate' : 'discover';
   if (m.crawl !== undefined) return 'discover';
   return 'intake';
 }
@@ -873,57 +1027,6 @@ export function rationalizationReport(client: string, m: MvpState, d: Discovery)
     ...groups(d).filter((g) => g.decide).map((g) => `- ${g.name}: ${m.decisions[g.id] === 'merge' ? `merged into ${g.decide?.intoName}` : m.decisions[g.id] === 'keep' ? 'kept as its own component' : 'not decided'}`),
   ].join('\n\n');
 }
-export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
-  const cp = colorPlan(d, m.brands[0]?.hex, m.edits);
-  const TYPE_STEPS = typeSteps(m.edits);
-  const SPACE_STEPS = spaceSteps(m.edits);
-  const MOTION_PLAN = motionPlan(m.edits);
-  const core: Record<string, unknown> = { color: Object.fromEntries(cp.ramps.map((r) => [r.id, Object.fromEntries(r.steps.map((h, i) => [RAMP_STEPS[i], { $type: 'color', $value: h }]))])) };
-  core.font = { size: Object.fromEntries(TYPE_STEPS.map((t) => [t.token, { $type: 'dimension', $value: `${t.px}px` }])), family: { base: { $type: 'fontFamily', $value: m.edits?.['font:heading'] || (d.fonts[0]?.family ?? 'Inter') } } };
-  core.space = Object.fromEntries(SPACE_STEPS.map((px, i) => [String(i + 1), { $type: 'dimension', $value: `${px}px` }]));
-  core.duration = Object.fromEntries(MOTION_PLAN.map((x) => [x.token.split('.')[1], { $type: 'duration', $value: `${x.ms}ms` }]));
-  core.borderWidth = Object.fromEntries(BORDER_WIDTHS.map((b) => [b.name, { $type: 'dimension', $value: `${b.px}px`, $description: b.use }]));
-  core.shadow = Object.fromEntries(
-    ELEVATION.map((e) => [
-      String(e.level),
-      { $type: 'shadow', $description: `${e.name}: ${e.use}`, $value: e.layers ? [e.layers.key, e.layers.ambient].map((l) => ({ color: `rgba(0, 0, 0, ${l.opacity})`, offsetX: `${l.x}px`, offsetY: `${l.y}px`, blur: `${l.blur}px`, spread: `${l.spread}px` })) : [] },
-    ]),
-  );
-  core.easing = Object.fromEntries(EASING.map((e) => [e.name, { $type: 'cubicBezier', $value: e.curve, $description: e.use }]));
-  // Presets alias the duration and easing tokens, so a change to either flows through.
-  core.transition = Object.fromEntries(MOTION_PRESETS.map((p) => [p.name, { $type: 'transition', $description: `${p.use}. Moves: ${p.moves}. Reduced motion: ${p.reduced}`, $value: { duration: `{duration.${p.duration}}`, delay: '0ms', timingFunction: `{easing.${p.easing}}` } }]));
-  core.iconSize = Object.fromEntries(ICON_SIZES.map((x) => [x.name, { $type: 'dimension', $value: `${x.px}px`, $description: x.use }]));
-  core.aspectRatio = Object.fromEntries(IMAGE_RATIOS.map((r) => [r.name, { $type: 'number', $value: Math.round((r.w / r.h) * 10000) / 10000, $description: `${ratioLabel(r)} (CSS aspect-ratio: ${ratioCss(r)}). ${r.use}` }]));
-  // One set per layout: the same token names, so code switches them with a media query (or the email build).
-  const responsive = Object.fromEntries(
-    layoutsOf(m).map((l) => [
-      l.id,
-      {
-        $description: l.note,
-        font: { size: Object.fromEntries(TYPE_STEPS.map((t) => [t.token, { $type: 'dimension', $value: `${t.by[l.id][0]}px` }])), lineHeight: Object.fromEntries(TYPE_STEPS.map((t) => [t.token, { $type: 'dimension', $value: `${t.by[l.id][1]}px` }])), ...(l.id === 'email' ? { family: { base: { $type: 'fontFamily', $value: ['Arial', 'Helvetica', 'sans-serif'] } } } : {}) },
-        // Spacing roles alias the space scale, so a scale change flows through.
-        space: Object.fromEntries((['inset', 'stack', 'inline'] as const).map((g) => [g, Object.fromEntries(SPACE_ROLES.filter((r) => r.group === g).map((r) => [r.size, { $type: 'dimension', $value: `{space.${spaceStepFor(l.id, r.steps)}}`, $description: r.use }]))])),
-        layout: { columns: { $type: 'number', $value: l.columns }, gutter: { $type: 'dimension', $value: `${l.gutter}px` }, margin: { $type: 'dimension', $value: `${l.margin}px` }, maxWidth: { $type: 'dimension', $value: `${l.maxWidth}px` }, containerText: { $type: 'dimension', $value: `${containerWidth(CONTAINERS[2]!, l)}px` }, containerNarrow: { $type: 'dimension', $value: `${containerWidth(CONTAINERS[3]!, l)}px` }, section: { $type: 'dimension', $value: `${l.section}px` }, ...(l.id === 'email' ? {} : { minViewport: { $type: 'dimension', $value: `${l.min}px` } }) },
-      },
-    ]),
-  );
-  const semantic = {
-    action: { primary: { $value: '{color.primary.600}' }, secondary: { $value: '{color.secondary.600}' }, danger: { $value: '{color.danger.600}' } },
-    text: { default: { $value: '{color.neutral.900}' }, muted: { $value: '{color.neutral.600}' }, inverse: { $value: '{color.neutral.50}' } },
-    surface: { default: { $value: '#FFFFFF' }, subtle: { $value: '{color.neutral.50}' } },
-    border: { default: { $value: '{color.neutral.200}' }, safety: { $value: '{color.neutral.900}', $description: 'Locked in every brand' } },
-    status: { warning: { $value: '{color.warning.600}' }, success: { $value: '{color.success.600}' } },
-  };
-  const ct = coreTheme(d, m.brands[0]?.hex, m.edits);
-  const component = Object.fromEntries(components(m, d).map((c) => [c.id.replace('|', '.'), { radius: { $value: `${c.kind === 'button' ? ct.radius : c.kind === 'isi' || c.kind === 'safety' ? 0 : 8}px` } }]));
-  const themesOut = Object.fromEntries(themes(m, d).map((t) => [t.brand.id, { 'color.brand.primary': t.primary, 'font.family.heading': t.heading, 'radius.button': `${t.radius}px` }]));
-  return { channels: channelsOf(m), core, semantic, responsive, component, themes: themesOut };
-}
-export function countTokens(t: unknown): number {
-  if (!t || typeof t !== 'object' || Array.isArray(t)) return 0;
-  if ('$value' in (t as object)) return 1;
-  return Object.values(t as object).reduce((n: number, v) => n + countTokens(v), 0);
-}
 export function architectureReport(client: string, m: MvpState, d: Discovery): string {
   const ct = coreTheme(d, m.brands[0]?.hex, m.edits);
   return [
@@ -942,9 +1045,10 @@ export function pilotReport(client: string, m: MvpState, d: Discovery): string {
   return [
     `# ${client} — Pilot adoption report`,
     `Page: ${pl.page}`,
-    `System coverage: ${r.coverage}% (${r.mapped} of ${r.rows.length} elements). Hard-coded values: ${r.before} → 0 in mapped elements.`,
+    `System coverage: ${r.coverage}% (${r.mapped} of ${r.rows.length} elements). Hard-coded values on the live page: ${r.before}. DS Studio has not checked the rebuilt page for hard-coded values or safety wording.`,
     mdTable(['Found', 'System component'], r.rows.map((x) => [`${roleName(x.variant.kind, x.variant.role)} (${x.variant.id})`, x.component?.name ?? 'kept custom'])),
-    '## Verified',
+    '## Confirmed by the team',
+    'These are confirmations made by people, not checks DS Studio ran.',
     ...PILOT_CHECKS.map((c) => `- [${pl.checks.includes(c.id) ? 'x' : ' '}] ${c.label}`),
   ].join('\n\n');
 }
