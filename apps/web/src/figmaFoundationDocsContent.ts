@@ -210,7 +210,7 @@ function imageryPage(x: ContentCtx, c: (n: string) => ColorRef, band: ColorRef, 
     title: 'Imagery',
     intro: `${R.length} ratios cover every image slot. Images fill their column and crop to the ratio around a focal point, so one photo works on every layout.`,
     sections: [
-      { title: 'Ratios', aside: 'Scales · ratio/* (string variables, for code) · same height', blocks: [{ k: 'nodes', node: ratios }, { k: 'table', columns: ['Token', 'Ratio', 'CSS', 'Use'], widths: [180, 100, 260, W - 540], rows: R.map((k) => [mono(`ratio/${k.name}`), k.label, mono(`aspect-ratio: var(${cssVar('ratio', k.name)})`), k.use]) }] },
+      { title: 'Ratios', aside: 'Scales · ratio/* (string variables, for code) · same height', blocks: [{ k: 'nodes', node: ratios }, { k: 'table', columns: ['Token', 'Ratio', 'CSS', 'Use'], widths: [180, 100, 300, W - 580], rows: R.map((k) => [mono(`ratio/${k.name}`), k.label, mono(`aspect-ratio: var(${cssVar('ratio', k.name)})`), k.use]) }] },
       { title: 'Cropping', aside: 'The same subject at each ratio', intro: 'Pick photos with room around the subject. Set a focal point and keep it in the middle third; crops never cut through faces or hands.', blocks: [{ k: 'nodes', node: crops }, { k: 'nodes', node: rules([
         ['Crop, never stretch', 'Images cover their frame and crop. They are never squashed or letterboxed.'],
         ['One photo, every layout', 'Supply the largest size once; code crops it per layout around the focal point.'],
