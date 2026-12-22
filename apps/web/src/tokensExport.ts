@@ -8,6 +8,7 @@
  */
 
 import type { Discovery } from './discovery.ts';
+import { specFor, type Spec } from './specs.ts';
 import {
   BORDER_WIDTHS,
   CONTAINERS,
@@ -25,6 +26,8 @@ import {
   containerWidth,
   coreTheme,
   layoutsOf,
+  mix,
+  systemSpecs,
   motionPlan,
   ratioCss,
   ratioLabel,
@@ -131,6 +134,7 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
   roleColor(['text', 'default'], PALETTE_STEPS.text, 'Body text and headings');
   roleColor(['text', 'muted'], PALETTE_STEPS.muted, 'Supporting text, captions, references');
   roleColor(['text', 'inverse'], PALETTE_STEPS.inverse, 'Text on dark or brand surfaces');
+  put(['role', 'text', 'on-brand'], 'color', ref('base', 'color', 'white'), 'Labels on brand and status colors: the pair the Color foundation checks', 'default');
   put(['role', 'surface', 'default'], 'color', ref('base', 'color', 'white'), 'Page and card background', 'default');
   roleColor(['surface', 'subtle'], PALETTE_STEPS.subtle, 'Quiet sections and table stripes');
   roleColor(['border', 'default'], PALETTE_STEPS.border, 'Dividers and card outlines');
@@ -145,6 +149,32 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
   put(['role', 'radius', 'control'], 'dimension', px(ct.radius), 'Corner radius of buttons and fields, set per brand', ts.every((t) => t.origin.radius === 'found') ? 'found' : 'default', perBrand((t) => px(t.radius)));
   put(['role', 'radius', 'surface'], 'dimension', px(8), 'Corner radius of cards, dialogs and panels', 'default');
   put(['role', 'radius', 'none'], 'dimension', px(0), 'Square corners: regulated components (ISI, boxed warning)', 'default');
+  // States and interaction: brand shades for hover and pressed, a tint and a dark surface, all derived from each brand color.
+  const shade = (name: string, f: (hex: string) => string, purpose: string) => put(['role', 'brand', name], 'color', colorValue(f(ct.primary)), purpose, 'inferred', perBrand((t) => colorValue(f(t.primary))));
+  shade('primary-hover', (h) => mix(h, 0.15, 0), 'Brand color on hover: 15% darker');
+  shade('primary-pressed', (h) => mix(h, 0.3, 0), 'Brand color when pressed: 30% darker');
+  shade('tint', (h) => mix(h, 0.9, 255), 'A light tint of the brand color: hover backgrounds of quiet controls');
+  shade('dark', (h) => mix(h, 0.55, 0), 'The brand’s dark color: dark hero and banner surfaces');
+  roleColor(['action', 'danger-hover'], ['danger', 700], 'Danger actions on hover');
+  roleColor(['action', 'danger-pressed'], ['danger', 800], 'Danger actions when pressed');
+  roleColor(['disabled', 'surface'], ['neutral', 100], 'Background of disabled controls');
+  roleColor(['disabled', 'text'], ['neutral', 500], 'Label of disabled controls: exempt from contrast minimums');
+  put(['role', 'focus', 'ring'], 'color', ref('role', 'brand', 'primary'), 'Focus ring: the brand color, 3:1 against the surface', 'inferred');
+  put(['role', 'focus', 'width'], 'dimension', ref('base', 'border-width', 'md'), 'Focus ring width', 'default');
+  put(['role', 'focus', 'offset'], 'dimension', ref('base', 'border-width', 'md'), 'Gap between a control and its focus ring', 'default');
+  put(['role', 'border-width', 'default'], 'dimension', ref('base', 'border-width', 'sm'), 'Dividers, card and field outlines', 'default');
+  put(['role', 'border-width', 'strong'], 'dimension', ref('base', 'border-width', 'md'), 'Outlined buttons and selected states', 'default');
+  put(['role', 'border-width', 'safety'], 'dimension', ref('base', 'border-width', 'lg'), 'The rule above the ISI and around boxed warnings', 'default');
+  const CONTROL: Record<string, [number, number]> = { sm: [32, 40], md: [40, 48], lg: [48, 56] };
+  for (const [k, [desk, mob]] of Object.entries(CONTROL)) put(['role', 'size', 'control', k], 'dimension', px(desk), `Height of ${k === 'sm' ? 'small' : k === 'md' ? 'medium' : 'large'} controls; taller on mobile for touch`, 'default', perLayout((l) => px(l.id === 'mobile' ? mob : desk)));
+  put(['role', 'font', 'weight', 'regular'], 'fontWeight', 400, 'Body text', 'default');
+  put(['role', 'font', 'weight', 'strong'], 'fontWeight', 600, 'Headings, labels and buttons', 'default');
+  put(['role', 'icon', 'sm'], 'dimension', ref('base', 'icon-size', 'sm'), 'Icons beside small text', 'default');
+  put(['role', 'icon', 'md'], 'dimension', ref('base', 'icon-size', 'md'), 'Icons beside body text and in buttons', 'default');
+  for (const e of ELEVATION) if (e.layers) put(['role', 'elevation', e.name.toLowerCase()], 'shadow', ref('base', 'shadow', e.level), e.use, 'default');
+  put(['role', 'motion', 'micro'], 'transition', ref('base', 'transition', 'micro'), 'Hover and pressed changes', 'default');
+  put(['role', 'motion', 'expand'], 'transition', ref('base', 'transition', 'expand'), 'Opening and closing in place: accordions, the ISI tray', 'default');
+  put(['role', 'media', 'hero'], 'number', ref('base', 'aspect-ratio', '4-3'), 'Shape of hero media', 'default');
   // Layout modes.
   // Audience modes: for a token that also changes by layout, each audience holds its value per layout.
   const perAudience = (f: (a: Audience) => Value) => ({ audience: Object.fromEntries(AUDIENCES.map((a) => [a.id, f(a.id)])) });
@@ -176,7 +206,10 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
   lay('min-viewport', 'dimension', 'Narrowest screen this layout applies from', (l) => px(l.min));
 
   // ---- component: each points at a role.
+  // The proof components' tokens come from their spec: one record for tokens, previews and docs.
+  for (const sp of systemSpecs(m, d) as Spec[]) for (const x of sp.tokens) put(['component', sp.id, ...x.name.split('.')], x.type, ref(...x.role.split('.')), `${sp.name}: ${x.purpose}`, 'inferred');
   for (const c of components(m, d)) {
+    if (specFor(c)) continue;
     const radius = c.kind === 'button' || c.kind === 'input' || c.kind === 'dropdown' ? 'control' : c.kind === 'isi' || c.kind === 'safety' ? 'none' : 'surface';
     put(['component', c.kind, c.addedOn || c.splitFrom ? c.id : c.role, 'radius'], 'dimension', ref('role', 'radius', radius), `Corner radius of the ${c.name}`, 'inferred');
   }

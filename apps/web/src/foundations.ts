@@ -264,7 +264,7 @@ export function foundationCheck(m: MvpState, d: Discovery, id: FoundationId, t: 
       return run ? result(rows) : result([{ label: 'Every component drawn at 320px', ok: null, detail: 'Runs in the browser when the Layout page is opened.' }], 'Not run yet: open the Layout page to run it');
     }
     case 'shape': {
-      const comps = under('component').filter((x) => x.path[x.path.length - 1] === 'radius');
+      const comps = under('component').filter((x) => /radius$/.test(x.path[x.path.length - 1] ?? ''));
       const typed = comps.filter((x) => typeof x.token.$value !== 'string' || !String(x.token.$value).startsWith('{role.radius.'));
       const ctl = under('role/radius/control')[0];
       const modes = (ctl?.token.$extensions['com.ds-studio'].modes?.brand ?? {}) as Record<string, unknown>;

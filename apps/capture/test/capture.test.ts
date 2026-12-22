@@ -34,6 +34,11 @@ test('captures a fixture HCP site: crawl, HCP gate, foundations and pharma compo
     const kinds = (p: typeof home) => p.elements.map((e) => `${e.kind}|${e.role}`);
     assert.ok(kinds(home).includes('isi|pinned'), 'pinned ISI found');
     assert.ok(kinds(home).includes('button|danger'), 'adverse event button is a danger button');
+    const hero = home.elements.find((e) => e.kind === 'hero');
+    assert.ok(hero, 'the opening band with the h1 is a hero');
+    assert.equal(hero!.name, 'Treatment for adults', 'named by its heading');
+    assert.equal(hero!.size, 32);
+    assert.ok(!file.pages.find((p) => p.url.endsWith('/efficacy'))!.elements.some((e) => e.kind === 'hero'), 'no hero where the page has none');
     assert.ok(kinds(home).includes('button|outline'));
     assert.ok(kinds(home).includes('input|text'));
     assert.ok(!kinds(home).includes('hcp-gate|interstitial'), 'gate was passed before extraction');

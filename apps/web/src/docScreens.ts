@@ -1,0 +1,295 @@
+/**
+ * The five documentation pages of a proof component: Usage, Style, Handoff, Accessibility, Evidence. Every fact on
+ * them is read from the spec and the tokens file, so a changed value changes every page. People write the judgment
+ * (when to use it, notes for developers, screen reader notes, why this design) and sign the checks only a person can do.
+ */
+import type { Discovery } from './discovery.ts';
+import { hostOf } from './discovery.ts';
+import {
+  DOC_PAGES,
+  WIDTHS,
+  brandCtxs,
+  builders,
+  chainOf,
+  checklist,
+  coveredBy,
+  handoffRecord,
+  pagesStatus,
+  phase3Gate,
+  platformMap,
+  specEvidence,
+  specLifecycle,
+  specProof,
+  specValues,
+  type ChecklistRow,
+  type DocPage,
+  type StressRun,
+} from './componentDocs.ts';
+import { NOT_RUN } from './evidence.ts';
+import { ORIGIN_LABEL, statusOf, systemSpecs, type Origin } from './mvp.ts';
+import { BUTTON_LABEL, drawSpec, stressCases, type DrawOpts, type Vals, type Width } from './specPreview.ts';
+import { FLEX_HELP, FLEX_LABEL, SPECS, STATE_LABEL, optionFor, specById, tokenPath, type Spec } from './specs.ts';
+import { EXT, cssNameOf, tokens } from './tokensExport.ts';
+import { badge, btn, esc, icon } from './ui.ts';
+import { evidenceCard, fItem, lifeBadge, n, statusBadge, tick, title, type View } from './mvpScreens.ts';
+import type { MP } from './state.ts';
+
+const area = 'width:100%;min-height:72px;border:1px solid var(--line2);border-radius:6px;padding:8px;background:var(--surface);font:14px/20px Inter;color:var(--ink);box-sizing:border-box';
+const input = 'height:32px;border:1px solid var(--line2);border-radius:6px;padding:0 8px;background:var(--surface);min-width:0';
+const card = (head: string, body: string, note = '') => `<div class="card" style="display:grid;gap:12px">${head}${note ? `<p class="faint" style="margin:0">${note}</p>` : ''}${body}</div>`;
+const tableCard = (head: string, cols: string[], rows: string[][], note = '') =>
+  `<div class="card pad0"><div style="padding:16px 18px 0;display:grid;gap:4px">${head}${note ? `<p class="faint" style="margin:0">${note}</p>` : ''}</div><div class="scroll"><table><thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((x) => `<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
+const code = (x: string) => `<code style="font-size:12px">${esc(x)}</code>`;
+/** Three states: done, failing, or waiting (on a person, or a check that hasn't run). */
+export const mark = (ok: boolean | null) => (ok === true ? `<span class="ok">${icon('check', 16)}</span>` : ok === false ? `<span class="bad">${icon('x', 16)}</span>` : `<span class="faint">${icon('alert', 16)}</span>`);
+/** A drawing at a layout's real width, scaled to fit. */
+const frame = (html: string, width: number, zoom: number, label = '') =>
+  `<figure style="margin:0;display:grid;gap:4px"><div style="width:${Math.round(width * zoom)}px;max-width:100%;overflow:hidden;border:1px solid var(--line);border-radius:6px"><div style="width:${width}px;zoom:${zoom}">${html}</div></div>${label ? `<figcaption class="faint">${esc(label)}</figcaption>` : ''}</figure>`;
+const lines = (x?: string) => (x ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+const docText = (s: Spec, key: string, label: string, value: string | undefined, placeholder: string) =>
+  `<label style="display:grid;gap:4px"><span style="font-weight:500;font-size:13px">${esc(label)}</span><textarea id="doc-${key}-${s.id}" placeholder="${esc(placeholder)}" style="${area}">${esc(value ?? '')}</textarea></label>`;
+const written = (who: string) => `<span class="faint">${esc(who)}</span>`;
+
+interface Ctx {
+  p: MP;
+  d: Discovery;
+  s: Spec;
+  t: Record<string, unknown>;
+  brands: { id: string; name: string }[];
+  vals: (brand: string, width?: Width) => Vals;
+  button: (brand: string, width?: Width) => Vals | undefined;
+}
+function ctxOf(p: MP, s: Spec): Ctx {
+  const m = p.mvp;
+  const d = m.discovery as Discovery;
+  const t = tokens(m, d);
+  const btnSpec = specById('button') as Spec;
+  const inSystem = systemSpecs(m, d).includes(btnSpec);
+  return {
+    p, d, s, t,
+    brands: brandCtxs(m, d),
+    vals: (brand, width = 'desktop') => specValues(t, s, { brand, layout: width, audience: 'hcp' }),
+    button: (brand, width = 'desktop') => (inSystem ? specValues(t, btnSpec, { brand, layout: width, audience: 'hcp' }) : undefined),
+  };
+}
+const draw = (c: Ctx, brand: string, o: DrawOpts = {}) => drawSpec(c.s, c.vals(brand, o.width), { ...o, button: c.button(brand, o.width) });
+
+// ---------------------------------------------------------------- the page
+export function specPage(p: MP, s: Spec, tab: DocPage): View {
+  const m = p.mvp;
+  const c = ctxOf(p, s);
+  const item = `c-${s.id}`;
+  const life = specLifecycle(m, c.d, s, c.t);
+  const found = coveredBy(m, c.d, s);
+  const pages = pagesStatus(m, s);
+  const tabs = `<div class="seg" role="tablist" aria-label="Documentation pages">${DOC_PAGES.map((x) => {
+    const w = pages.find((y) => y.id === x.id)?.written;
+    return `<button type="button" role="tab" data-action="doc-tab" data-arg="${x.id}" aria-selected="${x.id === tab}" aria-pressed="${x.id === tab}">${esc(x.label)}${x.id === 'style' ? '' : w ? ` <span class="ok">${icon('check', 12)}</span>` : ''}</button>`;
+  }).join('')}</div>`;
+  const body = tab === 'usage' ? usage(c) : tab === 'style' ? style(c) : tab === 'handoff' ? handoff(c) : tab === 'accessibility' ? accessibility(c) : evidence(c);
+  const reader = DOC_PAGES.find((x) => x.id === tab)?.reader ?? '';
+  return {
+    main: `<div>${btn('ghost', '← All components', { 'data-route': 'components', style: 'padding:0' })}</div>
+    ${fItem(p, item)}
+    <div class="hrow" style="align-items:flex-start"><div style="display:grid;gap:4px"><h2 class="t">${esc(s.name)}</h2><p class="lead" style="margin:0">${esc(s.purpose)}</p><span class="faint">${esc(s.group)} · permanent ID ${code(s.uid)}${found.length ? ` · replaces ${esc(found.map((x) => x.name).join(', '))}` : ''}</span></div><span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${s.layer === 'pharma' ? badge('info', 'Pharma layer') : badge('neutral', 'Core')}${lifeBadge(life)}</span></div>
+    <div class="hrow" style="flex-wrap:wrap;gap:8px">${tabs}<span class="faint">For ${esc(reader)}</span></div>
+    ${body}`,
+    panel: panel(c, life),
+  };
+}
+
+// ---------------------------------------------------------------- Usage
+function usage(c: Ctx): string {
+  const { s, p } = c;
+  const dd = p.mvp.docs?.[s.id] ?? {};
+  const b0 = c.brands[0]?.id ?? '';
+  const first = s.choices[0];
+  const examples =
+    s.id === 'hero'
+      ? ['light', 'dark'].flatMap((surface) => ['split', 'stacked'].map((layout) => frame(draw(c, b0, { choice: { layout, surface } }), 1440, 0.5, `${layout === 'split' ? 'Split' : 'Stacked'} · ${surface === 'light' ? 'Light' : 'Dark'} surface`))).join('')
+      : (first?.options ?? []).map((o) => `<figure style="margin:0;display:grid;gap:6px">${s.id === 'isi' ? frame(draw(c, b0, { choice: { [first?.id ?? '']: o.id }, state: o.id === 'pinned' ? 'default' : 'default' }), 1440, 0.5) : draw(c, b0, { choice: { [first?.id ?? '']: o.id } })}<figcaption><b style="font-weight:500">${esc(o.label)}</b> <span class="faint">${esc(o.use)}</span></figcaption></figure>`).join('');
+  return `${card(title('Live examples'), `<div style="display:grid;gap:14px">${examples}</div>`, `Drawn from its tokens in the ${esc(c.brands[0]?.name ?? '')} theme. Content is placeholder.`)}
+    ${tableCard(title('Choices'), ['Choice', 'Options', 'Default'], s.choices.map((ch) => [`<b style="font-weight:500">${esc(ch.label)}</b>`, ch.options.map((o) => `<b style="font-weight:500">${esc(o.label)}</b> <span class="faint">${esc(o.use)}</span>`).join('<br>'), esc(ch.options.find((o) => o.id === ch.default)?.label ?? ch.default)]), 'Brand, light or dark, and screen size are token modes, not variants. A new variant only for a different structure or purpose.')}
+    ${tableCard(title('Flexibility'), ['Level', 'What people can do', 'Here'], s.flex.map((f) => [badge(f.level === 'locked' ? 'neutral' : f.level === 'extend' ? 'warn' : 'info', FLEX_LABEL[f.level]), `<span class="faint">${esc(FLEX_HELP[f.level])}</span>`, esc(f.what)]), esc(s.freedom))}
+    ${s.slots.length ? tableCard(title('Slots'), ['Slot', 'Approved content', 'At most'], s.slots.map((x) => [`<b style="font-weight:500">${esc(x.label)}</b><br><span class="faint">${esc(x.note)}</span>`, x.approved.map(esc).join('<br>'), String(x.max)])) : ''}
+    ${card(title('Limits'), `<ul style="margin:0;padding-left:18px;display:grid;gap:4px">${s.limits.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`)}
+    ${card(`<div class="hrow">${title('Written by the design team')}${written('The app never writes this part')}</div>`,
+      `<div class="g2">${docText(s, 'when', 'When to use it', dd.when, 'One reason per line')}${docText(s, 'whenNot', 'When not to use it', dd.whenNot, 'One reason per line, with what to use instead')}${docText(s, 'dos', 'Do', dd.dos, 'One per line')}${docText(s, 'donts', 'Don’t', dd.donts, 'One per line')}</div>
+      <div class="btns">${btn('sec', 'Save usage', { 'data-action': 'doc-save', 'data-arg': `${s.id}|usage` }, 'check')}</div>`)}`;
+}
+
+// ---------------------------------------------------------------- Style
+function style(c: Ctx): string {
+  const { s, t, brands } = c;
+  const b0 = brands[0]?.id ?? '';
+  const isBtn = s.id === 'button';
+  const perBrand = brands
+    .map((b) => {
+      const widths = isBtn
+        ? WIDTHS.map((w) => {
+            const v = c.vals(b.id, w.id);
+            return `<figure style="margin:0;display:grid;gap:6px"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${['primary', 'secondary', 'tertiary', 'danger'].map((em) => drawSpec(s, v, { choice: { emphasis: em }, width: w.id })).join('')}</div><figcaption class="faint">${esc(w.label)} · ${esc(v['height.md'] ?? '')} tall</figcaption></figure>`;
+          }).join('')
+        : WIDTHS.map((w) => frame(draw(c, b.id, { width: w.id, choice: s.id === 'isi' ? { placement: 'inline' } : {} }), w.frame, w.id === 'desktop' ? 0.5 : w.id === 'tablet' ? 0.5 : 0.75, `${w.label} · ${w.frame} wide`)).join('');
+      return `<div style="display:grid;gap:8px"><b style="font-weight:500">${esc(b.name)}</b><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start">${widths}</div></div>`;
+    })
+    .join('<hr style="border:0;border-top:1px solid var(--line);margin:4px 0">');
+  const stateRows = s.states.map((st) => {
+    const pic = !st.applies
+      ? `<span class="faint">Doesn’t apply</span>`
+      : isBtn
+        ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${['primary', 'secondary', 'tertiary', 'danger'].map((em) => draw(c, b0, { choice: { emphasis: em }, state: st.id, content: { label: BUTTON_LABEL[em] ?? '' } })).join('')}</div>`
+        : s.id === 'isi'
+          ? frame(draw(c, b0, { choice: { placement: st.id === 'default' ? 'inline' : 'pinned' }, state: st.id }), 1440, 0.4)
+          : frame(draw(c, b0, {}), 1440, 0.3);
+    return [`<b style="font-weight:500">${esc(STATE_LABEL[st.id])}</b>`, pic, `<span class="${st.applies ? '' : 'faint'}">${esc(st.change)}</span>${st.tokens.length ? `<br>${st.tokens.map(code).join(' ')}` : ''}`];
+  });
+  const v0 = c.vals(b0, 'desktop');
+  const vm = c.vals(b0, 'mobile');
+  const sizes = s.sizes.length
+    ? tableCard(title('Sizes'), ['Size', 'Drawn', 'Desktop', 'Mobile', 'Use'], s.sizes.map((z) => [`<b style="font-weight:500">${esc(z.label)}</b>`, draw(c, b0, { choice: { size: z.id } }), z.tokens.map((k) => `${code(k)} ${esc(v0[k] ?? '')}`).join('<br>'), z.tokens.map((k) => esc(vm[k] ?? '')).join('<br>'), esc(z.use)]))
+    : card(title('Sizes'), `<p class="muted" style="margin:0">One size: it adapts per screen width through its tokens (see above).</p>`);
+  const two = brands.slice(0, 2);
+  const tokRows = s.tokens.map((x) => {
+    const path = tokenPath(s, x.name);
+    const vals = two.map((b) => {
+      const v = c.vals(b.id)[x.name] ?? '';
+      return x.type === 'color' ? `<span style="display:inline-flex;gap:6px;align-items:center"><span class="sw" style="display:inline-block;width:14px;height:14px;border-radius:3px;background:${esc(v)};border:1px solid var(--line)"></span>${esc(v)}</span>` : esc(v.length > 40 ? `${v.slice(0, 40)}…` : v);
+    });
+    return [`${code(path)}<br><span class="faint">${esc(x.purpose)}</span>`, code(chainOf(t, path, { brand: b0 }).slice(1).join(' → ')), ...vals];
+  });
+  return `${card(title('In every brand and at three widths'), `<div style="display:grid;gap:14px">${perBrand}</div>`, `${brands.length} ${brands.length === 1 ? 'brand' : 'brands'}, each drawn from its own token values at desktop, tablet and mobile width.`)}
+    ${tableCard(title('States'), ['State', `In ${brands[0]?.name ?? ''}`, 'What changes'], stateRows, 'Every state the Stable checklist asks for: designed, or a reason it doesn’t apply.')}
+    ${sizes}
+    ${tableCard(title('Tokens'), ['Component token', 'Points at', ...two.map((b) => b.name)], tokRows, 'Numbers appear here only from the tokens: change a value and every page changes with it.')}`;
+}
+
+// ---------------------------------------------------------------- Handoff
+function handoff(c: Ctx): string {
+  const { s, p, t } = c;
+  const m = p.mvp;
+  const dd = m.docs?.[s.id] ?? {};
+  const approval = m.approvals?.[`c-${s.id}`];
+  const log = [...(dd.changelog ?? []), ...(approval ? [{ at: approval.at, what: `Approved by ${approval.by}` }] : [])].sort((a, b) => b.at.localeCompare(a.at));
+  const rec = JSON.stringify(handoffRecord(s, t), null, 2);
+  return `${tableCard(title('Properties'), ['Property', 'Values', 'Default'], s.choices.map((ch) => [code(ch.id), ch.options.map((o) => code(o.id)).join(' '), code(ch.default)]), 'Choices become props. Brand, audience and screen size are token modes, never props.')}
+    ${tableCard(title('Content fields'), ['Field', 'Type', 'Required', 'Max length', 'Note'], s.fields.map((f) => [code(f.id), esc(f.type), f.required === true ? 'Yes' : f.required ? esc(f.required) : 'No', f.max ? String(f.max) : s.mlr && f.type === 'rich text' ? 'None: never shortened' : '—', `<span class="faint">${esc(f.note)}</span>`]))}
+    ${s.slots.length ? tableCard(title('Slots'), ['Slot', 'Allowed', 'At most'], s.slots.map((x) => [code(x.id), x.approved.map(esc).join('<br>'), String(x.max)])) : ''}
+    ${card(title('Behavior'), `<ul style="margin:0;padding-left:18px;display:grid;gap:4px">${s.behavior.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><p class="faint" style="margin:0">Keyboard: see the Accessibility page.</p>`)}
+    ${tableCard(title('Ready for code'), ['Recorded', 'Here', 'Drupal', 'AEM'], platformMap(s).map((r) => [`<b style="font-weight:500">${esc(r.recorded)}</b>`, esc(r.value), esc(r.drupal), esc(r.aem)]), 'No production code in the MVP. A developer from each platform confirms this mapping before phase 7.')}
+    ${tableCard(title('Token names'), ['CSS name', 'Value'], s.tokens.map((x) => [code(cssNameOf(tokenPath(s, x.name).split('.'))), code(`var(${cssNameOf(x.role.split('.'))})`)]))}
+    <div class="card"><details><summary style="cursor:pointer"><b>The component record (JSON)</b> <span class="faint">what a Drupal or AEM component is built from</span></summary><pre style="margin:10px 0 0;max-height:360px;overflow:auto;font-size:12px;line-height:16px;background:var(--subtle);padding:10px;border-radius:6px">${esc(rec)}</pre></details></div>
+    ${card(title('Changelog'), log.length ? `<div style="display:grid;gap:4px">${log.slice(0, 12).map((x) => `<span style="font-size:13px"><span class="faint">${esc(x.at.slice(0, 10))}</span> ${esc(x.what)}</span>`).join('')}</div>` : '<span class="faint">No changes recorded yet.</span>')}
+    ${card(`<div class="hrow">${title('Notes for developers')}${written('Written by the design team')}</div>`, `${docText(s, 'devNotes', 'Notes', dd.devNotes, 'What a developer should know that the record above doesn’t say')}<div class="btns">${btn('sec', 'Save notes', { 'data-action': 'doc-save', 'data-arg': `${s.id}|handoff` }, 'check')}</div>`)}`;
+}
+
+// ---------------------------------------------------------------- Accessibility
+function accessibility(c: Ctx): string {
+  const { s, p, d, t } = c;
+  const m = p.mvp;
+  const dd = m.docs?.[s.id] ?? {};
+  const e = specEvidence(m, d, s, t);
+  const st = e.standard.std;
+  const proof = specProof(m, d, s, t);
+  const checkRow = (x: (typeof proof)[number]['checks'][number]) => `<tr><td>${x.pass ? `<span class="ok">${icon('check', 14)}</span>` : `<span class="bad">${icon('alert', 14)}</span>`} ${esc(x.label)}</td><td class="faint">${esc(x.sc)}</td><td style="white-space:nowrap">${x.unit === ':1' ? `${x.value.toFixed(2)}:1` : `${x.value}px`} <span class="faint">need ${x.unit === ':1' ? `${x.need}:1` : `${x.need}px`}</span></td></tr>`;
+  const run = m.checks?.stress?.[s.id] as StressRun | undefined;
+  const row = checklist(m, d, s, t).find((r) => r.id === 'content') as ChecklistRow;
+  const cases = stressCases(s.id);
+  const b0 = c.brands[0]?.id ?? '';
+  const visible = cases.map((k) => `<figure style="margin:0;display:grid;gap:4px;align-content:start"><div style="width:322px;max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:6px"><div style="width:320px">${draw(c, b0, k.opts)}</div></div><figcaption class="faint">${esc(k.label)}${run?.failures.some((f) => f.endsWith(k.label)) ? ` ${badge('bad', 'Breaks')}` : ''}</figcaption></figure>`).join('');
+  // Measured in every brand: drawn off screen, 320px wide.
+  const measured = c.brands.flatMap((b) => cases.map((k) => `<div data-stress="${esc(`${s.id}|${b.name} · ${k.label}`)}" style="width:320px">${draw(c, b.id, k.opts)}</div>`)).join('');
+  return `${card(title('Standard'), `<span class="muted" style="font-size:13px">WCAG 2.2: ${st.wcag.map((x) => `${esc(x.sc)} ${esc(x.name)}`).join(' · ')}</span><span class="muted" style="font-size:13px">ARIA pattern: ${st.aria ? `<a href="${esc(st.aria.url)}" target="_blank" rel="noopener">${esc(st.aria.name)}</a>` : 'none applies: native HTML semantics'}</span>`)}
+    ${card(title('Contrast and target size'), proof.map((x) => `<details ${x.checks.some((y) => !y.pass) ? 'open' : ''}><summary class="muted" style="cursor:pointer;font-size:13px">${esc(x.theme)} · ${x.checks.filter((y) => y.pass).length} of ${x.checks.length} passed</summary><table><tbody>${x.checks.map(checkRow).join('')}</tbody></table></details>`).join(''), 'Measured on the token values, in every brand. Disabled controls are exempt from contrast minimums (WCAG 1.4.3).')}
+    ${tableCard(title('Keyboard'), ['Keys', 'What happens'], s.keyboard.map((k) => [`<kbd>${esc(k.keys)}</kbd>`, esc(k.does)]), st.aria ? `From the ${esc(st.aria.name)} pattern.` : 'No ARIA pattern applies.')}
+    ${card(`<div class="hrow">${title('Long content, missing content and enlarged text')}${mark(row.ok)}</div>`, `<div style="display:flex;gap:12px;flex-wrap:wrap">${visible}</div><div aria-hidden="true" style="position:absolute;left:-99999px;top:0">${measured}</div>`, `${esc(row.detail)}. Drawn 320px wide in every brand, measured in this browser: content at every field’s maximum, optional content left out, and text at 200%.`)}
+    ${card(title('Not run'), `<span class="faint">${esc(NOT_RUN.filter((x) => !/Long labels/.test(x)).join(' · '))}.</span>`)}
+    ${card(`<div class="hrow">${title('Visual check')}${mark(dd.visual ? true : null)}</div>`, dd.visual ? `<span style="font-size:13px">Checked in every brand and width by <b>${esc(dd.visual.by)}</b>, ${esc(dd.visual.at.slice(0, 10))}.</span>` : `<div style="display:flex;gap:8px;flex-wrap:wrap"><input type="text" id="doc-visual-${s.id}" placeholder="Your name" aria-label="Who did the visual check" style="${input}">${btn('sec', 'I checked every brand and width', { 'data-action': 'doc-sign', 'data-arg': `${s.id}|visual` }, 'check')}</div>`, 'A person looks at the Style page drawings. The app never marks this as passed on its own.')}
+    ${card(`<div class="hrow">${title('Screen reader notes')}${written('Written by the design team')}</div>`, `${docText(s, 'srNotes', 'Notes', dd.srNotes, 'What a screen reader should announce, and in what order')}<div class="btns">${btn('sec', 'Save notes', { 'data-action': 'doc-save', 'data-arg': `${s.id}|accessibility` }, 'check')}</div>`)}`;
+}
+
+// ---------------------------------------------------------------- Evidence
+function evidence(c: Ctx): string {
+  const { s, p, d, t } = c;
+  const m = p.mvp;
+  const dd = m.docs?.[s.id] ?? {};
+  const e = specEvidence(m, d, s, t);
+  const found = coveredBy(m, d, s);
+  const needNote = !e.need.pages && !e.need.page && dd.request ? `Requested by ${dd.request.by}: ${dd.request.why}` : undefined;
+  const request = !found.length || dd.request
+    ? card(title('Requested by a reviewer'), dd.request ? `<span style="font-size:13px">${esc(dd.request.by)}: ${esc(dd.request.why)}</span>` : `<div style="display:grid;gap:8px"><input type="text" id="doc-req-by-${s.id}" placeholder="Reviewer’s name" aria-label="Who requested it" style="${input}"><input type="text" id="doc-req-why-${s.id}" placeholder="What the client needs it for" aria-label="Why it is needed" style="${input}"><div>${btn('sec', 'Record the request', { 'data-action': 'doc-request', 'data-arg': s.id }, 'check')}</div></div>`, 'The capture didn’t find it on the client’s sites. A named reviewer’s request counts as Need; “most systems have one” doesn’t.')
+    : '';
+  const origins = new Map<string, Origin>();
+  for (const x of s.tokens) {
+    const role = (t as Record<string, unknown>) && x.role;
+    let g: unknown = t;
+    for (const k of role.split('.')) g = g && typeof g === 'object' ? (g as Record<string, unknown>)[k] : undefined;
+    const o = (g as { $extensions?: Record<string, { origin?: Origin }> } | undefined)?.$extensions?.[EXT]?.origin;
+    if (o) origins.set(role, o);
+  }
+  const by = (o: Origin) => [...origins.entries()].filter(([, x]) => x === o).map(([r]) => r);
+  return `${request}${evidenceCard(p, { id: s.id, layer: s.layer }, e, specLifecycle(m, d, s, t), needNote)}
+    ${found.length ? tableCard(title('What it replaces'), ['Found on the sites', 'Becomes', 'Variants', 'Pages'], found.map((f) => {
+      const o = optionFor(s, f.role);
+      return [`<b style="font-weight:500">${esc(f.name)}</b>`, o ? `${esc(o.choice.label)}: ${esc(o.option.label)}` : esc(s.name), String(f.variants.length), String(f.pages)];
+    }), `${n(e.need.pages, 'page')} on ${esc(e.need.sites.map(hostOf).join(', ') || 'no site')}.`) : ''}
+    ${card(title('Origin of its values'), (['found', 'inferred', 'default'] as Origin[]).filter((o) => by(o).length).map((o) => `<div style="display:grid;gap:4px"><span>${badge(o === 'found' ? 'ok' : o === 'inferred' ? 'info' : 'neutral', ORIGIN_LABEL[o])} <span class="faint">${by(o).length} role tokens</span></span><span class="faint">${by(o).map((r) => esc(r.replace(/^role\./, ''))).join(' · ')}</span></div>`).join(''), 'Every component token points at a role token; this is where those values came from.')}
+    ${card(`<div class="hrow">${title('Why this design was chosen')}${written('Written by the design team')}</div>`, `${docText(s, 'why', 'Reasoning', dd.why, 'What the evidence showed, and the trade-offs you made')}<div class="btns">${btn('sec', 'Save', { 'data-action': 'doc-save', 'data-arg': `${s.id}|evidence` }, 'check')}</div>`)}`;
+}
+
+// ---------------------------------------------------------------- the panel: the Stable checklist and sign-offs
+function panel(c: Ctx, life: ReturnType<typeof specLifecycle>): string {
+  const { s, p, d, t } = c;
+  const m = p.mvp;
+  const dd = m.docs?.[s.id] ?? {};
+  const item = `c-${s.id}`;
+  const rows = checklist(m, d, s, t);
+  const done = rows.filter((r) => r.ok === true).length;
+  const approval = m.approvals?.[item];
+  const mlrPeople = m.reviewers.filter((r) => /mlr|medical|legal|regulat/i.test(r.role)).map((r) => r.name);
+  return `${title('Stable checklist')}<span class="faint">${done} of ${rows.length} done · ${life === 'stable' ? 'Stable' : 'not Stable yet'}</span>
+    <div style="display:grid;gap:10px">${rows.map((r) => `<div style="display:grid;grid-template-columns:18px 1fr;gap:6px;align-items:start">${mark(r.ok)}<span style="display:grid;gap:2px"><span style="font-size:13px;font-weight:500">${esc(r.label)}</span><span class="faint">${esc(r.detail)}</span></span></div>`).join('')}</div>
+    ${title('Built by')}${dd.builtBy ? `<span style="font-size:13px">${esc(dd.builtBy)}</span>` : `<span class="faint">Recorded so that someone else approves it.</span><div style="display:flex;gap:6px"><input type="text" id="doc-builtBy-${s.id}" placeholder="Designer’s name" aria-label="Who built it" style="${input};flex:1">${btn('sec', 'Save', { 'data-action': 'doc-built', 'data-arg': s.id })}</div>`}
+    ${s.mlr ? `${title('MLR sign-off')}${dd.mlr ? `<span style="font-size:13px">${esc(dd.mlr.by)}, ${esc(dd.mlr.at.slice(0, 10))}</span>` : `<span class="faint">The client’s medical, legal and regulatory reviewer.</span><div style="display:flex;gap:6px"><input type="text" list="mlr-people" id="doc-mlr-${s.id}" placeholder="MLR reviewer’s name" aria-label="MLR reviewer" style="${input};flex:1">${btn('sec', 'Sign', { 'data-action': 'doc-sign', 'data-arg': `${s.id}|mlr` })}</div><datalist id="mlr-people">${mlrPeople.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`}` : ''}
+    ${title('Review')}<span>${statusBadge(statusOf(m, item))}</span>${approval ? `<span class="faint">Approved by ${esc(approval.by)}, ${esc(approval.at.slice(0, 10))}</span>` : ''}
+    <div class="grow"></div>
+    <div class="btns">${statusOf(m, item) === 'draft' ? btn('pri', 'Mark ready', { 'data-action': 'send', 'data-arg': item }) : ''}${btn('sec', 'All components', { 'data-route': 'components' })}</div>`;
+}
+
+// ---------------------------------------------------------------- on the Components page
+/** The three proof components, and the phase 3 gate with the two reviews by people who didn't build them. */
+export function proofSection(p: MP): string {
+  const m = p.mvp;
+  const d = m.discovery as Discovery;
+  const t = tokens(m, d);
+  const inSystem = systemSpecs(m, d);
+  const tiles = SPECS.map((s) => {
+    const on = inSystem.includes(s);
+    const rows = on ? checklist(m, d, s, t) : [];
+    const life = on ? specLifecycle(m, d, s, t) : null;
+    const found = coveredBy(m, d, s);
+    return `<button type="button" class="card" data-action="open-comp" data-arg="${s.id}" style="display:grid;gap:6px;text-align:left;cursor:pointer;font:inherit;color:inherit">
+      <span class="hrow"><b>${esc(s.name)}</b>${life ? lifeBadge(life) : badge('neutral', 'Not in this system')}</span>
+      <span class="faint">${esc(s.group)} · ${esc(s.uid)}</span>
+      <span class="muted" style="font-size:13px">${found.length ? `Replaces ${esc(found.map((f) => f.name).join(', '))}` : on ? 'Requested by a reviewer' : 'Not found on the sites: open it to record a request'}</span>
+      ${on ? `<span class="faint">Stable checklist: ${rows.filter((r) => r.ok === true).length} of ${rows.length} · ${pagesStatus(m, s).filter((x) => x.written).length} of 5 pages written</span>` : ''}</button>`;
+  }).join('');
+  const gate = phase3Gate(m, d);
+  const pr = m.proofReviews ?? {};
+  const built = builders(m);
+  const designer = pr.designer
+    ? ''
+    : `<div style="display:grid;gap:6px"><b style="font-size:13px">Outside designer</b><div style="display:flex;gap:6px;flex-wrap:wrap"><input type="text" id="p3-des-by" placeholder="Name" aria-label="Designer’s name" style="${input}"><input type="text" id="p3-des-page" placeholder="Page they built, like the dosing page" aria-label="Page built" style="${input};flex:1"></div><label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="p3-des-ok"> Built it from the docs without asking questions</label><input type="text" id="p3-des-notes" placeholder="Where they got stuck, if anywhere" aria-label="Notes" style="${input}"><div>${btn('sec', 'Record', { 'data-action': 'p3-designer' }, 'check')}</div></div>`;
+  const developer = pr.developer
+    ? ''
+    : `<div style="display:grid;gap:6px"><b style="font-size:13px">Developer</b><input type="text" id="p3-dev-by" placeholder="Name" aria-label="Developer’s name" style="${input}"><textarea id="p3-dev-gaps" placeholder="Gaps in the Handoff pages, one per line. Leave empty if there are none." aria-label="Gaps found" style="${area}"></textarea><div>${btn('sec', 'Record', { 'data-action': 'p3-developer' }, 'check')}</div></div>`;
+  const done = gate.every((r) => r.ok === true);
+  return `<div class="card" style="display:grid;gap:12px"><div class="hrow">${title('Proof components')}${done ? badge('ok', 'Gate passed') : badge('neutral', `${gate.filter((r) => r.ok === true).length} of ${gate.length}`)}</div>
+    <p class="faint" style="margin:0">A simple control, a flexible layout and a regulated component. Each has one record that its previews, tokens and five documentation pages are drawn from.</p>
+    <div class="g3">${tiles}</div>
+    <div style="display:grid;gap:8px">${gate.map((r) => `<div style="display:grid;grid-template-columns:18px 1fr;gap:6px">${mark(r.ok)}<span><span style="font-size:13px;font-weight:500">${esc(r.label)}</span><br><span class="faint">${esc(r.detail)}</span></span></div>`).join('')}</div>
+    ${designer || developer ? `<div class="g2">${designer}${developer}</div><p class="faint" style="margin:0">Neither may have built the components${built.length ? ` (built by ${esc(built.join(', '))})` : ''}.</p>` : ''}</div>`;
+}
+/** Found components a proof component replaces are listed under it, not on their own. */
+export const listedOnTheirOwn = <C extends { kind: string; splitFrom?: string }>(cs: C[]) => cs.filter((c) => !SPECS.some((s) => s.kinds.includes(c.kind as Spec['kinds'][number]) && !c.splitFrom));
+export { lines, tick };

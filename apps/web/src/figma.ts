@@ -26,7 +26,7 @@
  */
 
 import { tokenBinder } from './figmaTokenBinding.ts';
-import { BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, IMAGE_RATIOS, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, RESPONSIVE, containerWidth, cubicBezier, gridStyle, ratioCss, ratioLabel, RAMP_STEPS, SPACE_ROLES, boxShadow, colorPlan, components, coreTheme, elevationStyle, layoutsOf, motionPlan, ramp, spaceStepFor, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState, type ShadowLayer } from './mvp.ts';
+import { itemOf, BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, IMAGE_RATIOS, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, RESPONSIVE, containerWidth, cubicBezier, gridStyle, ratioCss, ratioLabel, RAMP_STEPS, SPACE_ROLES, boxShadow, colorPlan, components, coreTheme, elevationStyle, layoutsOf, motionPlan, ramp, spaceStepFor, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState, type ShadowLayer } from './mvp.ts';
 import { BUTTON_VARIANT, STATUS_LABEL, componentTree, fingerprint, type FrameSpec, type FrameVars, type NodeSpec, type SetProperty, type TreeSet, type TreeVariantList, type VarRef } from './figmaComponents.ts';
 import { ICON_NAMES, buttonFamily, contrast, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
 import { FAMILY_SET_KIND, KIND_FAMILY_SET, componentFamilies } from './figmaFamilies.ts';
@@ -332,7 +332,7 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   ops.push({ op: 'ensurePage', name: PAGES.button });
   // The family's review status leads each description, as on every other component: the least advanced one wins.
   const order = ['rejected', 'draft', 'review', 'approved'] as const;
-  const familyStatus = comps.filter((c) => c.kind === 'button').map((c) => statusOf(m, `c-${c.id}`)).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] ?? 'draft';
+  const familyStatus = comps.filter((c) => c.kind === 'button').map((c) => statusOf(m, itemOf(c))).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] ?? 'draft';
   // Component padding, gaps, borders, icon sizes and overlay shadows bound to the foundation tokens (figmaTokenBinding.ts).
   const binder = tokenBinder({
     space: spaceSteps(),
@@ -358,7 +358,7 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
     buttonGroup: recipe.sets.some((x) => x.name === 'Button Group'),
   });
   for (const v of families.variables) ops.push({ op: 'ensureVariable', ...v, valuesByMode: v.valuesByMode as Record<string, Val> });
-  const kindStatus = (kind: string | undefined) => comps.filter((c) => c.kind === kind).map((c) => statusOf(m, `c-${c.id}`)).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] ?? 'draft';
+  const kindStatus = (kind: string | undefined) => comps.filter((c) => c.kind === kind).map((c) => statusOf(m, itemOf(c))).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] ?? 'draft';
   // ---- navigation and the footer: header, section navigation, right rail and footer pages (figmaNavigation.ts)
   const primaryType = buttonValues.includes('Primary') ? 'Primary' : (buttonValues[0] ?? null);
   const nav = navigationFamilies({
@@ -418,12 +418,12 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   const radius = (name: string, value: number) => ({ collection: COLL.shape, name, value });
   const ctx = { ref, control: radius('radius/control', baseRadius), card: radius('radius/card', 8), safety: radius('radius/safety', 0), pages: { core: PAGES.components, pharma: PAGES.pharma } };
   const compIndex: FigmaPayload['components'] = [];
-  const trees = comps.map((c) => { const t = componentTree(c, statusOf(m, `c-${c.id}`), ctx); return { c, tree: t ? binder.set(t) : t }; });
+  const trees = comps.map((c) => { const t = componentTree(c, statusOf(m, itemOf(c)), ctx); return { c, tree: t ? binder.set(t) : t }; });
   if (trees.some((x) => x.tree?.page === PAGES.pharma)) ops.push({ op: 'ensurePage', name: PAGES.pharma });
   for (const { c, tree } of trees) {
     if (!tree) {
-      const setName = c.kind === 'button' ? 'Button' : c.kind === 'navigation' ? (NAV_ROLE_SET[c.role] ?? 'Global Navigation') : (contentSetFor(c.kind, c.role) ?? patternSetFor(c.kind) ?? KIND_FAMILY_SET[c.kind] ?? c.name);
-      compIndex.push({ id: c.id, set: setName, fp: fingerprint([c.kind === 'button' ? buttonOp : familyOps.get(setName), statusOf(m, `c-${c.id}`)]) });
+      const setName = c.kind === 'button' ? 'Button' : c.kind === 'hero' ? 'Hero' : c.kind === 'navigation' ? (NAV_ROLE_SET[c.role] ?? 'Global Navigation') : (contentSetFor(c.kind, c.role) ?? patternSetFor(c.kind) ?? KIND_FAMILY_SET[c.kind] ?? c.name);
+      compIndex.push({ id: c.id, set: setName, fp: fingerprint([c.kind === 'button' ? buttonOp : familyOps.get(setName), statusOf(m, itemOf(c))]) });
       continue;
     }
     ops.push({ op: 'ensureComponentTree', ...tree });

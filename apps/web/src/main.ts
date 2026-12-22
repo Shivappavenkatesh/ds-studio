@@ -9,6 +9,8 @@ import * as U from './upliftScreens.ts';
 import { SAMPLE_SCAN, UP_STEPS, canOpen as upCanOpen, planCounts, progress, stepDone as upStepDone, upliftResume } from './uplift.ts';
 import { emailSite, normHex, parseImport } from './discovery.ts';
 import { FOUNDATIONS, applyFix, foundationCheck } from './foundations.ts';
+import { approvalBlock, builders, recordDocs, specFingerprint, type DocPage } from './componentDocs.ts';
+import { specById } from './specs.ts';
 import { acceptEdit, mergeIncoming, openEdits, rejectEdit, type Incoming } from './figmaEdits.ts';
 import { figmaLibrary } from './figma.ts';
 import {
@@ -189,7 +191,7 @@ function view(p: Project, route: Route): S.View {
     case 'motion': return S.motionPage(p);
     case 'icons': return S.iconsPage(p);
     case 'components': return S.componentsList(p);
-    case 'component': return S.componentDetail(p, ui.comp ?? '');
+    case 'component': return S.componentDetail(p, ui.comp ?? '', ui.docTab);
     case 'brands': return S.brands(p);
     case 'approve': return S.approve(p, ui);
     case 'pilot': return S.pilot(p);
@@ -217,6 +219,34 @@ function render(): void {
   root.innerHTML = `<div class="app">${sidebar(!p)}<div class="mainc">${topbar(p, route)}${mobilenav(p, route)}${p ? projectHeader(p, route) : ''}${body}</div></div>${ui.drawer && p ? (isUplift(p) ? U.activity(p) : S.activity(p)) : ''}`;
   save(state);
   if (p && isMvp(p) && route === 'layout') check320(p.mvp);
+  if (p && isMvp(p) && route === 'component' && ui.docTab === 'accessibility' && ui.comp && specById(ui.comp)) checkStress(p.mvp, ui.comp);
+}
+/**
+ * The Stable checklist's content check: each proof component drawn 320px wide in every brand with its longest content,
+ * its optional content left out, and its text at 200%, measured here. A drawing breaks when anything spills sideways,
+ * text is cut off, or an empty part still takes up room. The result counts only for the values it was measured on.
+ */
+function checkStress(m: MvpState, id: string): void {
+  requestAnimationFrame(() => {
+    const frames = [...document.querySelectorAll<HTMLElement>('[data-stress]')].filter((f) => f.dataset.stress?.startsWith(`${id}|`));
+    const s = specById(id);
+    if (!frames.length || !s || !m.discovery) return;
+    const scrolls = (x: HTMLElement) => ['auto', 'scroll'].includes(getComputedStyle(x).overflowX);
+    const broken = (f: HTMLElement) => {
+      const all = [f, ...f.querySelectorAll<HTMLElement>('*')];
+      const spills = all.some((x) => x.scrollWidth > x.clientWidth + 1 && !scrolls(x)) || all.some((x) => x.getBoundingClientRect().right > f.getBoundingClientRect().right + 1);
+      const cut = all.some((x) => !x.closest('[data-clip-ok]') && getComputedStyle(x).overflowY === 'hidden' && x.scrollHeight > x.clientHeight + 1);
+      const empty = [...f.querySelectorAll<HTMLElement>('[data-part]')].some((x) => !x.textContent?.trim() && x.dataset.part !== 'media' && x.getBoundingClientRect().height > 0);
+      return spills || cut || empty;
+    };
+    const failures = frames.filter(broken).map((f) => (f.dataset.stress ?? '').slice(id.length + 1));
+    const fp = specFingerprint(m, m.discovery, s);
+    const prev = m.checks?.stress?.[id] as { fp?: string; total: number; failures: string[]; at: string } | undefined;
+    const same = prev && prev.fp === fp && prev.total === frames.length && prev.failures.join('|') === failures.join('|');
+    if (same) return;
+    m.checks = { ...m.checks, stress: { ...m.checks?.stress, [id]: { at: new Date().toISOString(), total: frames.length, failures, fp } as { at: string; total: number; failures: string[] } } };
+    render();
+  });
 }
 /** Foundation review items among `ids` whose must-pass check fails: they can't be sent or approved. */
 function failingFoundations(m: MvpState, ids: string[]): string[] {
@@ -888,6 +918,7 @@ root.addEventListener('click', (e) => {
     }
     case 'open-comp':
       ui.comp = arg;
+      ui.docTab = 'usage';
       return go('component', p);
     case 'f-fix':
     case 'f-fix-input': {
@@ -923,10 +954,67 @@ root.addEventListener('click', (e) => {
         return;
       }
       if (v === 'ok' && failingFoundations(m, [id]).length) return toast(`${it?.name ?? id} fails its must-pass check: it can’t be approved until it passes`);
+      const block = v === 'ok' && m.discovery ? approvalBlock(m, m.discovery, id, it?.reviewer?.name ?? 'Reviewer') : null;
+      if (block) return toast(block);
       decide(m, id, v === 'ok', it?.reviewer?.name ?? 'Reviewer', text || undefined);
       log(m, `${it?.reviewer?.name ?? 'Reviewer'} ${v === 'ok' ? 'approved' : 'requested changes to'} ${it?.name ?? id}`);
       touched();
       if (v === 'ok' && items(m).every((i) => statusOf(m, i.id) === 'approved')) toast(`${p.client} reached M3 Defined`);
+      return render();
+    }
+    case 'doc-tab':
+      ui.docTab = arg as DocPage;
+      return render();
+    case 'doc-save': {
+      const [id, page] = arg.split('|') as [string, string];
+      const s = specById(id);
+      if (!s) return;
+      const val = (k: string) => (document.getElementById(`doc-${k}-${id}`) as HTMLTextAreaElement | null)?.value ?? '';
+      const fields: Record<string, string[]> = { usage: ['when', 'whenNot', 'dos', 'donts'], handoff: ['devNotes'], accessibility: ['srNotes'], evidence: ['why'] };
+      recordDocs(m, s.id, Object.fromEntries((fields[page] ?? []).map((k) => [k, val(k)])), `${page[0]?.toUpperCase()}${page.slice(1)} page edited`);
+      log(m, `${s.name}: ${page} page written`);
+      touched();
+      toast('Saved');
+      return render();
+    }
+    case 'doc-built': {
+      const s = specById(arg);
+      const by = (document.getElementById(`doc-builtBy-${arg}`) as HTMLInputElement | null)?.value.trim() ?? '';
+      if (!s || !by) return toast('Enter the designer’s name');
+      recordDocs(m, s.id, { builtBy: by }, `Built by ${by}`);
+      touched();
+      return render();
+    }
+    case 'doc-sign': {
+      const [id, what] = arg.split('|') as [string, 'visual' | 'mlr'];
+      const s = specById(id);
+      const by = (document.getElementById(`doc-${what}-${id}`) as HTMLInputElement | null)?.value.trim() ?? '';
+      if (!s || !by) return toast('Enter a name');
+      if (what === 'mlr' && by.toLowerCase() === (m.docs?.[id]?.builtBy ?? '').toLowerCase()) return toast(`${by} built it: the MLR reviewer must be someone else`);
+      recordDocs(m, s.id, { [what]: { by, at: new Date().toISOString() } }, what === 'mlr' ? `MLR sign-off by ${by}` : `Visual check by ${by}`);
+      log(m, `${s.name}: ${what === 'mlr' ? 'MLR sign-off' : 'visual check'} recorded by ${by}`);
+      touched();
+      return render();
+    }
+    case 'doc-request': {
+      const s = specById(arg);
+      const v = (k: string) => (document.getElementById(`doc-req-${k}-${arg}`) as HTMLInputElement | null)?.value.trim() ?? '';
+      if (!s || !v('by') || !v('why')) return toast('Enter who asked for it and why');
+      recordDocs(m, s.id, { request: { by: v('by'), why: v('why') } }, `Requested by ${v('by')}`);
+      touched();
+      return render();
+    }
+    case 'p3-designer':
+    case 'p3-developer': {
+      const dev = t.dataset.action === 'p3-developer';
+      const v = (k: string) => (document.getElementById(`p3-${k}`) as HTMLInputElement | null)?.value.trim() ?? '';
+      const by = v(dev ? 'dev-by' : 'des-by');
+      if (!by || (!dev && !v('des-page'))) return toast(dev ? 'Enter the developer’s name' : 'Enter the designer’s name and the page they built');
+      if (builders(m).some((x) => x.toLowerCase() === by.toLowerCase())) return toast(`${by} built one of the components: this needs someone who didn’t`);
+      const at = new Date().toISOString();
+      m.proofReviews = { ...m.proofReviews, ...(dev ? { developer: { by, at, gaps: (document.getElementById('p3-dev-gaps') as HTMLTextAreaElement | null)?.value ?? '' } } : { designer: { by, at, page: v('des-page'), ok: (document.getElementById('p3-des-ok') as HTMLInputElement | null)?.checked ?? false, notes: v('des-notes') } }) };
+      log(m, `${dev ? 'Developer handoff review' : 'Outside designer test'} recorded: ${by}`);
+      touched();
       return render();
     }
     case 'approve-all':

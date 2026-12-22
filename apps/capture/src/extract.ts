@@ -181,6 +181,21 @@ export function extractPage(): Extracted {
   }
 
   // Core components.
+  // Hero: the opening band of a page. A block named hero, masthead or jumbotron that holds a heading; otherwise the
+  // nearest wide, tall block near the top around the page's h1 that is a visual band (a fill, an image or a picture).
+  const heroBand = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    return r.width >= innerWidth * 0.6 && r.height >= 160 && r.height <= innerHeight * 1.2 && r.top + scrollY < 900;
+  };
+  const named = q('[class*="hero" i],[class*="masthead" i],[class*="jumbotron" i]').find((el) => el.querySelector('h1,h2') && heroBand(el) && !el.closest('header,footer,nav,dialog,[role="dialog"]'));
+  let hero: Element | undefined = named;
+  const h1 = q('h1')[0];
+  for (let el = h1?.parentElement; !hero && el && el !== document.body; el = el.parentElement) {
+    if (el.matches('main,header,footer,nav,dialog,[role="dialog"],[role="banner"]') || !heroBand(el)) break;
+    const s = getComputedStyle(el);
+    if (hex(s.backgroundColor) || s.backgroundImage !== 'none' || el.querySelector('img,picture,video')) hero = el;
+  }
+  if (hero) add(hero, 'hero', 'hero', { size: Math.round(parseFloat(getComputedStyle(hero.querySelector('h1,h2') ?? hero).fontSize)) });
   for (const el of q('header,[role="banner"]')) add(el, 'navigation', /hcp|portal/.test(cls(el)) ? 'portal-header' : 'header');
   for (const el of q('footer,[role="contentinfo"]')) add(el, 'navigation', 'footer');
   for (const el of q('button,[role="button"],input[type="submit"],input[type="button"],a[class*="btn" i],a[class*="button" i],a[class*="cta" i]')) {

@@ -12,7 +12,7 @@ import { NAV_SET_KIND, NAV_SET_ROLE, NAV_TOKEN_KIND } from './figmaNavigation.ts
 import { CONTENT_SET_KIND, CONTENT_SET_ROLE, CONTENT_TOKEN_KIND } from './figmaContent.ts';
 import { PATTERN_SET_KIND } from './figmaPatterns.ts';
 import { figmaLibrary } from './figma.ts';
-import { TYPE_STEPS, components, log, typeSlug, type FigmaEdit, type MvpState } from './mvp.ts';
+import { TYPE_STEPS, components, itemOf, log, typeSlug, type FigmaEdit, type MvpState } from './mvp.ts';
 
 /** One difference as the plugin reports it. */
 export interface Incoming {
@@ -54,7 +54,7 @@ export function classify(m: MvpState, d: Discovery, c: Incoming): Pick<FigmaEdit
       const cs = components(m, d);
       const kind = FAMILY_TOKEN_KIND[group] ?? NAV_TOKEN_KIND[group] ?? CONTENT_TOKEN_KIND[group] ?? group;
       const comp = kind === 'button' ? (cs.find((c) => c.kind === 'button' && BUTTON_VARIANT[c.role]?.toLowerCase() === type) ?? cs.find((c) => c.kind === 'button')) : cs.find((c) => c.kind === kind);
-      return { item: comp ? `c-${comp.id}` : 'f-color', locked: false, structure: false };
+      return { item: comp ? itemOf(comp) : 'f-color', locked: false, structure: false };
     }
     return { item: 'f-space', locked: false, structure: false };
   }
@@ -64,7 +64,7 @@ export function classify(m: MvpState, d: Discovery, c: Incoming): Pick<FigmaEdit
     return { item: 'f-type', locked: (name.endsWith('/Legal') && field !== 'font') || (name.startsWith('Email/') && field === 'font'), structure: false };
   }
   const comp = componentFor(m, d, c.set ?? '', c.variant ?? '');
-  return { item: comp ? `c-${comp.id}` : 'f-color', locked: !!comp && LOCKED_KINDS.has(comp.kind), structure: c.key.endsWith('|structure') };
+  return { item: comp ? itemOf(comp) : 'f-color', locked: !!comp && LOCKED_KINDS.has(comp.kind), structure: c.key.endsWith('|structure') };
 }
 
 function componentFor(m: MvpState, d: Discovery, set: string, variant: string) {
@@ -75,6 +75,7 @@ function componentFor(m: MvpState, d: Discovery, set: string, variant: string) {
   if (kind && role) return cs.find((c) => c.kind === kind && c.role === role) ?? cs.find((c) => c.kind === kind);
   if (kind === 'navigation') return cs.find((c) => c.kind === kind && c.role === (NAV_SET_ROLE[set] ?? 'header')) ?? cs.find((c) => c.kind === kind);
   if (kind) return cs.find((c) => c.kind === kind);
+  if (set === 'Hero') return cs.find((c) => c.kind === 'hero');
   if (set !== 'Button') return cs.find((c) => c.name === set);
   const v = /(?:Variant|Type)=([^,]+)/.exec(variant)?.[1];
   return cs.find((c) => c.kind === 'button' && BUTTON_VARIANT[c.role] === v) ?? cs.find((c) => c.kind === 'button');

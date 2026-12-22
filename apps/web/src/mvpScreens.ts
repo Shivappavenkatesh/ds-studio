@@ -14,9 +14,12 @@ import type { FigmaEdit, Origin } from './mvp.ts';
 import { tokens, countTokens, tokenChecks, tokenErrors } from './tokensExport.ts';
 import { preview } from './preview.ts';
 import { capturedCard } from './captured.ts';
+import { listedOnTheirOwn, proofSection, specPage } from './docScreens.ts';
+import { specById } from './specs.ts';
+import type { DocPage } from './componentDocs.ts';
 import { ACCEPT_TARGET, FOUNDATIONS, acceptance, foundationCheck, foundationOf, phase2Gate, type FoundationCheck, type FoundationId } from './foundations.ts';
 import { walk, type Token } from './tokensExport.ts';
-import { AUDIENCES, PATIENT_STACK, PATIENT_TYPE, SPACE_ROLES, audienceStep, spaceStepFor, typeSteps, BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, boxShadow, containerWidth, cubicBezier } from './mvp.ts';
+import { itemOf, AUDIENCES, PATIENT_STACK, PATIENT_TYPE, SPACE_ROLES, audienceStep, spaceStepFor, typeSteps, BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, boxShadow, containerWidth, cubicBezier } from './mvp.ts';
 export { preview };
 import { CLIENT_PAGES, LIFECYCLE_HELP, LIFECYCLE_LABEL, NOT_RUN, evidenceOf, lifecycle, looks, precedentSources, userTested, type Evidence, type Lifecycle, type Look } from './evidence.ts';
 import {
@@ -95,11 +98,13 @@ export interface MvpUI {
   importError: string | null;
   /** The capture-review group whose split editor is open. */
   splitting?: string | null;
+  /** The documentation page open on a proof component. */
+  docTab?: DocPage;
 }
 
-const title = (t: string) => `<h3 style="font:600 16px/24px Inter;margin:0">${esc(t)}</h3>`;
+export const title = (t: string) => `<h3 style="font:600 16px/24px Inter;margin:0">${esc(t)}</h3>`;
 const kv = (k: string, v: string) => `<div class="hrow"><span class="muted" style="font-size:13px">${esc(k)}</span><b style="font-weight:500;font-size:13px">${esc(v)}</b></div>`;
-const n = (x: number, one: string, many = `${one}s`) => `${x} ${x === 1 ? one : many}`;
+export const n = (x: number, one: string, many = `${one}s`) => `${x} ${x === 1 ? one : many}`;
 const stat = (label: string, value: string, tone = '') => `<div class="card stat"><span class="muted">${esc(label)}</span><div class="${tone}">${esc(value)}</div></div>`;
 const STATUS_TONE: Record<ItemStatus, Tone> = { draft: 'neutral', review: 'info', approved: 'ok', rejected: 'bad' };
 const STATUS_LABEL: Record<ItemStatus, string> = { draft: 'Draft', review: 'Under review', approved: 'Approved', rejected: 'Changes requested' };
@@ -634,7 +639,7 @@ export function figmaEditsCard(p: MP, which: (e: FigmaEdit) => boolean, scope = 
     ${reverts.length ? `<div class="note info" style="margin:0 18px 16px">${icon('refresh', 16)}<span>${n(reverts.length, 'reverted edit')} will go back to the system value on the next send.</span>${served() ? btn('sec', 'Send to Figma', { 'data-action': 'figma-send' }, 'share') : ''}</div>` : '<div style="height:8px"></div>'}</div>`;
 }
 
-const fItem = (p: MP, id: string) => {
+export const fItem = (p: MP, id: string) => {
   const s = statusOf(p.mvp, id);
   return s === 'draft' ? stageBanner('ready', 'Drafted from the discovery', 'Check it, then mark it ready. Stakeholders approve it at step 7, Approve.', btn('pri', 'Mark ready for approval', { 'data-action': 'send', 'data-arg': id })) : s === 'review' ? stageBanner('working', 'Waiting for approval', 'Stakeholders approve or request changes at step 7, Approve.', btn('sec', 'Go to Approve', { 'data-route': 'approve' }, 'arrow-right')) : s === 'approved' ? stageBanner('approved', 'Approved', 'Part of the approved system.') : stageBanner('blocked', 'Changes requested', p.mvp.comments.filter((c) => c.item === id).map((c) => `${c.who}: ${c.text}`).join(' ') || 'See the comment at the Approve step.', btn('sec', 'Revise and resend', { 'data-action': 'revise', 'data-arg': id }));
 };
@@ -839,18 +844,21 @@ export function componentsList(p: MP): View {
   const chans = (c: Component) => (componentChannels(m, c).includes('email') ? `${badge('neutral', 'Web')} ${badge('neutral', 'Email')}` : badge('neutral', 'Web'));
   const fig = m.figma ? figmaState(p) : null;
   const life = (c: Component) => lifeBadge(lifecycle(m, evidenceOf(m, d, c), c.id), userTested(m, c.id));
-  const row = (c: Component) => `<tr data-action="open-comp" data-arg="${esc(c.id)}" style="cursor:pointer"><td><b style="font-weight:500">${esc(c.name)}</b>${c.addedOn ? '<br><span class="faint" style="font-size:12px">Added in the capture review</span>' : ''}</td>${email ? `<td style="white-space:nowrap">${chans(c)}</td>` : ''}<td>${c.variants.length}</td><td>${c.pages}</td><td style="white-space:nowrap">${life(c)}</td><td>${statusBadge(statusOf(m, `c-${c.id}`))}</td>${fig ? `<td>${FIG_BADGE[fig.of(c.id)]}</td>` : ''}<td>${icon('chevron-right', 16)}</td></tr>`;
-  const table = (layer: 'core' | 'pharma', label: string, desc: string) => `<div class="card pad0"><div style="padding:16px 18px 0"><div class="hrow">${title(label)}${layer === 'pharma' ? badge('info', 'Pharma layer') : ''}</div><p class="faint" style="margin:4px 0 0">${desc}</p></div><div class="scroll"><table><thead><tr><th>Component</th>${email ? '<th>Channels</th>' : ''}<th>Replaces</th><th>Pages</th><th>Evidence</th><th>Review</th>${fig ? '<th>Figma</th>' : ''}<th></th></tr></thead><tbody>${cs.filter((c) => c.layer === layer).map(row).join('')}</tbody></table></div></div>`;
+  const row = (c: Component) => `<tr data-action="open-comp" data-arg="${esc(c.id)}" style="cursor:pointer"><td><b style="font-weight:500">${esc(c.name)}</b>${c.addedOn ? '<br><span class="faint" style="font-size:12px">Added in the capture review</span>' : ''}</td>${email ? `<td style="white-space:nowrap">${chans(c)}</td>` : ''}<td>${c.variants.length}</td><td>${c.pages}</td><td style="white-space:nowrap">${life(c)}</td><td>${statusBadge(statusOf(m, itemOf(c)))}</td>${fig ? `<td>${FIG_BADGE[fig.of(c.id)]}</td>` : ''}<td>${icon('chevron-right', 16)}</td></tr>`;
+  const table = (layer: 'core' | 'pharma', label: string, desc: string) => `<div class="card pad0"><div style="padding:16px 18px 0"><div class="hrow">${title(label)}${layer === 'pharma' ? badge('info', 'Pharma layer') : ''}</div><p class="faint" style="margin:4px 0 0">${desc}</p></div><div class="scroll"><table><thead><tr><th>Component</th>${email ? '<th>Channels</th>' : ''}<th>Replaces</th><th>Pages</th><th>Evidence</th><th>Review</th>${fig ? '<th>Figma</th>' : ''}<th></th></tr></thead><tbody>${listedOnTheirOwn(cs).filter((c) => c.layer === layer).map(row).join('')}</tbody></table></div></div>`;
   return {
     main: `<div><h2 class="t">Components</h2><p class="lead">${cs.length} components replace ${d.variants.length} variants. Open one to see what it replaces, its evidence and how it is built.</p></div>
     <div class="note info">${icon('sparkles', 16)}<span><b>Draft</b>: need recorded. <b>Candidate</b>: need, precedent and standard recorded. <b>Stable</b>: all four, with proof, and approved by its reviewer. <b>User-tested</b> is given only when real research is attached.</span></div>
     ${componentsFigma(p)}${figmaEditsCard(p, (e) => e.item.startsWith('c-'), 'c-')}
+    ${proofSection(p)}
     ${table('core', 'Core components', 'Shared by every brand. Brand themes change color, type and shape only.')}
     ${table('pharma', 'Pharma components', 'Regulated content: structure is locked across brands.')}`,
-    panel: sendPanel(p, cs.map((c) => `c-${c.id}`), 'Mark components ready', { route: 'brands', label: 'Brands' }),
+    panel: sendPanel(p, [...new Set(cs.map(itemOf))], 'Mark components ready', { route: 'brands', label: 'Brands' }),
   };
 }
-export function componentDetail(p: MP, id: string): View {
+export function componentDetail(p: MP, id: string, tab: DocPage = 'usage'): View {
+  const spec = specById(id);
+  if (spec) return specPage(p, spec, tab);
   const m = p.mvp;
   const d = m.discovery as Discovery;
   const c = components(m, d).find((x) => x.id === id);
@@ -878,15 +886,15 @@ export function componentDetail(p: MP, id: string): View {
   };
 }
 
-const tick = (ok: boolean) => (ok ? `<span class="ok">${icon('check', 16)}</span>` : `<span class="faint">${icon('alert', 16)}</span>`);
-const fieldStyle = 'height:32px;border:1px solid var(--line2);border-radius:6px;padding:0 8px;background:var(--surface)';
+export const tick = (ok: boolean) => (ok ? `<span class="ok">${icon('check', 16)}</span>` : `<span class="faint">${icon('alert', 16)}</span>`);
+export const fieldStyle = 'height:32px;border:1px solid var(--line2);border-radius:6px;padding:0 8px;background:var(--surface)';
 /** The four kinds of evidence. Need and proof come from the app; precedent, regulatory rules and research come from people. */
-function evidenceCard(p: MP, c: Component, e: Evidence): string {
+export function evidenceCard(p: MP, c: Pick<Component, 'id' | 'layer'>, e: Evidence, lifeOf?: Lifecycle, needNote?: string): string {
   const m = p.mvp;
-  const life = lifecycle(m, e, c.id);
+  const life = lifeOf ?? lifecycle(m, e, c.id);
   const inp = m.evidence?.[c.id] ?? {};
   const head = (ok: boolean, name: string, q: string) => `<div class="hrow" style="justify-content:flex-start;gap:8px">${tick(ok)}<b>${esc(name)}</b><span class="faint" style="font-size:12px">${esc(q)}</span></div>`;
-  const need = `${head(e.need.done, 'Need', 'Does this client need it?')}<span class="muted" style="font-size:13px;padding-left:24px">${e.need.page ? `Added by the team from ${esc(shortPath(e.need.page))}.` : `Found on ${n(e.need.pages, 'page')} across ${esc(e.need.sites.map(hostOf).join(', ') || 'no site')}.`}${e.need.sample ? ' ' + badge('warn', 'Sample data') : ''}</span>`;
+  const need = `${head(e.need.done, 'Need', 'Does this client need it?')}<span class="muted" style="font-size:13px;padding-left:24px">${needNote ? esc(needNote) : e.need.page ? `Added by the team from ${esc(shortPath(e.need.page))}.` : `Found on ${n(e.need.pages, 'page')} across ${esc(e.need.sites.map(hostOf).join(', ') || 'no site')}.`}${e.need.sample ? ' ' + badge('warn', 'Sample data') : ''}</span>`;
   const chips = precedentSources(c).map((x) => `<button type="button" class="chip" style="border:1px solid var(--line2)" data-action="ev-precedent" data-arg="${esc(c.id)}|${esc(x)}" aria-pressed="${e.precedent.sources.includes(x)}">${esc(x)}</button>`).join('');
   const prec = `${head(e.precedent.done, 'Precedent', c.layer === 'pharma' ? 'How is it solved elsewhere? One source is enough; the client’s approved pages count.' : 'How do mature systems solve it? Compare three.')}
     <div style="padding-left:24px;display:grid;gap:8px"><div class="chips">${chips}</div><input type="text" id="ev-note-${esc(c.id)}" value="${esc(inp.precedentNote ?? '')}" placeholder="What the comparison showed: anatomy, states, behavior" aria-label="Precedent note" style="${fieldStyle}"><span class="faint" style="font-size:12px">${e.precedent.sources.length} of ${e.precedent.needed} ${e.precedent.needed === 1 ? 'source' : 'sources'}${e.precedent.note ? '' : ' · add a note'}${c.layer === 'pharma' ? '' : ` · ${esc(CLIENT_PAGES)} don’t count for core components`}</span></div>`;
@@ -900,7 +908,7 @@ function evidenceCard(p: MP, c: Component, e: Evidence): string {
     <span class="faint" style="font-size:12px">Not run, so never shown as passed: ${esc(NOT_RUN.join(' · '))}.</span></div>`;
   const research = `<div class="hrow" style="justify-content:flex-start;gap:8px">${tick(userTested(m, c.id))}<b>User-tested</b><span class="faint" style="font-size:12px">An extra mark, only with real research attached</span></div><div style="padding-left:24px"><input type="url" id="ev-research-${esc(c.id)}" value="${esc(inp.research ?? '')}" placeholder="Link to the research report" aria-label="User research link" style="${fieldStyle};width:100%"></div>`;
   return `<div class="card" style="display:grid;gap:14px"><div class="hrow">${title('Evidence')}${lifeBadge(life, userTested(m, c.id))}</div>
-    <p class="faint" style="margin:0">${esc(LIFECYCLE_HELP[life])}.${life === 'candidate' && statusOf(m, `c-${c.id}`) === 'approved' ? ' Approved, but it reaches Stable only when every proof check passes.' : ''}</p>
+    <p class="faint" style="margin:0">${esc(LIFECYCLE_HELP[life])}.${!lifeOf && life === 'candidate' && statusOf(m, `c-${c.id}`) === 'approved' ? ' Approved, but it reaches Stable only when every proof check passes.' : ''}</p>
     ${need}${prec}${stdRow}${proof}${research}
     <div class="btns">${btn('sec', 'Save evidence', { 'data-action': 'ev-save', 'data-arg': c.id }, 'check')}</div></div>`;
 }

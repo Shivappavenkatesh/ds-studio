@@ -4,6 +4,7 @@
  * decisions, so a real capture and the sample clients run through the same logic. Pure, no DOM.
  */
 
+import { SPECS, specFor, type Spec } from './specs.ts';
 import { KIND_META, KINDS, PAGE_TYPES, SITE_TYPES, emailSite, hostOf, isEmailUrl, pagePath, sampleCapture, aggregate, siteLabel, type Discovery, type Kind, type Layer, type PageSum, type SampleSite, type SiteInput, type Variant } from './discovery.ts';
 
 export type Step = 'intake' | 'discover' | 'consolidate' | 'foundations' | 'components' | 'brands' | 'approve' | 'pilot' | 'deliver';
@@ -214,6 +215,42 @@ export interface Permission {
   hcpSites: string[];
 }
 /** What the team records for a component's evidence. Need and proof come from the app; these come from people. */
+/** A person's record: who did it and when. */
+export interface Signed {
+  by: string;
+  at: string;
+}
+/** What people write and sign on a proof component. The app fills in every fact; people write the judgment. */
+export interface SpecDocs {
+  /** Usage page: when to use it, when not to, do and don't (one per line). */
+  when?: string;
+  whenNot?: string;
+  dos?: string;
+  donts?: string;
+  /** Handoff page: notes for developers. */
+  devNotes?: string;
+  /** Accessibility page: screen reader notes. */
+  srNotes?: string;
+  /** Evidence page: why this design was chosen. */
+  why?: string;
+  /** Who built it: its approver must be someone else. */
+  builtBy?: string;
+  /** Need from a named reviewer's request, when the capture didn't find it. */
+  request?: { by: string; why: string };
+  /** The visual check in every brand and width: a person looks, the app never claims it. */
+  visual?: Signed;
+  /** Safety components: the client's medical, legal and regulatory reviewer. */
+  mlr?: Signed;
+  /** Dated changes to the record. */
+  changelog?: { at: string; what: string }[];
+}
+/** Phase 3 gate: people who didn't build the components try the docs. */
+export interface ProofReviews {
+  /** An outside designer built a page from the docs alone. */
+  designer?: Signed & { page: string; ok: boolean; notes: string };
+  /** A developer read the handoff pages: gaps, one per line; none means it holds everything. */
+  developer?: Signed & { gaps: string };
+}
 export interface EvidenceInput {
   /** Public systems (or, for pharma, the client's approved pages) compared for anatomy, states and behavior. */
   precedent?: string[];
@@ -228,6 +265,8 @@ export interface EvidenceInput {
 export interface BrowserChecks {
   /** Every component preview drawn in a 320px frame: which spilled over. */
   w320?: { at: string; total: number; failures: string[] };
+  /** Long labels, missing content and enlarged text, drawn and measured in the browser, by spec. */
+  stress?: Record<string, { at: string; total: number; failures: string[] }>;
 }
 export interface MvpState {
   industry: string;
@@ -268,6 +307,11 @@ export interface MvpState {
   permission?: Permission;
   /** Evidence the team recorded per component id: precedent, regulatory rules, user research. */
   evidence?: Record<string, EvidenceInput>;
+  /** Proof components: the person-written parts of their five pages, and their sign-offs. */
+  docs?: Record<string, SpecDocs>;
+  /** Who approved each review item, and when. */
+  approvals?: Record<string, Signed>;
+  proofReviews?: ProofReviews;
   delivered: boolean;
   log: { at: string; text: string }[];
 }
@@ -307,6 +351,7 @@ const ROLE_NAMES: Record<string, string> = {
   'button|outline': 'Secondary button',
   'button|text': 'Tertiary button',
   'button|danger': 'Danger button',
+  'hero|hero': 'Hero',
   'card|feature': 'Feature card',
   'card|content': 'Content card',
   'card|reference': 'Reference card',
@@ -483,6 +528,13 @@ export interface Component {
   splitFrom?: string;
 }
 /** The proposed components once the capture review (renames, exclusions, additions) and keep/merge decisions are applied. */
+/** The proof components in this system: a found component they replace, or a named reviewer's request. */
+export const systemSpecs = (m: MvpState, d: Discovery): Spec[] => {
+  const cs = components(m, d);
+  return SPECS.filter((s) => cs.some((c) => specFor(c) === s) || !!m.docs?.[s.id]?.request);
+};
+/** The review item a found component belongs to: its proof component's, if one replaces it. */
+export const itemOf = (c: Pick<Component, 'id' | 'kind' | 'splitFrom'>) => `c-${specFor(c)?.id ?? c.id}`;
 export function components(m: MvpState, d: Discovery): Component[] {
   const gs = groupsOf(m, d).filter((g) => !excluded(m, g.id));
   const merged = gs.filter((g) => g.decide && m.decisions[g.id] === 'merge' && !excluded(m, g.decide.into));
@@ -874,6 +926,7 @@ export function componentChannels(m: MvpState, c: Pick<Component, 'kind'>): Chan
 /** How each kind adapts per layout. Email is only listed for kinds that can be built in email. */
 export const RESPONSIVE: Record<Kind, Record<LayoutId, string>> = {
   button: { desktop: 'Hugs its label, 40px tall', tablet: 'Hugs its label, 40px tall', mobile: 'Full width in forms and stacked actions, 48px tall', email: 'Bulletproof table cell, 44px tall, square in Outlook' },
+  hero: { desktop: 'Text and media side by side, section padding top and bottom', tablet: 'Text and media side by side, narrower', mobile: 'Media above the text, full width; buttons stack full width', email: '' },
   card: { desktop: '3 across', tablet: '2 across', mobile: '1 across, full width', email: '2 across, stacking to 1 on phones' },
   input: { desktop: 'Fixed width in a 2-column form', tablet: 'Full column width', mobile: 'Full width, 16px text so iOS does not zoom', email: '' },
   dropdown: { desktop: 'Custom list', tablet: 'Custom list', mobile: 'Native picker', email: '' },
@@ -957,7 +1010,9 @@ export function items(m: MvpState): Item[] {
   if (!d || !m.consolidated) return [];
   return [
     ...FOUNDATION_ITEMS.map((f) => ({ id: f.id, area: 'foundations' as const, name: f.name, reviewer: reviewerFor(m, ['foundations']) })),
-    ...components(m, d).map((c) => ({ id: `c-${c.id}`, area: 'components' as const, name: c.name, layer: c.layer, reviewer: reviewerFor(m, c.layer === 'pharma' ? ['pharma', 'components'] : ['components']) })),
+    // A proof component is one review item, in place of the found components it replaces.
+    ...systemSpecs(m, d).map((s) => ({ id: `c-${s.id}`, area: 'components' as const, name: s.name, layer: s.layer, reviewer: reviewerFor(m, s.layer === 'pharma' ? ['pharma', 'components'] : ['components']) })),
+    ...components(m, d).filter((c) => !specFor(c)).map((c) => ({ id: `c-${c.id}`, area: 'components' as const, name: c.name, layer: c.layer, reviewer: reviewerFor(m, c.layer === 'pharma' ? ['pharma', 'components'] : ['components']) })),
     ...m.brands.map((b) => ({ id: `b-${b.id}`, area: 'brands' as const, name: `${b.name} theme`, reviewer: reviewerFor(m, [b.id, 'brands']) })),
   ];
 }
@@ -982,6 +1037,7 @@ export function sendForReview(m: MvpState, ids: string[]): number {
 export function decide(m: MvpState, id: string, ok: boolean, who: string, text?: string): void {
   if (statusOf(m, id) !== 'review') return;
   m.status[id] = ok ? 'approved' : 'rejected';
+  if (ok) (m.approvals ??= {})[id] = { by: who, at: new Date().toISOString() };
   if (text) m.comments.push({ item: id, who, text });
 }
 /** A rejected item goes back to draft for revision. */

@@ -54,6 +54,7 @@ const std = (scs: string[], aria?: [string, string], regulated = false): Standar
 /** WCAG 2.2 success criteria and ARIA patterns by kind. `role` overrides where a role is its own pattern. */
 export const STANDARDS: Record<Kind, Standard> & Record<string, Standard> = {
   button: std(['1.4.3', '1.4.11', '2.1.1', '2.4.7', '2.5.8', '4.1.2'], ['Button', 'button/']),
+  hero: std(['1.1.1', '1.3.1', '1.4.3', '1.4.4', '1.4.10', '2.4.6']),
   card: std(['1.3.1', '1.4.3', '2.4.4', '2.5.8']),
   input: std(['1.3.1', '1.3.5', '1.4.3', '1.4.11', '2.4.6', '3.3.1', '3.3.2', '4.1.2']),
   dropdown: std(['1.4.3', '1.4.11', '2.1.1', '3.3.2', '4.1.2'], ['Combobox', 'combobox/']),
@@ -125,6 +126,8 @@ export function pairs(c: Pick<Component, 'kind' | 'role'>, l: Look): Pair[] {
       if (c.role === 'text') return [text('Label', l.primary)];
       if (c.role === 'danger') return [text('Label on the button', p.surface, p.danger)];
       return [text('Label on the button', p.surface, l.primary), ui('Button against the page', l.primary)];
+    case 'hero':
+      return [text('Heading', p.text, p.subtle), text('Supporting text', p.text, p.subtle)];
     case 'card':
       return [text('Title', p.text), text('Supporting text', p.muted)];
     case 'input':

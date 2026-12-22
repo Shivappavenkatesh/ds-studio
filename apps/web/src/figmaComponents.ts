@@ -166,7 +166,7 @@ export interface TreeContext {
 const S = { display: 'Desktop/Display', h3: 'Desktop/Heading 3', h4: 'Desktop/Heading 4', body: 'Desktop/Body', bodyL: 'Desktop/Body Large', small: 'Desktop/Small', legal: 'Desktop/Legal' };
 
 /** Kinds drawn as detailed families (figmaRecipes.ts, figmaFamilies.ts) instead of a set of their own. */
-export const FAMILY_KINDS = new Set<Kind>(['button', 'input', 'dropdown', 'checkbox', 'card', 'accordion', 'tabs', 'navigation', 'isi', 'safety', 'references', 'clinical', 'table', 'modal', 'hcp-gate']);
+export const FAMILY_KINDS = new Set<Kind>(['button', 'hero', 'input', 'dropdown', 'checkbox', 'card', 'accordion', 'tabs', 'navigation', 'isi', 'safety', 'references', 'clinical', 'table', 'modal', 'hcp-gate']);
 
 export function componentTree(c: Component, status: ItemStatus, x: TreeContext): TreeSet | null {
   if (FAMILY_KINDS.has(c.kind)) return null;

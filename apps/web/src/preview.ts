@@ -17,6 +17,8 @@ export function preview(c: Pick<Component, 'kind' | 'role'>, look: Look): string
       const label = c.role === 'danger' ? 'Report an adverse event' : c.role === 'outline' ? 'Download PI' : c.role === 'text' ? 'Learn more' : 'Request a rep';
       return box(`<span><span style="display:inline-flex;align-items:center;height:40px;padding:0 24px;border-radius:${r};font-weight:600;${st}">${label}</span></span>`);
     }
+    case 'hero':
+      return `<div style="display:grid;gap:10px;padding:24px;border-radius:10px;background:${p.subtle};color:${p.text};font:16px/26px Inter"><b style="font:600 28px/36px ${f}">[Hero heading]</b><span>[Supporting text]</span><span><span style="display:inline-flex;align-items:center;height:40px;padding:0 24px;border-radius:${r};font-weight:600;background:${primary};color:${p.surface}">[Action]</span></span></div>`;
     case 'card':
       return box(`<div style="border:1px solid ${p.border};border-radius:8px;padding:16px;display:grid;gap:6px">${c.role === 'reference' ? `<span style="font:12px/18px Inter;color:${p.muted}">[Reference label]</span>` : ''}<b style="font:600 17px/24px ${f}">[Card title]</b><span style="color:${p.muted}">[Supporting text]</span></div>`);
     case 'input':

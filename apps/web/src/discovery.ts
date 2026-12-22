@@ -8,11 +8,12 @@
 /** 'email': a set of HTML email templates, captured as pages of the site `email://<brand>`. */
 export type SiteType = 'corporate' | 'hcp' | 'patient' | 'support' | 'email';
 export type PageType = 'home' | 'corporate' | 'product' | 'hcp' | 'patient' | 'support' | 'email';
-export type Kind = 'button' | 'card' | 'input' | 'dropdown' | 'checkbox' | 'tabs' | 'accordion' | 'table' | 'navigation' | 'modal' | 'isi' | 'safety' | 'references' | 'hcp-gate' | 'clinical';
+export type Kind = 'button' | 'hero' | 'card' | 'input' | 'dropdown' | 'checkbox' | 'tabs' | 'accordion' | 'table' | 'navigation' | 'modal' | 'isi' | 'safety' | 'references' | 'hcp-gate' | 'clinical';
 export type Layer = 'core' | 'pharma';
 
 export const KIND_META: Record<Kind, { label: string; layer: Layer }> = {
   button: { label: 'Buttons', layer: 'core' },
+  hero: { label: 'Heroes', layer: 'core' },
   card: { label: 'Cards', layer: 'core' },
   input: { label: 'Inputs', layer: 'core' },
   dropdown: { label: 'Dropdowns', layer: 'core' },
@@ -381,6 +382,8 @@ function sampleElements(site: SampleSite, path: string, i: number, r: () => numb
   add('navigation', 'header', { fill: i % 6 === 5 ? shade(site.hex, -0.5) : '#FFFFFF' });
   add('navigation', 'footer', { fill: '#1C2430' });
   if (site.type === 'hcp' && i % 3 === 0) add('navigation', 'portal-header', { fill: shade(site.hex, -0.4) });
+  // The opening band of home, product and landing pages: dark brand on home pages, light elsewhere.
+  if (path === '' || /products\/|about-orvessa|how-it-works|enroll/.test(path)) add('hero', 'hero', { ...(path === '' && site.type !== 'patient' ? { fill: shade(site.hex, -0.5) } : {}), radius: i % 4 === 3 ? 12 : 0, size: [40, 44, 48][i % 3] });
   add('button', 'filled', { fill: drift, radius: rad, size: i % 3 ? 14 : 16 });
   if (r() < 0.6) add('button', 'outline', { border: i % 2 ? site.hex : drift, radius: rad });
   if (r() < 0.45) add('button', 'text', { size: 14 });

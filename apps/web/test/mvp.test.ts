@@ -13,6 +13,9 @@ import { FAMILY_KINDS } from '../src/figmaComponents.ts';
 import { countTokens, tokenChecks, tokenErrors, tokens, walk } from '../src/tokensExport.ts';
 import * as E from '../src/evidence.ts';
 import { preview as previewOf } from '../src/preview.ts';
+import * as D from '../src/componentDocs.ts';
+import { SPECS, specById } from '../src/specs.ts';
+import { drawSpec, stressCases } from '../src/specPreview.ts';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const acme = () => {
@@ -504,7 +507,8 @@ test('tokens: DTCG 2025.10, three levels, modes never in names, and checks that 
   assert.equal(t.base.color.primary['600'].$extensions['com.ds-studio'].origin, 'found');
   assert.equal(t.base.color.primary['500'].$extensions['com.ds-studio'].origin, 'inferred');
   assert.equal(t.base.space['1'].$extensions['com.ds-studio'].origin, 'default');
-  assert.equal(t.component.button.filled.radius.$value, '{role.radius.control}');
+  assert.equal(t.component.button.radius.$value, '{role.radius.control}', 'Button’s tokens come from its spec');
+  assert.equal(t.component.card.content.radius.$value, '{role.radius.surface}');
   const checks = tokenChecks(t, m.brands.map((b) => b.id));
   assert.deepEqual(tokenErrors(checks), [], 'the generated tokens pass');
   const fail = (mutate: (x: Any) => void, id: string) => {
@@ -516,7 +520,7 @@ test('tokens: DTCG 2025.10, three levels, modes never in names, and checks that 
   fail((x) => delete x.role.brand.primary.$extensions['com.ds-studio'].modes.brand.orvessa, 'modes');
   fail((x) => (x.role.brand.primary.$extensions['com.ds-studio'].modes.brand.retired = x.role.brand.primary.$value), 'brands');
   fail((x) => (x.role.text.muted.$extensions['com.ds-studio'].cssName = '--ds-text-default'), 'unique');
-  fail((x) => (x.component.button.filled.radius.$value = '{base.space.1}'), 'levels');
+  fail((x) => (x.component.button.radius.$value = '{base.space.1}'), 'levels');
   fail((x) => (x.role.text.muted.$value = '{base.color.nope.600}'), 'aliases');
   fail((x) => (x.base.space['a.b'] = x.base.space['1']), 'names');
   assert.ok(tokenErrors(tokenChecks(t, m.brands.filter((b) => b.id !== 'calibrin').map((b) => b.id))).some((e) => /removed brand calibrin/.test(e)), 'a removed brand’s values fail the build');
@@ -572,7 +576,7 @@ test('foundations: eight, each with a must-pass check that really runs or says i
   assert.equal(F.foundationCheck(a.m, a.d, 'layout', a.t).state, 'pass');
   // Shape: a typed-in radius fails.
   const typed = structuredClone(a.t) as Record<string, any>;
-  const comp = walk(typed).find((x) => x.path[0] === 'component')!;
+  const comp = walk(typed).find((x) => x.path[0] === 'component' && x.path.at(-1) === 'radius')!;
   comp.token.$value = { value: 5, unit: 'px' };
   assert.equal(F.foundationCheck(a.m, a.d, 'shape', typed).state, 'fail');
   // Motion: every transition says what happens with reduced motion.
@@ -641,4 +645,69 @@ test('foundations: a failing value is fixed in the app, counts as an edit, and t
   m.checks = { w320: { at: '2026-12-22T10:00:00Z', total: 10, failures: [] } };
   const t2 = tokens(m, d);
   for (const f of F.FOUNDATIONS) if (f.id !== 'icons') assert.equal(F.foundationCheck(m, d, f.id, t2).state, 'pass', f.id);
+});
+
+test('proof components: one record for tokens, previews and docs; Stable only when all nine items are done', () => {
+  const m = M.sampleState('lumen');
+  m.discovery = M.sampleDiscovery('lumen');
+  m.consolidated = true;
+  const d = m.discovery!;
+  const t = tokens(m, d) as Any;
+  assert.deepEqual(M.systemSpecs(m, d).map((s) => s.id), ['button', 'hero', 'isi'], 'the capture found all three');
+  assert.ok(d.variants.some((v) => v.kind === 'hero'), 'heroes are captured');
+  // One review item per proof component, in place of the found roles it replaces.
+  const ids = M.items(m).map((i) => i.id);
+  assert.ok(ids.includes('c-button') && !ids.some((i) => i.startsWith('c-button|')), 'Primary, Secondary… buttons are one Button');
+  assert.equal(M.itemOf(M.components(m, d).find((c) => c.kind === 'isi')!), 'c-isi');
+  // Tokens: every spec value is a component token pointing at a role token; the build still passes.
+  assert.deepEqual(tokenErrors(tokenChecks(t, m.brands.map((b) => b.id))), []);
+  for (const s of SPECS) for (const x of s.tokens) assert.match(t.component[s.id] ? JSON.stringify(D.chainOf(t, `component.${s.id}.${x.name}`, {})) : '', /role\./, `${s.id}.${x.name}`);
+  assert.equal(t.component.button.primary.background.$value, '{role.brand.primary}');
+  // Previews draw the resolved values, per brand and per width.
+  const btn = specById('button')!;
+  const [b1, b2] = m.brands;
+  const v1 = D.specValues(t, btn, { brand: b1!.id, layout: 'desktop' });
+  const v2 = D.specValues(t, btn, { brand: b2!.id, layout: 'desktop' });
+  assert.notEqual(v1['primary.background'], v2['primary.background'], 'each brand its own color');
+  assert.equal(D.specValues(t, btn, { brand: b1!.id, layout: 'mobile' })['height.md'], '48px', 'taller on mobile');
+  assert.ok(drawSpec(btn, v1, {}).includes(v1['primary.background']!), 'the drawing uses the token value');
+  assert.ok(stressCases('isi').every((c) => (c.opts.content?.heading ?? '').length <= 60), 'fields stop at their maximum');
+  // The checklist starts honest: nothing a person must do is done for them.
+  const rows = () => Object.fromEntries(D.checklist(m, d, btn).map((r) => [r.id, r.ok]));
+  assert.deepEqual(rows(), { evidence: false, shown: true, states: true, tokens: true, keyboard: true, checks: null, content: null, docs: false, approved: null });
+  assert.equal(D.specLifecycle(m, d, btn), 'draft');
+  // A builder can't approve their own component.
+  D.recordDocs(m, 'button', { builtBy: 'Noor Haddad' }, 'Built by');
+  assert.match(D.approvalBlock(m, d, 'c-button', 'Noor Haddad') ?? '', /can’t approve it/);
+  assert.match(D.approvalBlock(m, d, 'c-button', 'Ben Okafor') ?? '', /isn’t ready to approve/);
+  // People do their part; the browser check ran on these values.
+  E.recordEvidence(m, 'button', { precedent: ['Carbon', 'Material', 'GOV.UK'], precedentNote: 'Same anatomy and states in all three' });
+  D.recordDocs(m, 'button', { when: 'Actions', whenNot: 'Navigation: use a link', dos: 'Verb first', donts: 'Two primaries', devNotes: 'None', srNotes: 'Announced as button', why: 'Matches the sites', visual: { by: 'Ana Ruiz', at: '2026-12-22T10:00:00Z' } }, 'Docs');
+  m.checks = { stress: { button: { at: '2026-12-22T10:00:00Z', total: 36, failures: [], fp: D.specFingerprint(m, d, btn) } as Any } };
+  assert.equal(D.approvalBlock(m, d, 'c-button', 'Ben Okafor'), null, 'ready once everything else is done');
+  m.status['c-button'] = 'review';
+  M.decide(m, 'c-button', true, 'Ben Okafor');
+  assert.equal(D.specLifecycle(m, d, btn), 'stable');
+  // A changed value makes the browser check stale: Stable waits until it runs again.
+  m.edits = { ...m.edits, 'var:Scales/space/5@Value': '28' };
+  assert.equal(D.checklist(m, d, btn).find((r) => r.id === 'content')!.ok, null);
+  assert.equal(D.specLifecycle(m, d, btn), 'candidate');
+  delete m.edits['var:Scales/space/5@Value'];
+  // ISI also needs the client's MLR reviewer, who can't be the builder.
+  const isi = specById('isi')!;
+  D.recordDocs(m, 'isi', { builtBy: 'Noor Haddad', mlr: { by: 'Noor Haddad', at: '2026-12-22T10:00:00Z' } }, 'x');
+  assert.match(D.checklist(m, d, isi).find((r) => r.id === 'approved')!.detail, /the builder: doesn’t count/);
+  // The phase 3 gate: all three Stable, and two people who didn't build them.
+  const gate = () => D.phase3Gate(m, d).map((r) => r.ok);
+  assert.equal(gate()[0], true, 'Button is Stable');
+  assert.notEqual(gate()[1], true, 'Hero isn’t yet');
+  assert.deepEqual(gate().slice(3), [null, null], 'the two reviews wait for people');
+  m.proofReviews = { designer: { by: 'Kim Lee', at: '2026-12-22T11:00:00Z', page: 'Dosing', ok: true, notes: '' }, developer: { by: 'Raj Patel', at: '2026-12-22T11:00:00Z', gaps: 'Hero: no max for the alt text in the CMS\n' } };
+  assert.deepEqual(gate().slice(3), [true, false], 'a gap in the handoff fails the gate');
+  // Ready for code: Drupal and AEM from the same record.
+  const rec = D.handoffRecord(btn, t) as Any;
+  assert.equal(rec.id, 'ds.button');
+  assert.deepEqual(rec.props.emphasis.values, ['primary', 'secondary', 'tertiary', 'danger']);
+  assert.equal(rec.tokens['--ds-button-radius'], 'var(--ds-radius-control)');
+  assert.equal(D.platformMap(btn).length, 6);
 });
