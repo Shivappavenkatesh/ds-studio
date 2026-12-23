@@ -5,7 +5,7 @@
 //   npm.cmd run web:user -- remove <name>   delete the account (signs them out)
 //   npm.cmd run web:user -- list            usernames and when each password last changed
 //
-// People change their own password in DS Studio: Settings → Account.
+// People change their own password in DS Studio: Profile (Settings in the sidebar, or click your name).
 import { findUser, randomPassword, readUsers, removeUser, setPassword, usersFile, validName } from './accounts.mjs';
 
 const [cmd, name] = process.argv.slice(2);
@@ -27,7 +27,7 @@ if (cmd === 'list') {
   setPassword(name, password);
   console.log(`${cmd === 'add' ? 'Account created' : 'Password reset'}: ${name.toLowerCase()}`);
   console.log(`Password: ${password}`);
-  console.log('Shown once. Pass it on privately; they can change it in DS Studio under Settings → Account.');
+  console.log('Shown once. Pass it on privately; they can change it in DS Studio under Profile (Settings in the sidebar, or click your name).');
 } else if (cmd === 'remove') {
   if (!name) fail('Give the username to remove.');
   if (!removeUser(name)) fail(`No account called ${name}.`);

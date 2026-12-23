@@ -209,6 +209,17 @@ label.btn{position:relative}
 .needs{display:grid;gap:12px}
 .need{text-align:left;cursor:pointer;display:grid;gap:6px;padding:16px 18px;color:inherit;font:inherit}.need:hover{border-color:var(--line2)}.need b{font:500 15px/22px Inter}.need .muted{font-size:13px}
 code{font:12px/16px ui-monospace,SFMono-Regular,Menlo,monospace}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.prof{display:grid;gap:16px;max-width:720px;width:100%}
+.pid{display:flex;gap:16px;align-items:flex-start}.av.big{width:56px;height:56px;font:600 20px Inter}.pname{font:600 18px/26px Inter;overflow-wrap:anywhere}
+.pwform{display:grid;gap:14px}.pwform .fld{max-width:420px}
+.fld input[type=password],.pwform .fld input[type=text]{height:40px;padding:0 12px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);font-size:16px;width:100%}
+.pwform input[aria-invalid=true]{border-color:var(--bad)}
+.pwchecks{list-style:none;margin:-4px 0 0;padding:0;display:grid;gap:4px;font-size:13px;color:var(--ink3)}.pwchecks li{display:flex;gap:6px;align-items:center}.pwchecks li.ok{color:var(--ok)}
+.showpw{display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer;width:max-content}
+pre.cmd{margin:0;padding:10px 12px;border-radius:8px;background:var(--subtle);font:13px/18px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-x:auto}
+button.user{width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer}button.user:hover{border-color:var(--line2)}
+@media(max-width:560px){.pid{flex-direction:column}}
 </style>
 <!--APP-->
 </body>

@@ -26,7 +26,7 @@ npm.cmd run web:user -- add designer-name
 ```
 
 Each `add` prints a random password once. Keep yours, and send each designer theirs privately. Everyone changes their
-own password in DS Studio under **Settings → Account** (at least 12 characters, not containing the username).
+own password in DS Studio on the **Profile** page (Settings in the sidebar, or click your name): at least 12 characters, not containing the username.
 
 Other commands: `reset <name>` gives a new random password, `remove <name>` deletes the account, `list` shows who has
 one. They take effect straight away, with no restart, and `reset` and `remove` sign that person out everywhere.
@@ -92,6 +92,7 @@ everyone out at once, restart the server.
 
 - Every page and API needs the sign-in. The cookie is HttpOnly and SameSite=Strict, and marked Secure over HTTPS.
 - Each person has their own account. Changing a password signs that account out on its other devices.
+  The Profile page also shows how many devices are signed in and can sign out all the others.
 - After 10 wrong passwords from one address in 15 minutes, that address waits 15 minutes.
 - The Figma plugin endpoints work by pairing code instead, since the plugin can't sign in. Guessing codes is limited
   the same way.

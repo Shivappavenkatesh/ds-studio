@@ -56,11 +56,12 @@ import {
   type MvpState,
 } from './mvp.ts';
 import { tokens } from './tokensExport.ts';
+import { checkRow, initials, profileUI, profileView, pwChecks, type Me } from './profile.ts';
 import { recordEvidence } from './evidence.ts';
 import { KINDS, type Kind } from './discovery.ts';
 import { UP_ROUTES, connectRemote, isMvp, isUplift, load, newProject, reset, save, type AppState, type MP, type Project, type UpRoute } from './state.ts';
 
-type Route = 'projects' | 'new' | MvpRoute | UpRoute;
+type Route = 'projects' | 'new' | 'profile' | MvpRoute | UpRoute;
 let state: AppState = load();
 const blankDraft = (): S.MvpUI['draft'] => ({ client: '', industry: 'Pharma & life sciences', channels: ['web'], brands: [{ id: 'corporate', name: '', area: 'Corporate', hex: '#1F5FA8' }], reviewers: [{ id: 'r1', name: '', role: 'UX Director', scope: ['all'] }] });
 const ui: S.MvpUI & U.UpUI & { drawer: boolean } = {
@@ -82,6 +83,7 @@ const isMvpRoute = (r: string): r is MvpRoute => (MVP_ROUTES as string[]).includ
 function parse(): { p: Project | null; route: Route } {
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   if (parts[0] === 'new') return { p: null, route: 'new' };
+  if (parts[0] === 'profile') return { p: null, route: 'profile' };
   const p = state.projects.find((x) => x.id === parts[0]) ?? null;
   if (!p) return { p: null, route: 'projects' };
   const r = parts[1] ?? '';
@@ -90,6 +92,7 @@ function parse(): { p: Project | null; route: Route } {
 }
 function hashFor(route: Route, p: Project | null): string {
   if (route === 'new') return '#/new';
+  if (route === 'profile') return '#/profile';
   if (route === 'projects' || !p) return '#/projects';
   return route === 'component' && ui.comp ? `#/${p.id}/component/${encodeURIComponent(ui.comp)}` : `#/${p.id}/${route}`;
 }
@@ -102,9 +105,12 @@ function go(route: Route, p: Project | null = parse().p): void {
 const resumeRoute = (p: Project): Route => (isUplift(p) ? upliftResume(p.uplift) : isMvp(p) ? resume(p.mvp) : 'overview');
 
 // ---------------------------------------------------------------- shell
-/** The signed-in account when DS Studio is shared with accounts (see serve.mjs); null otherwise. */
-let me: string | null = null;
-function sidebar(onProjects: boolean): string {
+/** What the server says about the sign-in (see serve.mjs); null until it answers or when not served. */
+let account: Me | null = null;
+const served = location.protocol.startsWith('http');
+const pui = profileUI();
+function sidebar(onProjects: boolean, onProfile = false): string {
+  const me = account?.name ?? null;
   const items: [string, string, string][] = [
     ['grid', 'Dashboard', 'home'],
     ['users', 'Clients', 'home'],
@@ -115,10 +121,10 @@ function sidebar(onProjects: boolean): string {
     <div class="logo"><i>◆</i>DS Studio</div>
     <button type="button" class="ws" data-action="soon" aria-label="Switch workspace"><b>SN</b><span style="flex:1;text-align:left">Studio Nord</span>${icon('chevron-down', 16)}</button>
     <span class="ov">WORKSPACE</span>
-    ${items.map(([ic, l, a], i) => `<button type="button" class="nav ${(i === 0 && onProjects) || (i === 1 && !onProjects) ? 'on' : ''}" data-action="${a}">${icon(ic, 18)}<span>${l}</span></button>`).join('')}
+    ${items.map(([ic, l, a], i) => `<button type="button" class="nav ${!onProfile && ((i === 0 && onProjects) || (i === 1 && !onProjects)) ? 'on' : ''}" data-action="${a}">${icon(ic, 18)}<span>${l}</span></button>`).join('')}
     <div class="grow"></div>
-    ${me ? `<a class="nav" href="/account">${icon('sliders', 18)}<span>Settings</span></a>` : `<button type="button" class="nav" data-action="soon">${icon('sliders', 18)}<span>Settings</span></button>`}
-    ${me ? `<div class="user"><span class="av">${esc(me.slice(0, 2).toUpperCase())}</span><span style="flex:1;min-width:0"><b style="font-weight:500">${esc(me)}</b><small>Signed in · <a href="/logout" style="color:inherit">Sign out</a></small></span></div>` : '<div class="user"><span class="av">AS</span><span><b style="font-weight:500">Ananya Shah</b><small>Design lead · Owner</small></span></div>'}
+    <button type="button" class="nav ${onProfile ? 'on' : ''}" data-action="profile" ${onProfile ? 'aria-current="page"' : ''}>${icon('sliders', 18)}<span>Settings</span></button>
+    ${me ? `<button type="button" class="user" data-action="profile" aria-label="Your profile: ${esc(me)}"><span class="av">${esc(initials(me))}</span><span style="flex:1;min-width:0"><b style="font-weight:500;overflow-wrap:anywhere">${esc(me)}</b><small>Profile &amp; password</small></span>${icon('chevron-right', 16)}</button>` : '<div class="user"><span class="av">AS</span><span><b style="font-weight:500">Ananya Shah</b><small>Design lead · Owner</small></span></div>'}
   </nav>`;
 }
 function hereLabel(p: Project, route: Route): string {
@@ -129,9 +135,9 @@ function hereLabel(p: Project, route: Route): string {
 }
 function topbar(p: Project | null, route: Route): string {
   const sep = `<span class="sep">${icon('chevron-right', 14)}</span>`;
-  const crumb = p ? `<button type="button" data-action="home">Clients</button>${sep}<button type="button" data-route="overview">${esc(p.client)}</button>${sep}<b>${esc(hereLabel(p, route))}</b>` : route === 'new' ? `<button type="button" data-action="home">Clients</button>${sep}<b>New client project</b>` : '<b>Clients</b>';
+  const crumb = p ? `<button type="button" data-action="home">Clients</button>${sep}<button type="button" data-route="overview">${esc(p.client)}</button>${sep}<b>${esc(hereLabel(p, route))}</b>` : route === 'new' ? `<button type="button" data-action="home">Clients</button>${sep}<b>New client project</b>` : route === 'profile' ? '<b>Profile</b>' : '<b>Clients</b>';
   return `<header class="topbar"><div class="crumb"><span>Studio Nord</span>${sep}${crumb}</div>
-    <div class="tright"><span class="search">${icon('search', 16)}Search</span><button type="button" class="btn ghost" style="padding:0 6px" aria-label="Notifications" data-action="soon">${icon('bell', 18)}</button><span class="av">AS</span></div></header>`;
+    <div class="tright"><span class="search">${icon('search', 16)}Search</span><button type="button" class="btn ghost" style="padding:0 6px" aria-label="Notifications" data-action="soon">${icon('bell', 18)}</button>${account?.name ? `<button type="button" class="av" style="border:0;cursor:pointer" data-action="profile" aria-label="Your profile">${esc(initials(account.name))}</button>` : '<span class="av">AS</span>'}</div></header>`;
 }
 function mobilenav(p: Project | null, route: Route): string {
   if (!p) return `<nav class="mobilenav" aria-label="Steps"><button type="button" class="btn pri" style="height:32px" data-action="home">Clients</button></nav>`;
@@ -216,9 +222,9 @@ function render(): void {
     }
   }
   state.currentId = p?.id ?? null;
-  const v = p ? view(p, route) : route === 'new' ? S.setup(ui) : S.dashboard(state, ui.dashFilter);
+  const v = p ? view(p, route) : route === 'new' ? S.setup(ui) : route === 'profile' ? profileView(account, pui, served) : S.dashboard(state, ui.dashFilter);
   const body = `<div class="body ${v.sub ? 'sub' : ''} ${v.panel ? '' : 'wide'}">${v.sub ? `<nav class="subnav" aria-label="Section">${v.sub}</nav>` : ''}<main class="canvas">${v.main}</main>${v.panel ? `<aside class="panel">${v.panel}</aside>` : ''}</div>`;
-  root.innerHTML = `<div class="app">${sidebar(!p)}<div class="mainc">${topbar(p, route)}${mobilenav(p, route)}${p ? projectHeader(p, route) : ''}${body}</div></div>${ui.drawer && p ? (isUplift(p) ? U.activity(p) : S.activity(p)) : ''}`;
+  root.innerHTML = `<div class="app">${sidebar(!p, route === 'profile')}<div class="mainc">${topbar(p, route)}${mobilenav(p, route)}${p ? projectHeader(p, route) : ''}${body}</div></div>${ui.drawer && p ? (isUplift(p) ? U.activity(p) : S.activity(p)) : ''}`;
   save(state);
   if (p && isMvp(p) && route === 'layout') check320(p.mvp);
   if (p && isMvp(p) && route === 'component' && ui.docTab === 'accessibility' && ui.comp && specById(ui.comp)) checkStress(p.mvp, ui.comp);
@@ -737,6 +743,17 @@ root.addEventListener('click', (e) => {
       return render();
     case 'soon':
       return toast('Not in this prototype yet');
+    case 'profile':
+      ui.drawer = false;
+      pui.msg = null;
+      void loadMe();
+      return go('profile', null);
+    case 'sign-out-others':
+      return void signOutOthers();
+    case 'pw-show':
+      pui.show = (t as HTMLInputElement).checked;
+      for (const i of pwInputs()) if (i) i.type = pui.show ? 'text' : 'password';
+      return;
     case 'activity':
       ui.drawer = true;
       return render();
@@ -1202,6 +1219,86 @@ function tickApply(): void {
   }, 600);
 }
 
+// ---------------------------------------------------------------- profile
+async function loadMe(): Promise<void> {
+  if (!served) return;
+  try {
+    const r = await fetch('/api/me', { cache: 'no-store' });
+    if (r.status === 401) return void location.assign('/login');
+    if (r.ok) account = (await r.json()) as Me;
+  } catch {
+    /* offline: the profile says so */
+  }
+  render();
+}
+const pwInputs = () => ['pw-current', 'pw-next', 'pw-again'].map((id) => document.getElementById(id) as HTMLInputElement | null);
+/** Updates the "New password" checks as you type, without re-rendering (so focus and the typed text stay put). */
+function refreshChecks(): void {
+  const list = document.getElementById('pw-checks');
+  const [, next, again] = pwInputs();
+  if (!list || !next || !again) return;
+  const rows = pwChecks(list.dataset.name ?? '', Number(list.dataset.min) || 12, next.value, again.value);
+  list.innerHTML = rows.map(checkRow).join('');
+}
+async function changePassword(form: HTMLFormElement): Promise<void> {
+  const f = new FormData(form);
+  const body = { current: String(f.get('current') ?? ''), next: String(f.get('next') ?? ''), again: String(f.get('again') ?? '') };
+  const local = !body.current ? { text: 'Enter your current password.', field: 'current' } : pwChecks(account?.name ?? '', account?.minPassword ?? 12, body.next, body.again).find((c) => !c.ok);
+  if (local) {
+    const field = 'field' in local ? local.field : local.id === 'match' ? 'again' : 'next';
+    const said: Record<string, string> = { len: `Use at least ${account?.minPassword ?? 12} characters.`, name: 'Don’t put your username in your password.', match: 'The two new passwords don’t match.' };
+    const text = 'text' in local ? local.text : said[local.id] ?? local.label;
+    return showPwError(text, field, body);
+  }
+  pui.busy = true;
+  pui.msg = null;
+  render();
+  try {
+    const r = await fetch('/api/account/password', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const d = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string; field?: string; changed?: number };
+    pui.busy = false;
+    if (r.status === 401) return void location.assign('/login');
+    if (!r.ok || !d.ok) return showPwError(d.error ?? 'Couldn’t change the password. Try again.', d.field, body);
+    pui.msg = { tone: 'ok', text: 'Password changed. Your other devices are signed out; this one stays signed in.' };
+    pui.show = false;
+    await loadMe();
+  } catch {
+    pui.busy = false;
+    showPwError('Couldn’t reach the DS Studio server. Check it’s running and try again.', undefined, body);
+  }
+}
+/** Shows an error, keeps what was typed (except a wrong current password) and focuses the field to fix. */
+function showPwError(text: string, field: string | undefined, kept: { current: string; next: string; again: string }): void {
+  pui.msg = { tone: 'bad', text, field };
+  render();
+  const [cur, next, again] = pwInputs();
+  if (cur) cur.value = field === 'current' ? '' : kept.current;
+  if (next) next.value = kept.next;
+  if (again) again.value = kept.again;
+  refreshChecks();
+  ({ current: cur, next, again } as Record<string, HTMLInputElement | null>)[field ?? 'current']?.focus();
+}
+async function signOutOthers(): Promise<void> {
+  try {
+    const r = await fetch('/api/account/sign-out-others', { method: 'POST' });
+    const d = (await r.json().catch(() => ({}))) as { ended?: number };
+    if (!r.ok) return toast('Couldn’t sign out your other devices. Try again.');
+    toast(d.ended ? `Signed out of ${d.ended} other device${d.ended === 1 ? '' : 's'}` : 'No other devices were signed in');
+    await loadMe();
+  } catch {
+    toast('Couldn’t reach the DS Studio server');
+  }
+}
+root.addEventListener('submit', (e) => {
+  const form = e.target as HTMLFormElement;
+  if (form.id !== 'pw-form') return;
+  e.preventDefault();
+  if (!pui.busy) void changePassword(form);
+});
+root.addEventListener('input', (e) => {
+  if ((e.target as HTMLElement).closest('#pw-form')) refreshChecks();
+});
+
 root.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement;
   const p = parse().p;
@@ -1233,12 +1330,6 @@ void connectRemote(state).then((remote) => {
   }
   render();
 });
-if (location.protocol.startsWith('http'))
-  void fetch('/api/me')
-    .then((r) => (r.ok ? (r.json() as Promise<{ name: string | null }>) : null))
-    .then((d) => {
-      if (d?.name) (me = d.name), render();
-    })
-    .catch(() => {});
+if (served) void loadMe();
 for (const q of state.projects) if (isMvp(q) && q.mvp.figma) pollFigma(q.id);
 for (const q of state.projects) if (isMvp(q) && q.mvp.capture?.state === 'running') pollCapture(q.id);

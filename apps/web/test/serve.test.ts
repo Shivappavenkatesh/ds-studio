@@ -1,6 +1,6 @@
 /**
  * Sharing the server: once an account exists, pages and APIs need a sign-in, the Figma plugin endpoints still work
- * by pairing code, wrong passwords are throttled, and people change their own password at /account. With no
+ * by pairing code, wrong passwords are throttled, and people manage their sign-in from the Profile page. With no
  * accounts, requests that did not come straight from this machine are refused. Starts the real server on spare
  * ports with throwaway data folders.
  */
@@ -92,9 +92,8 @@ test('with accounts: everything but the plugin endpoints needs a sign-in', async
   assert.match(ok.cookie, /^ds_session=[A-Za-z0-9_-]{20,}; HttpOnly; SameSite=Strict/);
   assert.doesNotMatch(ok.cookie, /Secure/); // on this machine, over http
   const me = await raw(base, '/api/me', { headers: { cookie: ok.session } });
-  assert.deepEqual(JSON.parse(me.text), { name: 'test', accounts: true });
+  assert.deepEqual([JSON.parse(me.text).name, JSON.parse(me.text).accounts], ['test', true]);
   assert.equal((await raw(base, '/api/projects', { headers: { cookie: ok.session } })).status, 200);
-  assert.equal((await raw(base, '/account', { headers: { cookie: ok.session } })).status, 200);
 
   // Through Tailscale Serve: the cookie is Secure.
   const shared = { host: 'laptop.tailnet.ts.net:8443', 'x-forwarded-for': '100.64.0.7' };
@@ -105,28 +104,55 @@ test('with accounts: everything but the plugin endpoints needs a sign-in', async
   assert.equal((await raw(base, '/api/projects', { headers: { cookie: ok.session } })).status, 401);
 });
 
-test('people change their own password at /account; their other sign-ins end', async () => {
+test('the Profile page: details, changing your own password, signing out other devices', async () => {
   const base = await start(5292, withAccounts);
   const a = await signIn(base, 'designer.two', otherPw);
   const b = await signIn(base, 'designer.two', otherPw); // the same person on another device
+  const me = JSON.parse((await raw(base, '/api/me', { headers: { cookie: a.session } })).text);
+  assert.equal(me.name, 'designer.two');
+  assert.equal(me.devices, 2);
+  assert.equal(me.minPassword, 12);
+  assert.ok(Date.parse(me.created) > 0 && me.changed > 0);
+  const old = await raw(base, '/account', { headers: { cookie: a.session } });
+  assert.equal(old.status, 303); // the old address goes to the in-app Profile page
+
   const post = (fields: Record<string, string>, extra: Record<string, string> = {}) =>
-    raw(base, '/account', { method: 'POST', headers: { cookie: a.session, ...extra }, body: form(fields) });
+    raw(base, '/api/account/password', { method: 'POST', headers: { cookie: a.session, 'content-type': 'application/json', ...extra }, body: JSON.stringify(fields) });
+  const err = async (fields: Record<string, string>) => {
+    const r = await post(fields);
+    assert.equal(r.status, 400);
+    return JSON.parse(r.text) as { error: string; field: string };
+  };
   const next = 'a-new-long-password-2026';
-  assert.match((await post({ current: 'wrong', next, again: next })).text, /current password isn’t right/);
-  assert.match((await post({ current: otherPw, next, again: next + 'x' })).text, /don’t match/);
-  assert.match((await post({ current: otherPw, next: 'short', again: 'short' })).text, /at least 12/);
-  assert.match((await post({ current: otherPw, next: 'designer.two-123', again: 'designer.two-123' })).text, /username/);
+  assert.deepEqual(await err({ current: 'wrong', next, again: next }), { error: 'Your current password isn’t right.', field: 'current' });
+  assert.equal((await err({ current: otherPw, next, again: next + 'x' })).field, 'again');
+  assert.match((await err({ current: otherPw, next: 'short', again: 'short' })).error, /at least 12/);
+  assert.match((await err({ current: otherPw, next: 'designer.two-123', again: 'designer.two-123' })).error, /username/);
   assert.equal((await post({ current: otherPw, next, again: next }, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await raw(base, '/api/account/password', { method: 'POST', body: '{}' })).status, 401); // signed out
 
   await new Promise((r) => setTimeout(r, 5)); // sessions issued in the same millisecond as the change would survive it
   const done = await post({ current: otherPw, next, again: next });
   assert.equal(done.status, 200);
-  assert.match(done.text, /Password changed/);
+  assert.equal(JSON.parse(done.text).ok, true);
   const fresh = done.cookie.split(';')[0] ?? '';
   assert.equal((await raw(base, '/api/me', { headers: { cookie: fresh } })).status, 200); // this device stays signed in
   assert.equal((await raw(base, '/api/me', { headers: { cookie: b.session } })).status, 401); // the other is signed out
   assert.equal((await signIn(base, 'designer.two', otherPw)).status, 401);
-  assert.equal((await signIn(base, 'designer.two', next)).status, 303);
+
+  // Signing out other devices keeps this one.
+  const c = await signIn(base, 'designer.two', next);
+  assert.equal(JSON.parse((await raw(base, '/api/me', { headers: { cookie: fresh } })).text).devices, 2);
+  const ended = await raw(base, '/api/account/sign-out-others', { method: 'POST', headers: { cookie: fresh } });
+  assert.deepEqual(JSON.parse(ended.text), { ended: 1 });
+  assert.equal((await raw(base, '/api/me', { headers: { cookie: c.session } })).status, 401);
+  assert.equal((await raw(base, '/api/me', { headers: { cookie: fresh } })).status, 200);
+  assert.equal((await raw(base, '/api/account/sign-out-others', { headers: { cookie: fresh } })).status, 405);
+
+  // Signing out lands on the sign-in page, which says so.
+  const out = await raw(base, '/logout', { headers: { cookie: fresh } });
+  assert.equal(out.status, 303);
+  assert.match((await raw(base, '/login?out')).text, /You’re signed out/);
 });
 
 test('wrong passwords and unknown codes are throttled per address', async () => {

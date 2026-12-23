@@ -14,7 +14,14 @@
 // The server listens on localhost only. To share it with designers elsewhere, put Tailscale Serve in front of it
 // (docs/SHARING.md) and create accounts (npm.cmd run web:user -- add <name>). Once there is an account, every page
 // and API needs a sign-in at /login, except the Figma plugin endpoints, which are reached by pairing code. People
-// change their own password at /account (Settings in the app). With no accounts, any request that did not come
+// manage their sign-in on the Profile page in the app (#/profile):
+//
+//   GET  /api/me                        { name, accounts, created, changed, devices, minPassword } (name is null when signed out)
+//   POST /api/account/password          { current, next, again } → { ok, changed }, or { error, field }; ends the
+//                                       account's other sign-ins and gives this device a fresh one
+//   POST /api/account/sign-out-others   → { ended }: signs the account out everywhere but this device
+//
+// /account (the old address) goes to the Profile page. With no accounts, any request that did not come
 // straight from this machine is refused.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -48,13 +55,19 @@ const whoIs = (req) => {
   if (s.exp < Date.now() || !u || s.issued < u.changed) return logins.delete(t), null;
   return s.name;
 };
-const startSession = (res, req, name, status = 303, location = '/') => {
+/** Starts a sign-in and returns its cookie. */
+const newSession = (req, name) => {
   const token = randomBytes(32).toString('base64url');
   const issued = Date.now();
   logins.set(token, { name, issued, exp: issued + LOGIN_TTL });
-  const secure = remote(req) ? '; Secure' : '';
-  res.writeHead(status, { location, 'cache-control': 'no-store', 'set-cookie': `ds_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${LOGIN_TTL / 1000}${secure}` });
-  res.end();
+  return `ds_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${LOGIN_TTL / 1000}${remote(req) ? '; Secure' : ''}`;
+};
+/** How many devices are signed in to this account now. */
+const live = (s, u = findUser(s.name)) => !!u && s.exp >= Date.now() && s.issued >= u.changed;
+const devices = (name) => {
+  let n = 0;
+  for (const s of logins.values()) if (s.name === name && live(s)) n++;
+  return n;
 };
 // Wrong passwords and unknown pairing codes, per address: 10 in 15 minutes, then a 15-minute wait.
 const failures = new Map(); // key → { count, since }
@@ -71,12 +84,22 @@ const fail = (key) => {
   else f.count++;
 };
 const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const shell = (title, inner) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DS Studio · ${title}</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111214;color:#ECEDEE;font:14px/1.5 Inter,system-ui,sans-serif}form{display:grid;gap:12px;width:min(340px,88vw);padding:28px;border:1px solid #2A2C31;border-radius:12px;background:#18191C}h1{margin:0;font-size:20px}label{color:#A1A4AB;font-size:12px;margin-bottom:-6px}input{height:40px;border:1px solid #3A3D44;border-radius:8px;background:#111214;color:inherit;padding:0 12px;font:inherit}button{height:40px;border:0;border-radius:8px;background:#7C5CFC;color:#fff;font:600 14px Inter,system-ui,sans-serif;cursor:pointer}.err{margin:0;color:#F97066;font-size:13px}.ok{margin:0;color:#47CD89;font-size:13px}.faint{margin:0;color:#A1A4AB;font-size:12px}a{color:#A48AFB}.row{display:flex;justify-content:space-between;gap:12px}</style></head><body>${inner}</body></html>`;
-const loginPage = (msg = '', name = '') =>
-  shell('Sign in', `<form method="post" action="/login"><h1>DS Studio</h1><label for="u">Username</label><input id="u" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required value="${escHtml(name)}" ${name ? '' : 'autofocus'}><label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" required ${name ? 'autofocus' : ''}>${msg ? `<p class="err" role="alert">${escHtml(msg)}</p>` : ''}<button type="submit">Sign in</button></form>`);
-const accountPage = (name, msg = '', ok = false) =>
-  shell('Account', `<form method="post" action="/account"><h1>Account</h1><p class="faint">Signed in as <b>${escHtml(name)}</b></p><input type="hidden" name="username" value="${escHtml(name)}" autocomplete="username"><label for="cur">Current password</label><input id="cur" name="current" type="password" autocomplete="current-password" required><label for="new">New password</label><input id="new" name="next" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD}" required><label for="again">New password again</label><input id="again" name="again" type="password" autocomplete="new-password" required><p class="faint">At least ${MIN_PASSWORD} characters. Changing it signs you out on your other devices.</p>${msg ? `<p class="${ok ? 'ok' : 'err'}" role="${ok ? 'status' : 'alert'}">${escHtml(msg)}</p>` : ''}<button type="submit">Change password</button><div class="row"><a href="/">Back to DS Studio</a><a href="/logout">Sign out</a></div></form>`);
+// The sign-in page uses the app's own colours and type, light or dark to match the system.
+const shell = (title, inner) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>DS Studio · ${title}</title>
+<style>:root{color-scheme:light dark;--canvas:light-dark(#F7F7F8,#111214);--surface:light-dark(#FFFFFF,#1A1B1F);--line:light-dark(#E7E7EA,#2D2E35);--line2:light-dark(#D4D5DA,#3A3C44);--ink:light-dark(#17181C,#EDEDF0);--ink2:light-dark(#5C5F66,#A8AAB1);--ink3:light-dark(#8B8E95,#7D8088);--brand:light-dark(#5B4BDB,#8C80F2);--brandSoft:light-dark(#EFEDFF,#272347);--ok:light-dark(#16835A,#4CC38A);--bad:light-dark(#C0362C,#F07167);--badBg:light-dark(#FDECEA,#3A1A18)}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--canvas);color:var(--ink);font:14px/20px Inter,system-ui,sans-serif}
+main{width:min(380px,100%);display:grid;gap:20px}.logo{display:flex;gap:10px;align-items:center;font:600 16px/24px Inter,system-ui,sans-serif}.logo i{width:28px;height:28px;border-radius:8px;background:var(--brand);color:#fff;display:grid;place-items:center;font-style:normal;font-size:13px}
+form{display:grid;gap:14px;padding:24px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:0 1px 3px rgba(23,24,28,.06),0 4px 12px -2px rgba(23,24,28,.04)}
+h1{margin:0;font:600 20px/28px Inter,system-ui,sans-serif}.sub{margin:-8px 0 0;color:var(--ink2)}.fld{display:grid;gap:6px}label{font-weight:500;font-size:13px}
+.pw{position:relative}input{width:100%;height:40px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);color:inherit;padding:0 12px;font:16px Inter,system-ui,sans-serif}.pw input{padding-right:64px}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.show{position:absolute;right:4px;top:4px;height:32px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--ink2);font:500 13px Inter,system-ui,sans-serif;cursor:pointer}
+.go{height:40px;border:0;border-radius:8px;background:var(--brand);color:#fff;font:500 14px Inter,system-ui,sans-serif;cursor:pointer}
+.msg{margin:0;padding:8px 12px;border-radius:8px;font-size:13px}.err{background:var(--badBg);color:var(--bad)}.note{background:var(--brandSoft);color:var(--brand)}
+.foot{margin:0;color:var(--ink3);font-size:12px;line-height:18px;text-align:center}</style></head><body><main>${inner}</main>
+<script>for(const b of document.querySelectorAll('.show'))b.hidden=false,b.addEventListener('click',()=>{const i=b.previousElementSibling,on=i.type==='password';i.type=on?'text':'password';b.textContent=on?'Hide':'Show';b.setAttribute('aria-pressed',String(on))})</script></body></html>`;
+const loginPage = (msg = '', name = '', note = '') =>
+  shell('Sign in', `<div class="logo"><i aria-hidden="true">◆</i>DS Studio</div><form method="post" action="/login"><h1>Sign in</h1><p class="sub">Use the username and password you were given.</p>${note ? `<p class="msg note" role="status">${escHtml(note)}</p>` : ''}${msg ? `<p class="msg err" role="alert">${escHtml(msg)}</p>` : ''}<div class="fld"><label for="u">Username</label><input id="u" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required value="${escHtml(name)}" ${name ? '' : 'autofocus'}></div><div class="fld"><label for="pw">Password</label><div class="pw"><input id="pw" name="password" type="password" autocomplete="current-password" required ${name ? 'autofocus' : ''}><button type="button" class="show" aria-pressed="false" aria-label="Show password" hidden>Show</button></div></div><button type="submit" class="go">Sign in</button></form><p class="foot">Forgot your password? Ask whoever runs DS Studio to reset it.<br>You can change it any time on your Profile page.</p>`);
 const html = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...headers });
   res.end(body);
@@ -97,15 +120,16 @@ async function gate(req, res, url) {
       const name = (f.get('username') ?? '').trim().toLowerCase();
       if (!verify(name, f.get('password') ?? '')) return fail(`login:${ip}`), html(res, 401, loginPage('That username and password don’t match.', name)), true;
       failures.delete(`login:${ip}`);
-      startSession(res, req, name);
+      res.writeHead(303, { location: '/', 'cache-control': 'no-store', 'set-cookie': newSession(req, name) });
+      res.end();
       return true;
     }
-    return html(res, 200, loginPage()), true;
+    return html(res, 200, loginPage('', '', url.searchParams.has('out') ? 'You’re signed out.' : '')), true;
   }
   if (url.pathname === '/logout') {
     const t = cookieToken(req);
     if (t) logins.delete(t);
-    res.writeHead(303, { location: '/login', 'set-cookie': 'ds_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
+    res.writeHead(303, { location: '/login?out', 'set-cookie': 'ds_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
     res.end();
     return true;
   }
@@ -123,24 +147,41 @@ async function gate(req, res, url) {
     } else plain(res, 401, { error: 'Sign in to DS Studio first' });
     return true;
   }
-  if (url.pathname === '/api/me') return plain(res, 200, { name, accounts: true }), true;
+  if (url.pathname === '/api/me') {
+    const u = findUser(name);
+    return plain(res, 200, { name, accounts: true, created: u?.created ?? null, changed: u?.changed ?? null, devices: devices(name), minPassword: MIN_PASSWORD }), true;
+  }
   if (url.pathname === '/account') {
-    if (req.method !== 'POST') return html(res, 200, accountPage(name)), true;
-    if (!sameOrigin(req)) return html(res, 403, accountPage(name, 'Change your password from this page.')), true;
+    res.writeHead(303, { location: '/#/profile', 'cache-control': 'no-store' });
+    res.end();
+    return true;
+  }
+  if (url.pathname.startsWith('/api/account/')) {
+    if (req.method !== 'POST') return plain(res, 405, { error: 'Use POST' }), true;
+    if (!sameOrigin(req)) return plain(res, 403, { error: 'Change your sign-in from DS Studio’s own Profile page.' }), true;
+    if (url.pathname === '/api/account/sign-out-others') {
+      const mine = cookieToken(req);
+      let ended = 0;
+      for (const [t, s] of logins) if (s.name === name && t !== mine) ended += live(s) ? 1 : 0, logins.delete(t);
+      return plain(res, 200, { ended }), true;
+    }
+    if (url.pathname !== '/api/account/password') return plain(res, 404, { error: 'Not found' }), true;
     const ip = clientIp(req);
-    if (blocked(`login:${ip}`)) return html(res, 429, accountPage(name, 'Too many attempts. Try again in 15 minutes.')), true;
-    const f = new URLSearchParams(await body(req, 4096));
-    const next = f.get('next') ?? '';
-    if (!verify(name, f.get('current') ?? '')) return fail(`login:${ip}`), html(res, 400, accountPage(name, 'Your current password isn’t right.')), true;
-    if (next !== (f.get('again') ?? '')) return html(res, 400, accountPage(name, 'The two new passwords don’t match.')), true;
+    if (blocked(`login:${ip}`)) return plain(res, 429, { error: 'Too many attempts. Try again in 15 minutes.', field: 'current' }), true;
+    let f;
+    try {
+      f = JSON.parse(await body(req, 4096));
+    } catch {
+      return plain(res, 400, { error: 'Send { current, next, again } as JSON.' }), true;
+    }
+    const next = String(f?.next ?? '');
+    if (!verify(name, String(f?.current ?? ''))) return fail(`login:${ip}`), plain(res, 400, { error: 'Your current password isn’t right.', field: 'current' }), true;
     const problem = passwordProblem(name, next);
-    if (problem) return html(res, 400, accountPage(name, problem)), true;
-    setPassword(name, next); // ends every other sign-in for this account
-    const token = randomBytes(32).toString('base64url');
-    const issued = Date.now();
-    logins.set(token, { name, issued, exp: issued + LOGIN_TTL });
-    const secure = remote(req) ? '; Secure' : '';
-    html(res, 200, accountPage(name, 'Password changed.', true), { 'set-cookie': `ds_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${LOGIN_TTL / 1000}${secure}` });
+    if (problem) return plain(res, 400, { error: problem, field: 'next' }), true;
+    if (next !== String(f?.again ?? '')) return plain(res, 400, { error: 'The two new passwords don’t match.', field: 'again' }), true;
+    const changed = setPassword(name, next); // ends every other sign-in for this account
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'set-cookie': newSession(req, name) });
+    res.end(JSON.stringify({ ok: true, changed }));
     return true;
   }
   return false;
