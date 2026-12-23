@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { capture, findChrome } from '../src/capture.ts';
+import { capture, findChrome, sitemapUrls } from '../src/capture.ts';
 import { aggregate, elementKey, placesOf } from '../../web/src/discovery.ts';
 
 const ROUTES: Record<string, string> = { '/': 'index.html', '/efficacy': 'efficacy.html', '/safety': 'safety.html', '/robots.txt': 'robots.txt' };
@@ -118,4 +118,18 @@ test('captures a folder of HTML emails as the brand’s email set', { skip: !fin
   const shot = file.pages.flatMap((p) => p.elements).find((e) => e.shots);
   assert.ok(shot?.shots?.default && shot.shots.context, 'emails get a picture and its place in the email');
   assert.ok(!shot.shots.hover && !shot.shots.mobile && (shot.states ?? []).length === 0, 'no states or mobile pass for email');
+});
+
+test('crawl every page: the sitemap lists pages, follows indexes and drops other sites', async () => {
+  const files: Record<string, string> = {
+    'https://brand.com/robots.txt': 'User-agent: *\nDisallow: /admin\nSitemap: https://brand.com/sitemap_index.xml\n',
+    'https://brand.com/sitemap_index.xml': '<?xml version="1.0"?><sitemapindex><sitemap><loc>https://brand.com/pages.xml</loc></sitemap><sitemap><loc>https://brand.com/pages.xml</loc></sitemap></sitemapindex>',
+    'https://brand.com/pages.xml': '<urlset><url><loc>https://brand.com/</loc></url><url><loc> <![CDATA[https://brand.com/hcp/dosing?a=1&amp;b=2]]></loc></url><url><loc>https://brand.com/safety#top</loc></url><url><loc>https://other.com/x</loc></url></urlset>',
+  };
+  const got = await sitemapUrls('https://brand.com', async (u) => files[u] ?? null);
+  assert.deepEqual(got, ['https://brand.com/', 'https://brand.com/hcp/dosing?a=1&b=2', 'https://brand.com/safety']);
+  // No Sitemap line: the usual /sitemap.xml is tried.
+  const plain = await sitemapUrls('https://x.com', async (u) => (u === 'https://x.com/sitemap.xml' ? '<urlset><url><loc>https://x.com/a</loc></url></urlset>' : null));
+  assert.deepEqual(plain, ['https://x.com/a']);
+  assert.deepEqual(await sitemapUrls('https://none.com', async () => null), []);
 });

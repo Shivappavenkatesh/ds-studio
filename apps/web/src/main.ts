@@ -57,6 +57,9 @@ import {
 } from './mvp.ts';
 import { tokens } from './tokensExport.ts';
 import { checkRow, initials, profileUI, profileView, pwChecks, type Me } from './profile.ts';
+import { MAX_UPLOADS } from './manualScreens.ts';
+import { addUpload, hasManual, manualOf, removeUpload, retagUpload, startManual, togglePreset, withManual } from './mvp.ts';
+import { SPECS as LIBRARY } from './specs.ts';
 import { recordEvidence } from './evidence.ts';
 import { KINDS, type Kind } from './discovery.ts';
 import { UP_ROUTES, connectRemote, isMvp, isUplift, load, newProject, reset, save, type AppState, type MP, type Project, type UpRoute } from './state.ts';
@@ -464,7 +467,7 @@ function pollCapture(id: string): void {
           return here();
         }
         const m = p.mvp;
-        m.discovery = adoptDiscovery(m, r.discovery);
+        m.discovery = hasManual(m) ? withManual(m, adoptDiscovery(m, r.discovery)) : adoptDiscovery(m, r.discovery);
         m.crawl = 100;
         delete m.capture;
         p.updated = 'just now';
@@ -611,9 +614,99 @@ const splitLast = (arg: string): [string, string] => {
   const i = arg.lastIndexOf('|');
   return i < 0 ? [arg, ''] : [arg.slice(0, i), arg.slice(i + 1)];
 };
+/** Who is adding something by hand: the signed-in account, else a generic name. */
+const actor = () => account?.name ?? 'Designer';
+/**
+ * Shrinks a screenshot to at most 960px wide (JPEG) so projects stay small, and reads its main colors: the most
+ * common shades, skipping the near-white and near-black of backgrounds and text.
+ */
+async function readShot(file: File): Promise<{ image: string; colors: string[] }> {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 960 / bmp.width, 1600 / bmp.height);
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round(bmp.width * scale));
+  cv.height = Math.max(1, Math.round(bmp.height * scale));
+  const cx = cv.getContext('2d') as CanvasRenderingContext2D;
+  cx.fillStyle = '#fff';
+  cx.fillRect(0, 0, cv.width, cv.height);
+  cx.drawImage(bmp, 0, 0, cv.width, cv.height);
+  const image = cv.toDataURL('image/jpeg', 0.82);
+  const sm = document.createElement('canvas');
+  sm.width = 64;
+  sm.height = Math.max(1, Math.round((64 * cv.height) / cv.width));
+  const sx = sm.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
+  sx.drawImage(cv, 0, 0, sm.width, sm.height);
+  const px = sx.getImageData(0, 0, sm.width, sm.height).data;
+  const bins = new Map<number, { n: number; r: number; g: number; b: number }>();
+  for (let i = 0; i < px.length; i += 4) {
+    const [r, g, b] = [px[i] as number, px[i + 1] as number, px[i + 2] as number];
+    const hi = Math.max(r, g, b);
+    const lo = Math.min(r, g, b);
+    if (hi > 240 && lo > 225) continue; // page background
+    if (hi < 28) continue; // black text
+    const k = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+    const x = bins.get(k) ?? { n: 0, r: 0, g: 0, b: 0 };
+    x.n++, (x.r += r), (x.g += g), (x.b += b);
+    bins.set(k, x);
+  }
+  const total = (px.length / 4) | 0;
+  const hex = (v: number) => Math.round(v).toString(16).padStart(2, '0');
+  const colors = [...bins.values()]
+    .filter((x) => x.n >= total * 0.01)
+    .sort((a, b) => b.n - a.n)
+    .map((x) => `#${hex(x.r / x.n)}${hex(x.g / x.n)}${hex(x.b / x.n)}`.toUpperCase())
+    .filter((h, i, all) => all.findIndex((o) => close(o, h)) === i)
+    .slice(0, 4);
+  return { image, colors };
+}
+/** Two colors a person would call the same. */
+function close(a: string, b: string): boolean {
+  const v = (h: string, i: number) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16);
+  return Math.abs(v(a, 0) - v(b, 0)) + Math.abs(v(a, 1) - v(b, 1)) + Math.abs(v(a, 2) - v(b, 2)) < 48;
+}
+async function addShots(p: MP, files: File[]): Promise<void> {
+  const m = p.mvp;
+  const spec = (document.getElementById('up-spec') as HTMLSelectElement | null)?.value ?? '';
+  const name = (document.getElementById('up-name') as HTMLInputElement | null)?.value.trim() ?? '';
+  const note = (document.getElementById('up-note') as HTMLInputElement | null)?.value.trim() ?? '';
+  const room = MAX_UPLOADS - manualOf(m).uploads.length;
+  const take = files.filter((f) => /^image\/(png|jpeg|webp)$/.test(f.type)).slice(0, Math.max(0, room));
+  if (!take.length) return toast(room <= 0 ? `A project holds up to ${MAX_UPLOADS} screenshots` : 'Choose PNG, JPEG or WebP pictures');
+  let added = 0;
+  for (const [i, f] of take.entries()) {
+    try {
+      const shot = await readShot(f);
+      const label = name ? (take.length > 1 ? `${name} ${i + 1}` : name) : f.name.replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' ');
+      if (addUpload(m, { spec, name: label, ...(note ? { note } : {}), ...shot, by: actor(), at: new Date().toISOString() })) added++;
+    } catch {
+      toast(`Couldn’t read ${f.name}`);
+    }
+  }
+  if (!added) return;
+  const sname = LIBRARY.find((s) => s.id === spec)?.name ?? 'component';
+  log(m, `${actor()} uploaded ${added === 1 ? 'a screenshot' : `${added} screenshots`} of ${sname}`);
+  p.updated = 'just now';
+  toast(`${added === 1 ? 'Screenshot' : `${added} screenshots`} added as ${sname}${files.length > take.length ? ` (${files.length - take.length} skipped)` : ''}`);
+  render();
+}
+
 root.addEventListener('change', (e) => {
   const el = e.target as HTMLInputElement;
   const p = parse().p;
+  if (p && isMvp(p) && el.dataset.retag) {
+    if (retagUpload(p.mvp, el.dataset.retag, el.value)) {
+      p.updated = 'just now';
+      toast(`Now tagged as ${LIBRARY.find((s) => s.id === el.value)?.name ?? el.value}`);
+      render();
+    }
+    return;
+  }
+  if (p && isMvp(p) && el.dataset.upload === 'shot') {
+    const files = [...(el.files ?? [])];
+    el.value = '';
+    void addShots(p, files);
+    return;
+  }
   if (!p || !isMvp(p) || el.type !== 'file' || !el.dataset.upload) return;
   const files = [...(el.files ?? [])];
   const f = files[0];
@@ -636,7 +729,7 @@ root.addEventListener('change', (e) => {
         return render();
       }
       ui.importError = null;
-      m.discovery = adoptDiscovery(m, r.discovery);
+      m.discovery = hasManual(m) ? withManual(m, adoptDiscovery(m, r.discovery)) : adoptDiscovery(m, r.discovery);
       m.crawl = 100;
       p.updated = 'just now';
       log(m, `Imported capture · ${r.discovery.pages.length} pages`);
@@ -823,12 +916,20 @@ root.addEventListener('click', (e) => {
     case 'insp':
       m.inspiration = m.inspiration.includes(arg) ? m.inspiration.filter((x) => x !== arg) : [...m.inspiration, arg];
       return render();
-    case 'crawl-opt':
-      m.crawlOpts = m.crawlOpts.includes(arg) ? m.crawlOpts.filter((x) => x !== arg) : [...m.crawlOpts, arg];
-      return save(state);
+    case 'crawl-opt': {
+      const on = !m.crawlOpts.includes(arg);
+      m.crawlOpts = on ? [...m.crawlOpts, arg] : m.crawlOpts.filter((x) => x !== arg);
+      // Crawling every page follows links too; not following links means not crawling every page.
+      if (on && arg === 'all-pages' && !m.crawlOpts.includes('links')) m.crawlOpts.push('links');
+      if (!on && arg === 'links') m.crawlOpts = m.crawlOpts.filter((x) => x !== 'all-pages');
+      return render();
+    }
     case 'start-discovery':
-      if (!intakeReady(m)) return toast('Add a brand book and a site first');
-      if (m.sample) {
+      if (!intakeReady(m)) return toast('Add a brand book, and a site or “no website to reference”');
+      if (m.noWebsite || !m.sites.length) {
+        m.crawl = m.crawl ?? 0;
+        log(m, 'Discovery started · screenshots and library presets, no website');
+      } else if (m.sample) {
         m.crawl = m.crawl ?? 0;
         log(m, `Crawl started · ${m.sites.length} sites`);
         tickCrawl();
@@ -844,6 +945,37 @@ root.addEventListener('click', (e) => {
       return go('discover', p);
     case 'capture-start':
       return void startCapture(p);
+    case 'no-website':
+      m.noWebsite = (t as HTMLInputElement).checked && !m.sites.length;
+      return render();
+    case 'preset': {
+      if (!togglePreset(m, arg, actor())) return render();
+      const s = LIBRARY.find((x) => x.id === arg);
+      log(m, `${actor()} ${manualOf(m).presets.includes(arg) ? 'picked' : 'removed'} the ${s?.name ?? arg} preset`);
+      p.updated = 'just now';
+      return render();
+    }
+    case 'preset-bulk': {
+      const want = arg === 'none' ? [] : LIBRARY.filter((s) => s.layer === arg).map((s) => s.id);
+      const now = manualOf(m).presets;
+      for (const id of arg === 'none' ? [...now] : want.filter((x) => !now.includes(x))) togglePreset(m, id, actor());
+      log(m, arg === 'none' ? `${actor()} cleared the library presets` : `${actor()} picked every ${arg} preset`);
+      p.updated = 'just now';
+      return render();
+    }
+    case 'upload-remove':
+      if (removeUpload(m, arg)) {
+        p.updated = 'just now';
+        toast('Screenshot removed');
+      }
+      return render();
+    case 'manual-build':
+      if (m.capture?.state === 'running') return toast('Wait for the capture to finish, or cancel it');
+      if (!startManual(m)) return toast('Add a screenshot or pick a preset first');
+      log(m, `Discovery built from ${manualOf(m).uploads.length} screenshots and ${manualOf(m).presets.length} presets`);
+      p.updated = 'just now';
+      toast('Discovery report ready: review it below');
+      return go('discover', p);
     case 'capture-cancel':
       if (m.capture?.job) void fetch(`/api/capture/cancel?job=${encodeURIComponent(m.capture.job)}`, { method: 'POST' });
       delete m.capture;

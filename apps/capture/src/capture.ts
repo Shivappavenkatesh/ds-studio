@@ -23,6 +23,8 @@ export interface CaptureOptions {
   emails?: EmailInput[];
   /** Pages per site. */
   max?: number;
+  /** Crawl every page: start from the site's sitemap (robots.txt Sitemap lines, /sitemap.xml) as well as its links. */
+  sitemap?: boolean;
   /** Small page thumbnails kept in total. */
   thumbs?: number;
   /** Variants photographed in total: the first instance of each, with its states and at mobile width. 0 turns pictures off. */
@@ -285,6 +287,48 @@ async function disallowed(origin: string): Promise<string[]> {
   }
 }
 
+/**
+ * Every page address a site's sitemaps list: the Sitemap lines in robots.txt, or /sitemap.xml and
+ * /sitemap_index.xml. Sitemap indexes are followed, up to 25 files and 5000 addresses. Off-site addresses are dropped.
+ */
+export async function sitemapUrls(origin: string, get: (url: string) => Promise<string | null> = fetchText): Promise<string[]> {
+  const robots = (await get(`${origin}/robots.txt`)) ?? '';
+  const listed = robots.split(/\r?\n/).map((l) => /^\s*sitemap\s*:\s*(\S+)/i.exec(l)?.[1]).filter((x): x is string => !!x);
+  const todo = listed.length ? listed : [`${origin}/sitemap.xml`, `${origin}/sitemap_index.xml`];
+  const seen = new Set<string>();
+  const pages = new Set<string>();
+  for (let files = 0; todo.length && files < 25 && pages.size < 5000; files++) {
+    const file = todo.shift() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const xml = await get(file);
+    if (!xml) continue;
+    const index = /<sitemapindex[\s>]/i.test(xml);
+    for (const m of xml.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)/gi)) {
+      const raw = (m[1] ?? '').replace(/&amp;/g, '&');
+      let u: URL;
+      try {
+        u = new URL(raw, origin);
+      } catch {
+        continue;
+      }
+      if (u.origin !== origin) continue;
+      u.hash = '';
+      if (index || /\.xml(\.gz)?$/i.test(u.pathname)) todo.push(u.href);
+      else if (pages.size < 5000) pages.add(u.href);
+    }
+  }
+  return [...pages];
+}
+async function fetchText(url: string): Promise<string | null> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    return res.ok ? await res.text() : null;
+  } catch {
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------- emails
 const slugOf = (s: string) => s.toLowerCase().replace(/\.html?$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'email';
 /** The templates an email source points at, as URLs Chrome can open. */
@@ -324,6 +368,7 @@ export async function capture(opts: CaptureOptions): Promise<CaptureFile> {
       const blocked = opts.robots === false ? [] : await disallowed(start.origin);
       const queue = [start.href];
       const visited = new Set<string>();
+      if (opts.sitemap) for (const u of await sitemapUrls(start.origin)) if ((!prefix || new URL(u).pathname.startsWith(prefix)) && !queue.includes(u)) queue.push(u);
       let gate = site.type !== 'hcp' || opts.hcpGate === false;
       let kept = 0;
       let thumbs = 0;
@@ -371,6 +416,7 @@ export async function capture(opts: CaptureOptions): Promise<CaptureFile> {
         opts.onPage?.(fu.href, pages.length);
         for (const l of links) {
           const lu = new URL(l);
+          lu.hash = '';
           if (lu.origin === start.origin && (!prefix || lu.pathname.startsWith(prefix)) && !visited.has(lu.href) && !queue.includes(lu.href)) queue.push(lu.href);
         }
       }

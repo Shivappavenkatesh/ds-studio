@@ -5,7 +5,7 @@
  */
 
 import { SPECS, specFor, type Spec } from './specs.ts';
-import { KIND_META, KINDS, PAGE_TYPES, SITE_TYPES, emailSite, hostOf, isEmailUrl, pagePath, sampleCapture, aggregate, siteLabel, type Discovery, type Kind, type Layer, type PageSum, type SampleSite, type SiteInput, type Variant } from './discovery.ts';
+import { KIND_META, KINDS, PAGE_TYPES, SITE_TYPES, emailSite, hostOf, isEmailUrl, isManual, pagePath, sampleCapture, aggregate, siteLabel, type Discovery, type Kind, type Layer, type PageSum, type SampleSite, type SiteInput, type Variant } from './discovery.ts';
 
 export type Step = 'intake' | 'discover' | 'consolidate' | 'foundations' | 'components' | 'brands' | 'approve' | 'pilot' | 'deliver';
 export const STEPS: { id: Step; label: string }[] = [
@@ -158,11 +158,15 @@ export interface CaptureRun {
   max: number;
 }
 /** What the capture tool is asked to do, from intake: the sites, the emails and the crawl settings. */
-export function captureRequest(m: MvpState): { sites: SiteInput[]; emails: { src: string; brand: string }[]; max: number; robots: boolean; hcpGate: boolean } {
+/** Pages per site: the home page only, up to 40 by following links, or every page (sitemap and links) up to 500. */
+export const ALL_PAGES_MAX = 500;
+export function captureRequest(m: MvpState): { sites: SiteInput[]; emails: { src: string; brand: string }[]; max: number; sitemap: boolean; robots: boolean; hcpGate: boolean } {
+  const all = m.crawlOpts.includes('all-pages');
   return {
     sites: m.sites.map(({ url, type, brand }) => ({ url, type, brand })),
     emails: hasEmail(m) ? emailsOf(m).map(({ src, brand }) => ({ src, brand })) : [],
-    max: m.crawlOpts.includes('links') ? 40 : 1,
+    max: all ? ALL_PAGES_MAX : m.crawlOpts.includes('links') ? 40 : 1,
+    sitemap: all,
     robots: m.crawlOpts.includes('robots'),
     hcpGate: m.crawlOpts.includes('hcp-gate'),
   };
@@ -309,6 +313,10 @@ export interface MvpState {
   evidence?: Record<string, EvidenceInput>;
   /** Proof components: the person-written parts of their four written pages, and their sign-offs. */
   docs?: Record<string, SpecDocs>;
+  /** Components a designer added by hand: screenshots tagged as library components, and library presets picked. */
+  manual?: ManualSources;
+  /** The client has no website to capture: discovery starts from screenshots and library presets only. */
+  noWebsite?: boolean;
   /** Who approved each review item, and when. */
   approvals?: Record<string, Signed>;
   proofReviews?: ProofReviews;
@@ -320,7 +328,8 @@ export const INDUSTRIES = ['Pharma & life sciences', 'Medical devices', 'Consume
 /** Reference systems: each lends a working method (structure, token levels, status labels, contribution criteria), never its look. */
 export const INSPIRATION = ['Carbon', 'Material', 'Atlassian', 'GOV.UK'];
 export const CRAWL_OPTS: { id: string; label: string }[] = [
-  { id: 'links', label: 'Follow links within each site' },
+  { id: 'links', label: 'Follow links within each site (up to 40 pages a site)' },
+  { id: 'all-pages', label: 'Crawl every page: read the sitemap and follow every link (up to 500 pages a site; takes much longer)' },
   { id: 'hcp-gate', label: 'Pass the “I am a healthcare professional” gate on HCP pages' },
   { id: 'robots', label: 'Respect robots.txt' },
   { id: 'pdfs', label: 'Include PDFs and downloadable PI' },
@@ -336,7 +345,7 @@ export const brandName = (m: MvpState, id: string) => m.brands.find((b) => b.id 
 export const channelsOf = (m: MvpState): Channel[] => ['web', ...(m.channels ?? []).filter((c) => c !== 'web')];
 export const hasEmail = (m: MvpState) => channelsOf(m).includes('email');
 export const emailsOf = (m: MvpState): EmailSource[] => m.emails ?? [];
-export const intakeReady = (m: MvpState) => m.books.length > 0 && m.sites.length > 0;
+export const intakeReady = (m: MvpState) => m.books.length > 0 && (m.sites.length > 0 || !!m.noWebsite);
 /** What still stops a real capture: written permission, naming every HCP-gated site the crawler would pass. */
 export function permissionGaps(m: MvpState): string[] {
   const pm = m.permission;
@@ -432,7 +441,8 @@ export function groups(d: Discovery, splits: Split[] = []): Group[] {
   }
   for (const g of out) {
     // A group the team split off on purpose is not offered for merging back.
-    const sib = g.split ? undefined : out.filter((x) => x.kind === g.kind && x.id !== g.id).sort((a, b) => b.pages - a.pages)[0];
+    // Nor is a group made only of a designer's screenshots or presets: they chose it on purpose.
+    const sib = g.split || g.variants.every(isManual) ? undefined : out.filter((x) => x.kind === g.kind && x.id !== g.id).sort((a, b) => b.pages - a.pages)[0];
     if (sib && g.layer === 'core' && g.pages <= TINY_PAGES && sib.pages > g.pages) g.decide = { into: sib.id, intoName: sib.name };
   }
   return out.sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || b.pages - a.pages);
@@ -1087,6 +1097,121 @@ export function pilotRows(m: MvpState, d: Discovery, url: string) {
   }).filter((r) => r.variant);
   const mapped = rows.filter((r) => r.component).length;
   return { page, rows, mapped, coverage: rows.length ? Math.round((mapped / rows.length) * 100) : 0, before: page?.values ?? 0 };
+}
+
+// ---------------------------------------------------------------- manual sources: screenshots and library presets
+/** A screenshot a designer uploaded of a component they want, tagged as one of the library components. */
+export interface Upload {
+  id: string;
+  /** The library component it shows (a Spec id). */
+  spec: string;
+  /** What the designer calls it, like "Primary CTA on the dosing page". */
+  name: string;
+  note?: string;
+  /** JPEG data URL, shrunk in the browser to at most 960px wide. */
+  image: string;
+  /** The main colors in the picture, most used first. */
+  colors: string[];
+  by: string;
+  at: string;
+}
+export interface ManualSources {
+  uploads: Upload[];
+  /** Library components picked as a starting point (Spec ids). */
+  presets: string[];
+  /** Who picked each preset. */
+  presetBy?: Record<string, string>;
+}
+/** The found role a library component stands for, when the spec doesn't name one. */
+const DEFAULT_ROLE: Partial<Record<Kind, string>> = { link: 'standalone', dropdown: 'select', hero: 'hero', card: 'content', accordion: 'accordion', tabs: 'pill', table: 'data', alert: 'info', isi: 'pinned', 'hcp-gate': 'interstitial' };
+export const specRole = (s: Spec): { kind: Kind; role: string } => {
+  const kind = s.kinds[0] as Kind;
+  return { kind, role: s.roles?.[0] ?? DEFAULT_ROLE[kind] ?? kind };
+};
+export const manualOf = (m: MvpState): ManualSources => m.manual ?? { uploads: [], presets: [] };
+export const hasManual = (m: MvpState) => manualOf(m).uploads.length > 0 || manualOf(m).presets.length > 0;
+/** Where manual variants say they were found, in place of a site. */
+export const UPLOAD_SITE = 'Uploaded screenshots';
+export const PRESET_SITE = 'Library presets';
+/** The designer's screenshots and presets, as variants: they then go through the capture review like anything found. */
+export function manualVariants(m: MvpState): Variant[] {
+  const ms = manualOf(m);
+  const ups = ms.uploads.flatMap((u): Variant[] => {
+    const s = SPECS.find((x) => x.id === u.spec);
+    if (!s) return [];
+    return [{ id: `up-${u.id}`, ...specRole(s), ...(u.colors[0] ? { fill: u.colors[0] } : {}), pages: 0, uses: 1, sites: [UPLOAD_SITE], example: u.name, name: u.name, shots: { default: u.image }, origin: 'upload', addedBy: u.by, addedAt: u.at, ...(u.note ? { note: u.note } : {}) }];
+  });
+  const pre = ms.presets.flatMap((id): Variant[] => {
+    const s = SPECS.find((x) => x.id === id);
+    return s ? [{ id: `lib-${s.id}`, ...specRole(s), pages: 0, uses: 0, sites: [PRESET_SITE], example: s.name, name: s.name, origin: 'preset', ...(ms.presetBy?.[s.id] ? { addedBy: ms.presetBy[s.id] } : {}) }] : [];
+  });
+  return [...ups, ...pre];
+}
+/**
+ * The discovery with the designer's screenshots and presets in it. Earlier manual variants are replaced, so this can
+ * run after every change. With no capture, it is a discovery of its own ('manual'): no pages, no sites.
+ */
+export function withManual(m: MvpState, base?: Discovery, at = new Date().toISOString()): Discovery {
+  const d: Discovery = base ?? { source: 'manual', capturedAt: at, sites: [], pages: [], colors: [], fonts: [], sizes: [], spacing: [], grids: [], variants: [] };
+  const variants = [...d.variants.filter((v) => !isManual(v)), ...manualVariants(m)];
+  const colors = d.colors.map((c) => ({ ...c, sites: c.sites.filter((x) => x !== UPLOAD_SITE) })).filter((c) => c.uses > 0 && (c.sites.length || c.pages));
+  for (const u of manualOf(m).uploads)
+    for (const hex of u.colors) {
+      const c = colors.find((x) => x.hex.toLowerCase() === hex.toLowerCase());
+      if (c) {
+        if (!c.sites.includes(UPLOAD_SITE)) c.sites.push(UPLOAD_SITE);
+      } else colors.push({ hex, uses: 1, pages: 0, sites: [UPLOAD_SITE] });
+    }
+  return { ...d, variants, colors };
+}
+/** Puts the latest screenshots and presets into the project's discovery, unless the capture review is locked. */
+export function refreshManual(m: MvpState): void {
+  if (m.discovery && !captureLocked(m)) m.discovery = withManual(m, m.discovery);
+}
+export function addUpload(m: MvpState, u: Omit<Upload, 'id'>): Upload | null {
+  if (captureLocked(m) || !SPECS.some((s) => s.id === u.spec) || !u.image.startsWith('data:image/')) return null;
+  const ms = (m.manual ??= { uploads: [], presets: [] });
+  let n = ms.uploads.length + 1;
+  while (ms.uploads.some((x) => x.id === `u${n}`)) n++;
+  const up: Upload = { ...u, id: `u${n}`, name: u.name.trim() || (SPECS.find((s) => s.id === u.spec)?.name ?? 'Component') };
+  ms.uploads.push(up);
+  refreshManual(m);
+  return up;
+}
+export function removeUpload(m: MvpState, id: string): boolean {
+  const ms = m.manual;
+  if (!ms || captureLocked(m) || !ms.uploads.some((u) => u.id === id)) return false;
+  ms.uploads = ms.uploads.filter((u) => u.id !== id);
+  if (m.captureReview) delete m.captureReview.groups[`up-${id}`];
+  refreshManual(m);
+  return true;
+}
+export function retagUpload(m: MvpState, id: string, spec: string): boolean {
+  const u = m.manual?.uploads.find((x) => x.id === id);
+  if (!u || captureLocked(m) || !SPECS.some((s) => s.id === spec)) return false;
+  u.spec = spec;
+  refreshManual(m);
+  return true;
+}
+export function togglePreset(m: MvpState, id: string, by: string): boolean {
+  if (captureLocked(m) || !SPECS.some((s) => s.id === id)) return false;
+  const ms = (m.manual ??= { uploads: [], presets: [] });
+  if (ms.presets.includes(id)) {
+    ms.presets = ms.presets.filter((x) => x !== id);
+    if (ms.presetBy) delete ms.presetBy[id];
+  } else {
+    ms.presets.push(id);
+    (ms.presetBy ??= {})[id] = by;
+  }
+  refreshManual(m);
+  return true;
+}
+/** Starts discovery from the screenshots and presets alone: for clients with no website, or to skip the crawl. */
+export function startManual(m: MvpState, at = new Date().toISOString()): boolean {
+  if (m.discovery || !hasManual(m)) return false;
+  m.discovery = withManual(m, undefined, at);
+  m.crawl = 0;
+  return true;
 }
 
 // ---------------------------------------------------------------- journey state

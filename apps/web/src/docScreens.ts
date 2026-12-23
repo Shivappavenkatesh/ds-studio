@@ -292,7 +292,7 @@ function evidence(c: Ctx): string {
   const dd = m.docs?.[s.id] ?? {};
   const e = specEvidence(m, d, s, t);
   const found = coveredBy(m, d, s);
-  const needNote = !e.need.pages && !e.need.page && dd.request ? `Requested by ${dd.request.by}: ${dd.request.why}` : undefined;
+  const needNote = !e.need.pages && !e.need.page && dd.request ? `Requested by ${dd.request.by}: ${dd.request.why}` : !e.need.pages && !e.need.page ? e.need.manual : undefined;
   const request = !found.length || dd.request
     ? card(title('Requested by a reviewer'), dd.request ? `<span style="font-size:13px">${esc(dd.request.by)}: ${esc(dd.request.why)}</span>` : `<div style="display:grid;gap:8px"><input type="text" id="doc-req-by-${s.id}" placeholder="Reviewer’s name" aria-label="Who requested it" style="${input}"><input type="text" id="doc-req-why-${s.id}" placeholder="What the client needs it for" aria-label="Why it is needed" style="${input}"><div>${btn('sec', 'Record the request', { 'data-action': 'doc-request', 'data-arg': s.id }, 'check')}</div></div>`, 'The capture didn’t find it on the client’s sites. A named reviewer’s request counts as Need; “most systems have one” doesn’t.')
     : '';

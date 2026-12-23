@@ -255,7 +255,7 @@ const json = (res, status, data) => {
 };
 
 // ---------------------------------------------------------------- capture jobs
-//   POST /api/capture/start         { sites:[{url,type,brand}], emails:[{src,brand}], max, robots, hcpGate } → { job }
+//   POST /api/capture/start         { sites:[{url,type,brand}], emails:[{src,brand}], max, sitemap, robots, hcpGate } → { job }
 //   GET  /api/capture/status?job=   { state, pages, last, perSite, error, log }
 //   GET  /api/capture/result?job=   the capture file, once state is "done"
 //   POST /api/capture/cancel?job=
@@ -302,11 +302,12 @@ async function captureApi(req, res, url) {
     for (const [k, old] of jobs) if (old.state === 'running' && old.project === data.project) old.child.kill(), jobs.delete(k);
     const job = randomUUID();
     const out = join(tmpdir(), `ds-studio-capture-${job}.json`);
-    const max = Math.max(1, Math.min(200, Number(data.max) || 40));
+    const max = Math.max(1, Math.min(500, Number(data.max) || 40));
     const args = [captureMain, '--out', out, '--max', String(max)];
     for (const s of sites) args.push('--site', `${s.url},${s.type},${s.brand}`);
     for (const e of emails) args.push('--email', `${e.src.trim()},${e.brand}`);
     if (data.robots === false) args.push('--no-robots');
+    if (data.sitemap === true) args.push('--sitemap');
     if (data.hcpGate === false) args.push('--no-hcp-gate');
     // An argument list, not a shell string: nothing in a URL or path is interpreted.
     const child = spawn(process.execPath, args, { cwd: repoRoot, windowsHide: true });

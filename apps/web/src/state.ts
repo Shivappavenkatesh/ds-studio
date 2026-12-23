@@ -123,7 +123,8 @@ export function load(): AppState {
 let remote: 'off' | 'loading' | 'on' = 'off';
 let remoteTimer: ReturnType<typeof setTimeout> | undefined;
 export const remoteState = () => remote;
-const servedHere = () => typeof location !== 'undefined' && location.protocol.startsWith('http');
+// Read through globalThis so this file also typechecks (and runs) in Node, where tests render screens.
+const servedHere = () => !!(globalThis as { location?: { protocol: string } }).location?.protocol.startsWith('http');
 function pushRemote(s: AppState): void {
   clearTimeout(remoteTimer);
   remoteTimer = setTimeout(() => {

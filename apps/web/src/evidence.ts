@@ -9,7 +9,7 @@
  * Proof only counts checks that ran. Checks that need a coded component are listed as not run.
  */
 
-import type { Discovery, Kind } from './discovery.ts';
+import { isManual, type Discovery, type Kind, type Variant } from './discovery.ts';
 import { colorPlan, coreTheme, paletteOf, statusOf, themes, type Component, type MvpState, type Palette } from './mvp.ts';
 
 // ---------------------------------------------------------------- standards
@@ -188,10 +188,21 @@ export interface ThemeProof {
   checks: ProofCheck[];
 }
 export interface Evidence {
-  need: { done: boolean; pages: number; sites: string[]; sample: boolean; page?: string };
+  need: { done: boolean; pages: number; sites: string[]; sample: boolean; page?: string; manual?: string };
   precedent: { done: boolean; sources: string[]; note: string; needed: number };
   standard: { done: boolean; std: Standard; regulatory: string };
   proof: { done: boolean; byTheme: ThemeProof[]; failed: number; ran: number };
+}
+/** How designers showed they need it: uploaded screenshots and library presets, with who added them. */
+export function manualNeed(vs: Variant[]): { manual?: string } {
+  const ups = vs.filter((v) => v.origin === 'upload');
+  const pre = vs.filter((v) => v.origin === 'preset');
+  const who = (xs: Variant[]) => [...new Set(xs.map((v) => v.addedBy).filter(Boolean))].join(', ');
+  const parts = [
+    ups.length && `Shown in ${ups.length === 1 ? 'an uploaded screenshot' : `${ups.length} uploaded screenshots`}${who(ups) ? ` by ${who(ups)}` : ''}`,
+    pre.length && `Picked from the library presets${who(pre) ? ` by ${who(pre)}` : ''}`,
+  ].filter(Boolean);
+  return parts.length ? { manual: `${parts.join('. ')}.` } : {};
 }
 /** The look each theme draws a component with. Pharma components keep the core brand color, except the gate and clinical data. */
 export function looks(m: MvpState, d: Discovery, c: Pick<Component, 'kind' | 'layer'>): { theme: string; look: Look }[] {
@@ -210,7 +221,7 @@ export function evidenceOf(m: MvpState, d: Discovery, c: Component): Evidence {
   const byTheme = looks(m, d, c).map(({ theme, look }) => ({ theme, checks: proofChecks(c, look) }));
   const all = byTheme.flatMap((t) => t.checks);
   return {
-    need: { done: c.pages > 0 || !!c.addedOn, pages: c.pages, sites, sample: d.source === 'sample', ...(c.addedOn ? { page: c.addedOn } : {}) },
+    need: { done: c.pages > 0 || !!c.addedOn || c.variants.some(isManual), pages: c.pages, sites: sites.filter((x) => x.includes('://') || x.includes('.')), sample: d.source === 'sample', ...(c.addedOn ? { page: c.addedOn } : {}), ...manualNeed(c.variants) },
     precedent: { done: sources.length >= precedentNeeded(c) && !!note, sources, note, needed: precedentNeeded(c) },
     standard: { done: st.wcag.length > 0 && (!st.regulated || !!regulatory), std: st, regulatory },
     proof: { done: all.length > 0 && all.every((x) => x.pass), byTheme, failed: all.filter((x) => !x.pass).length, ran: all.length },

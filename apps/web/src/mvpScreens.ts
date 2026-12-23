@@ -5,6 +5,7 @@
  * Everything shown is computed by mvp.ts from the Discovery, sample or captured.
  */
 
+import { manualSources } from './manualScreens.ts';
 import { badge, btn, esc, icon, iconBox, stageBanner, swatch, type Tone } from './ui.ts';
 import { KIND_META, KINDS, PAGE_TYPES, SITE_TYPES, WEB_SITE_TYPES, emailSite, hostOf, siteLabel, type Discovery, type Kind, type Variant } from './discovery.ts';
 import { figmaLibrary, summarize as librarySummary } from './figma.ts';
@@ -63,6 +64,8 @@ import {
   groupsOf,
   hasEmail,
   intakeReady,
+  hasManual,
+  manualOf,
   items,
   layoutsOf,
   maturity,
@@ -111,7 +114,7 @@ const stat = (label: string, value: string, tone = '') => `<div class="card stat
 const STATUS_TONE: Record<ItemStatus, Tone> = { draft: 'neutral', review: 'info', approved: 'ok', rejected: 'bad' };
 const STATUS_LABEL: Record<ItemStatus, string> = { draft: 'Draft', review: 'Under review', approved: 'Approved', rejected: 'Changes requested' };
 export const statusBadge = (s: ItemStatus) => badge(STATUS_TONE[s], STATUS_LABEL[s]);
-const sampleNote = (d: Discovery) => (d.source === 'sample' ? `<p class="faint" style="margin:0">Sample data: generated for this fictional client. Import a capture to see a real ecosystem.</p>` : `<p class="faint" style="margin:0">Captured ${esc(d.capturedAt.slice(0, 16).replace('T', ' '))} from the live sites.</p>`);
+const sampleNote = (d: Discovery) => (d.source === 'manual' ? `<p class="faint" style="margin:0">Built ${esc(d.capturedAt.slice(0, 16).replace('T', ' '))} from screenshots and library presets the designers added. No site was crawled.</p>` : d.source === 'sample' ? `<p class="faint" style="margin:0">Sample data: generated for this fictional client. Import a capture to see a real ecosystem.</p>` : `<p class="faint" style="margin:0">Captured ${esc(d.capturedAt.slice(0, 16).replace('T', ' '))} from the live sites.</p>`);
 /** Where a value came from: Found on the client's sources, Inferred from them, or a DS Studio Default. */
 export const originBadge = (o: Origin) => `<span title="${esc(ORIGIN_HELP[o])}">${badge(o === 'found' ? 'ok' : o === 'inferred' ? 'info' : 'neutral', ORIGIN_LABEL[o])}</span>`;
 const LIFE_TONE: Record<Lifecycle, Tone> = { draft: 'neutral', candidate: 'info', stable: 'ok' };
@@ -266,15 +269,16 @@ export function intake(p: MP): View {
   const ready = intakeReady(m);
   const emails = emailsOf(m).map((x) => `<div class="srow"><div class="sh">${iconBox('mail', 32)}<span class="sm"><b style="font-weight:500">${esc(x.src)}</b><span class="faint">Email templates · ${esc(brandName(m, x.brand))}</span></span><span class="sa">${locked ? '' : btn('ghost', '', { 'data-action': 'email-remove', 'data-arg': x.id, 'aria-label': `Remove ${x.src}` }, 'x')}</span></div></div>`).join('');
   return {
-    main: `${locked ? stageBanner('approved', 'Intake locked', 'Discovery has started from these inputs. Start a new project to change them.') : ready ? stageBanner('ready', 'Ready to discover', `${n(m.books.length, 'brand book')} and ${n(m.sites.length, 'site')}.`, btn('pri', 'Start discovery', { 'data-action': 'start-discovery' }, 'arrow-right')) : stageBanner('empty', 'Add what the client has', 'At least one brand book and one live site. Everything else is optional.')}
+    main: `${locked ? stageBanner('approved', 'Intake locked', 'Discovery has started from these inputs. Start a new project to change them.') : ready ? stageBanner('ready', 'Ready to discover', m.noWebsite ? `${n(m.books.length, 'brand book')}. No website: you’ll add screenshots and library presets next.` : `${n(m.books.length, 'brand book')} and ${n(m.sites.length, 'site')}.`, btn('pri', 'Start discovery', { 'data-action': 'start-discovery' }, 'arrow-right')) : stageBanner('empty', 'Add what the client has', 'At least one brand book, and a live site or “no website to reference”. Everything else is optional.')}
     <div class="card" style="display:grid;gap:12px"><div class="hrow">${title('Channels')}<span class="faint" style="font-size:13px">${esc(channelLine(m))}</span></div>${channelPicker(m.channels ?? ['web'], 'channel', locked)}</div>
     <div class="card" style="display:grid;gap:12px"><div class="hrow">${title('Brand books')}${badge('warn', 'Required')}</div>
       ${books || '<span class="faint">No brand books yet.</span>'}
       ${missing.length && m.books.length ? `<div class="note warn">${icon('alert', 16)}<span>No brand book for ${esc(missing.map((b) => b.name).join(', '))}: those themes will be derived from the live site only.</span></div>` : ''}
       ${locked ? '' : `<div class="addrow">${brandSel('book-brand')}<label class="btn">${icon('upload', 16)}Upload PDF<input type="file" accept=".pdf,application/pdf" data-upload="book" style="position:absolute;inset:0;opacity:0;cursor:pointer"></label></div>`}</div>
-    <div class="card" style="display:grid;gap:12px"><div class="hrow">${title('Websites')}${badge('warn', 'Required')}</div>
-      ${sites || '<span class="faint">No sites yet.</span>'}
-      ${locked ? '' : `<div class="addrow"><input type="url" id="site-url" placeholder="https://hcp.brand.com" data-enter="add-site" style="flex:2"><select id="site-type" aria-label="Site type">${WEB_SITE_TYPES.map((t) => `<option value="${t.id}">${esc(t.label)}</option>`).join('')}</select>${brandSel('site-brand')}${btn('sec', 'Add', { 'data-action': 'add-site' }, 'plus')}</div>`}</div>
+    <div class="card" style="display:grid;gap:12px"><div class="hrow">${title('Websites')}${m.noWebsite ? badge('neutral', 'None') : badge('warn', 'Required')}</div>
+      ${m.noWebsite ? '' : sites || '<span class="faint">No sites yet.</span>'}
+      <label style="display:flex;gap:10px;align-items:flex-start;cursor:${locked ? 'default' : 'pointer'}"><input type="checkbox" data-action="no-website" ${m.noWebsite ? 'checked' : ''} ${locked || m.sites.length ? 'disabled' : ''} style="margin-top:3px"><span style="display:grid;gap:2px"><span style="font-size:13px">This client has no website to reference</span><span class="faint" style="font-size:12px">${m.sites.length ? 'Remove the sites above to choose this.' : 'Discovery then starts from screenshots you upload and presets you pick from the library.'}</span></span></label>
+      ${locked || m.noWebsite ? '' : `<div class="addrow"><input type="url" id="site-url" placeholder="https://hcp.brand.com" data-enter="add-site" style="flex:2"><select id="site-type" aria-label="Site type">${WEB_SITE_TYPES.map((t) => `<option value="${t.id}">${esc(t.label)}</option>`).join('')}</select>${brandSel('site-brand')}${btn('sec', 'Add', { 'data-action': 'add-site' }, 'plus')}</div>`}</div>
     ${hasEmail(m) ? `<div class="card" style="display:grid;gap:12px"><div class="hrow">${title('Email templates')}${badge('neutral', 'Email channel')}</div>
       <p class="faint" style="margin:0">A folder of exported HTML emails (or Veeva Approved Email templates), a single .html file, or a “view in browser” link. The capture opens each one like a page.</p>
       ${emails || '<span class="faint">No email templates yet.</span>'}
@@ -287,10 +291,10 @@ export function intake(p: MP): View {
     <div class="card" style="display:grid;gap:12px"><div class="hrow">${title('Inspiration systems')}${badge('neutral', 'Optional')}</div>
       <p class="faint" style="margin:0">Reference structure only: naming, token tiers, documentation shape. Never their visual style.</p>
       <div class="chips">${INSPIRATION.map((x) => `<button type="button" class="chip" style="border:1px solid var(--line2)" data-action="insp" data-arg="${esc(x)}" aria-pressed="${m.inspiration.includes(x)}" ${locked ? 'disabled' : ''}>${esc(x)}</button>`).join('')}</div></div>`,
-    panel: `${title('Crawl settings')}
-      ${CRAWL_OPTS.map((o) => `<label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer"><input type="checkbox" data-action="crawl-opt" data-arg="${o.id}" ${m.crawlOpts.includes(o.id) ? 'checked' : ''} ${locked ? 'disabled' : ''}><span class="muted" style="font-size:13px">${esc(o.label)}</span></label>`).join('')}
+    panel: `${m.noWebsite ? `${title('Crawl settings')}<span class="faint" style="font-size:13px">No website, so nothing is crawled. You’ll add screenshots and pick library presets at Discover.</span>` : `${title('Crawl settings')}
+      ${CRAWL_OPTS.map((o) => `<label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer"><input type="checkbox" data-action="crawl-opt" data-arg="${o.id}" ${m.crawlOpts.includes(o.id) ? 'checked' : ''} ${locked ? 'disabled' : ''}><span class="muted" style="font-size:13px">${esc(o.label)}</span></label>`).join('')}`}
       ${title('Readiness')}
-      ${[['Brand book', m.books.length > 0], ['Live site', m.sites.length > 0], ['Every brand has a site', m.brands.every((b) => m.sites.some((s) => s.brand === b.id))], ...(hasEmail(m) ? [['Email templates (optional)', emailsOf(m).length > 0]] : [])].map(([l, ok]) => `<div class="hrow" style="justify-content:flex-start;gap:8px">${ok ? `<span class="ok">${icon('check', 16)}</span>` : `<span class="faint">${icon('alert', 16)}</span>`}<span class="muted" style="font-size:13px">${esc(String(l))}</span></div>`).join('')}
+      ${[['Brand book', m.books.length > 0], ...(m.noWebsite ? [['No website: screenshots and presets', true]] : [['Live site', m.sites.length > 0], ['Every brand has a site', m.brands.every((b) => m.sites.some((s) => s.brand === b.id))]]), ...(hasEmail(m) ? [['Email templates (optional)', emailsOf(m).length > 0]] : [])].map(([l, ok]) => `<div class="hrow" style="justify-content:flex-start;gap:8px">${ok ? `<span class="ok">${icon('check', 16)}</span>` : `<span class="faint">${icon('alert', 16)}</span>`}<span class="muted" style="font-size:13px">${esc(String(l))}</span></div>`).join('')}
       <div class="grow"></div>
       <div class="btns">${locked ? btn('pri', 'Go to discovery', { 'data-route': 'discover' }, 'arrow-right') : btn('pri', 'Start discovery', { 'data-action': 'start-discovery', disabled: !ready }, 'arrow-right')}</div>`,
   };
@@ -298,7 +302,7 @@ export function intake(p: MP): View {
 
 function permissionCard(p: MP): string {
   const m = p.mvp;
-  if (m.sample) return ''; // Sample data is generated, never captured.
+  if (m.sample || m.noWebsite) return ''; // Sample data is generated, and with no website nothing is captured.
   const pm = m.permission;
   const hcp = m.sites.filter((s) => s.type === 'hcp');
   const gaps = permissionGaps(m);
@@ -315,10 +319,10 @@ function permissionCard(p: MP): string {
 // ---------------------------------------------------------------- discover (1.2 crawl · 1.3 report)
 export function captureCommand(p: MP): string {
   const r = captureRequest(p.mvp);
-  const flags = `${r.robots ? '' : ' --no-robots'}${r.hcpGate ? '' : ' --no-hcp-gate'}`;
+  const flags = `${r.sitemap ? ' --sitemap' : ''}${r.robots ? '' : ' --no-robots'}${r.hcpGate ? '' : ' --no-hcp-gate'}`;
   return [`npm run capture -- --out capture.json --max ${r.max}${flags}`, ...r.sites.map((s) => `  --site ${s.url},${s.type},${s.brand}`), ...r.emails.map((x) => `  --email ${/\s/.test(x.src) ? `"${x.src}"` : x.src},${x.brand}`)].join(' \\\n');
 }
-const served = () => typeof location !== 'undefined' && location.protocol.startsWith('http');
+const served = () => !!(globalThis as { location?: { protocol: string } }).location?.protocol.startsWith('http');
 /** The manual route: run the tool yourself, then import its file. Used when the app is opened as a file, or as a fallback. */
 function manualCapture(p: MP, ui: MvpUI, open: boolean): string {
   const inner = `<p class="faint" style="margin:0">From the DS Studio folder, on a machine with Chrome or Edge. It writes capture.json; import that file here.</p>
@@ -343,12 +347,21 @@ export function discover(p: MP, ui: MvpUI): View {
       panel: `${title('Live')}${kv('Progress', `${pct}%`)}${kv('Sites', String(m.sites.length))}${kv('Settings', m.crawlOpts.length + ' options')}<div class="grow"></div><p class="faint" style="margin:0">Sample client: the crawl is simulated.</p>`,
     };
   }
+  if (!d && (m.noWebsite || !m.sites.length)) {
+    return {
+      main: `${stageBanner('empty', 'Show DS Studio the components', 'There is no website to crawl for this client. Upload screenshots of the components you want, pick presets from the library, or both. Then build the discovery report.')}
+      ${manualSources(m, { build: true })}`,
+      panel: `${title('Sources')}${kv('Website', 'None: no crawl')}${kv('Screenshots', String(manualOf(m).uploads.length))}${kv('Library presets', String(manualOf(m).presets.length))}<div class="grow"></div><p class="faint" style="margin:0">Screenshots are shrunk in your browser and kept in the project.</p>`,
+    };
+  }
   if (!d) {
     const r = captureRequest(m);
+    const running = m.capture?.state === 'running';
+    const extra = `<details class="card" style="display:grid;gap:12px" ${hasManual(m) ? 'open' : ''}><summary style="cursor:pointer;font-weight:600">Add screenshots or library presets <span class="faint" style="font-weight:400">· optional, joins the crawl’s results</span></summary><div style="display:grid;gap:16px;margin-top:12px">${manualSources(m, { build: !running, buildLabel: 'Skip the crawl: build from these only' })}</div></details>`;
     const c = m.capture;
     const targets = [...r.sites.map((s) => ({ key: hostOf(s.url), label: hostOf(s.url), sub: SITE_TYPES.find((t) => t.id === s.type)?.label ?? s.type, max: r.max })), ...[...new Set(r.emails.map((x) => x.brand))].map((b) => ({ key: emailSite(b), label: `Emails · ${brandName(m, b)}`, sub: 'Email templates', max: 0 }))];
     const sample = `<div class="card" style="display:grid;gap:8px">${title('Just exploring?')}<p class="faint" style="margin:0">Fill this project with generated sample data, clearly labelled as such, to walk through the rest of the journey.</p><div>${btn('sec', 'Use sample data (demo)', { 'data-action': 'use-sample' })}</div></div>`;
-    const panel = `${title('Sites to capture')}${m.sites.map((s) => kv(hostOf(s.url), SITE_TYPES.find((t) => t.id === s.type)?.label ?? s.type)).join('')}${r.emails.length ? `${title('Emails to capture')}${r.emails.map((x) => kv(x.src, brandName(m, x.brand))).join('')}` : ''}${title('Settings')}${kv('Pages per site', `up to ${r.max}`)}${kv('robots.txt', r.robots ? 'Respected' : 'Ignored')}${kv('HCP gate', r.hcpGate ? 'Confirmed once per site' : 'Not clicked')}<div class="grow"></div><p class="faint" style="margin:0">Pages are opened in headless Chrome on this machine. Only the summary is kept.</p>`;
+    const panel = `${title('Sites to capture')}${m.sites.map((s) => kv(hostOf(s.url), SITE_TYPES.find((t) => t.id === s.type)?.label ?? s.type)).join('')}${r.emails.length ? `${title('Emails to capture')}${r.emails.map((x) => kv(x.src, brandName(m, x.brand))).join('')}` : ''}${title('Settings')}${kv('Pages per site', r.sitemap ? `every page, up to ${r.max}` : `up to ${r.max}`)}${kv('robots.txt', r.robots ? 'Respected' : 'Ignored')}${kv('HCP gate', r.hcpGate ? 'Confirmed once per site' : 'Not clicked')}<div class="grow"></div><p class="faint" style="margin:0">Pages are opened in headless Chrome on this machine. Only the summary is kept.</p>`;
     if (c && c.state === 'running') {
       const rows = targets.map((t) => {
         const k = c.perSite[t.key] ?? 0;
@@ -360,7 +373,8 @@ export function discover(p: MP, ui: MvpUI): View {
       return {
         main: `${stageBanner('working', `Capturing ${n(targets.length, 'source')}`, 'Each site is opened in headless Chrome, its links followed, and colors, type, spacing and components recorded. The report opens by itself when it finishes.', btn('sec', 'Cancel', { 'data-action': 'capture-cancel' }), pct)}
       <div class="card pad0"><table><thead><tr><th>Source</th><th>Progress</th><th>Captured</th></tr></thead><tbody>${rows}</tbody></table></div>
-      ${c.last ? `<p class="faint" style="margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Now: ${esc(c.last)}</p>` : ''}`,
+      ${c.last ? `<p class="faint" style="margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Now: ${esc(c.last)}</p>` : ''}
+      ${extra}`,
         panel,
       };
     }
@@ -368,7 +382,7 @@ export function discover(p: MP, ui: MvpUI): View {
     if (served() && gaps.length && !c) {
       return {
         main: `${stageBanner('blocked', 'Written permission needed', `Capture starts only with the client’s written permission, naming any site behind a healthcare professional gate. ${gaps.join(' ')}`, btn('pri', 'Record it at Intake', { 'data-route': 'intake' }, 'arrow-right'))}
-      ${sample}`,
+      ${extra}${sample}`,
         panel,
       };
     }
@@ -376,13 +390,13 @@ export function discover(p: MP, ui: MvpUI): View {
       const failed = c?.state === 'failed' ? `<div class="note bad">${icon('alert', 16)}<span>The capture stopped: ${esc(c.error || 'unknown error')}. Check the addresses and that Chrome or Edge is installed, then try again.</span></div>` : '';
       return {
         main: `${stageBanner('empty', 'Capture the live sites', `DS Studio opens ${n(targets.length, 'source')} in headless Chrome on this machine and builds the discovery report. It takes a few minutes.`, btn('pri', c ? 'Try again' : 'Start capture', { 'data-action': 'capture-start' }, 'arrow-right'))}
-      ${failed}${manualCapture(p, ui, false)}${sample}`,
+      ${failed}${extra}${manualCapture(p, ui, false)}${sample}`,
         panel,
       };
     }
     return {
       main: `${stageBanner('empty', 'Capture the live sites', 'This copy of DS Studio is opened as a file, so it cannot start the capture itself. Run npm run web:serve and open http://localhost:5173 to capture with one click, or run the tool yourself below.')}
-      ${manualCapture(p, ui, true)}${sample}`,
+      ${extra}${manualCapture(p, ui, true)}${sample}`,
       panel,
     };
   }
@@ -397,19 +411,23 @@ export function discover(p: MP, ui: MvpUI): View {
   const thumbs = d.pages.filter((x) => x.thumb).slice(0, 8);
   const locked = captureLocked(m);
   const left = unreviewed(m, d).length;
+  const manualOnly = d.source === 'manual';
+  const ms = manualOf(m);
+  const what = manualOnly ? `${n(ms.uploads.length, 'screenshot')} and ${n(ms.presets.length, 'library preset')}` : `${d.pages.length} pages across ${n(d.sites.length, 'site')}`;
   const banner = locked
-    ? stageBanner('ready', 'Capture approved', `${d.pages.length} pages across ${n(d.sites.length, 'site')}. The design team confirmed what was found; it is locked.`, btn('pri', 'Consolidate', { 'data-route': 'consolidate' }, 'arrow-right'))
+    ? stageBanner('ready', 'Capture approved', `${what}. The design team confirmed what was found; it is locked.`, btn('pri', 'Consolidate', { 'data-route': 'consolidate' }, 'arrow-right'))
     : stageBanner(left ? 'blocked' : 'ready', left ? `Review the capture · ${n(left, 'group')} left` : 'Every group reviewed: approve the capture', 'Nothing is built from a client’s site until the design team confirms it was found and named correctly.');
   return {
     main: `${banner}
     ${captureReviewCard(p, ui)}
-    <div class="g4">${stat('Pages', String(d.pages.length))}${stat('Component variants', String(d.variants.length))}${stat('Colors', String(d.colors.length))}${stat('Type sizes', String(d.sizes.length))}</div>
-    <div class="g2"><div class="card" style="display:grid;gap:8px">${title('Sites')}${d.sites.map((s) => kv(`${siteLabel(s.url)} · ${brandName(m, s.brand)}`, s.type === 'email' ? n(s.pages, 'template') : n(s.pages, 'page'))).join('')}</div>
-      <div class="card" style="display:grid;gap:8px">${title('Page inventory')}${byType.map(({ t, k }) => kv(t.label, String(k))).join('')}</div></div>
+    <div class="g4">${manualOnly ? `${stat('Screenshots', String(ms.uploads.length))}${stat('Library presets', String(ms.presets.length))}` : `${stat('Pages', String(d.pages.length))}${stat('Component variants', String(d.variants.length))}`}${stat('Colors', String(d.colors.length))}${stat('Type sizes', String(d.sizes.length))}</div>
+    ${manualOnly ? '' : `<div class="g2"><div class="card" style="display:grid;gap:8px">${title('Sites')}${d.sites.map((s) => kv(`${siteLabel(s.url)} · ${brandName(m, s.brand)}`, s.type === 'email' ? n(s.pages, 'template') : n(s.pages, 'page'))).join('')}</div>
+      <div class="card" style="display:grid;gap:8px">${title('Page inventory')}${byType.map(({ t, k }) => kv(t.label, String(k))).join('')}</div></div>`}
     <div class="card pad0"><div style="padding:16px 18px 0">${title('Components found')}</div><div class="scroll"><table><thead><tr><th>Element</th><th>Layer</th><th>Variants</th><th>Pages</th><th>Fills seen</th></tr></thead><tbody>${kinds.map(kindRow).join('')}</tbody></table></div></div>
     <div class="g2"><div class="card" style="display:grid;gap:10px">${title(`Colors · ${d.colors.length}`)}<div style="display:flex;flex-wrap:wrap;gap:6px">${d.colors.slice(0, 32).map((c) => `<span title="${esc(c.hex)} · ${c.pages} pages">${swatch(c.hex, 26)}</span>`).join('')}</div></div>
       <div class="card" style="display:grid;gap:8px">${title(`Fonts · ${d.fonts.length}`)}${d.fonts.map((f) => kv(f.family, n(f.pages, 'page'))).join('')}<span class="faint">${d.sizes.length} sizes · ${d.spacing.length} spacing values · ${n(d.grids.length, 'grid')}</span></div></div>
     ${thumbs.length ? `<div class="card" style="display:grid;gap:10px">${title('Pages')}<div class="g4">${thumbs.map((x) => `<figure style="margin:0;display:grid;gap:4px"><img class="thumb" src="${esc(x.thumb)}" alt=""><figcaption class="faint" style="font-size:12px">${esc(shortPath(x.url))}</figcaption></figure>`).join('')}</div></div>` : ''}
+    ${locked ? (hasManual(m) ? `<p class="faint" style="margin:0">Includes ${n(ms.uploads.length, 'uploaded screenshot')} and ${n(ms.presets.length, 'library preset')}.</p>` : '') : `<details class="card" style="display:grid;gap:12px" ${manualOnly ? 'open' : ''}><summary style="cursor:pointer;font-weight:600">Add screenshots or library presets <span class="faint" style="font-weight:400">· until the capture is approved</span></summary><div style="display:grid;gap:16px;margin-top:12px">${manualSources(m, { build: false })}</div></details>`}
     ${sampleNote(d)}`,
     panel: `${title('Deliverable 1 · Discovery')}
       ${btn('sec', 'Discovery report (.md)', { 'data-action': 'download', 'data-arg': 'discovery' }, 'file')}
@@ -905,7 +923,7 @@ export function evidenceCard(p: MP, c: Pick<Component, 'id' | 'layer'>, e: Evide
   const life = lifeOf ?? lifecycle(m, e, c.id);
   const inp = m.evidence?.[c.id] ?? {};
   const head = (ok: boolean, name: string, q: string) => `<div class="hrow" style="justify-content:flex-start;gap:8px">${tick(ok)}<b>${esc(name)}</b><span class="faint" style="font-size:12px">${esc(q)}</span></div>`;
-  const need = `${head(e.need.done, 'Need', 'Does this client need it?')}<span class="muted" style="font-size:13px;padding-left:24px">${needNote ? esc(needNote) : e.need.page ? `Added by the team from ${esc(shortPath(e.need.page))}.` : `Found on ${n(e.need.pages, 'page')} across ${esc(e.need.sites.map(hostOf).join(', ') || 'no site')}.`}${e.need.sample ? ' ' + badge('warn', 'Sample data') : ''}</span>`;
+  const need = `${head(e.need.done, 'Need', 'Does this client need it?')}<span class="muted" style="font-size:13px;padding-left:24px">${needNote ? esc(needNote) : e.need.page ? `Added by the team from ${esc(shortPath(e.need.page))}.` : `Found on ${n(e.need.pages, 'page')} across ${esc(e.need.sites.map(hostOf).join(', ') || 'no site')}.${e.need.manual ? ` ${e.need.manual}` : ''}`}${e.need.sample ? ' ' + badge('warn', 'Sample data') : ''}</span>`;
   const chips = precedentSources(c).map((x) => `<button type="button" class="chip" style="border:1px solid var(--line2)" data-action="ev-precedent" data-arg="${esc(c.id)}|${esc(x)}" aria-pressed="${e.precedent.sources.includes(x)}">${esc(x)}</button>`).join('');
   const prec = `${head(e.precedent.done, 'Precedent', c.layer === 'pharma' ? 'How is it solved elsewhere? One source is enough; the client’s approved pages count.' : 'How do mature systems solve it? Compare three.')}
     <div style="padding-left:24px;display:grid;gap:8px"><div class="chips">${chips}</div><input type="text" id="ev-note-${esc(c.id)}" value="${esc(inp.precedentNote ?? '')}" placeholder="What the comparison showed: anatomy, states, behavior" aria-label="Precedent note" style="${fieldStyle}"><span class="faint" style="font-size:12px">${e.precedent.sources.length} of ${e.precedent.needed} ${e.precedent.needed === 1 ? 'source' : 'sources'}${e.precedent.note ? '' : ' · add a note'}${c.layer === 'pharma' ? '' : ` · ${esc(CLIENT_PAGES)} don’t count for core components`}</span></div>`;

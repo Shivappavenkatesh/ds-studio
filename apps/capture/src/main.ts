@@ -4,6 +4,7 @@
  *   --email   src,brand        a folder of .html emails, one .html file, or a view-in-browser link
  *   --out     file to write (default capture.json)
  *   --max     pages per site (default 40)
+ *   --sitemap crawl every page: also start from the site's sitemap, not just the links from its home page
  *   --thumbs  page thumbnails kept in total (default 30, 0 for none)
  *   --components  variants photographed, with their states and at mobile width (default 40, 0 for none)
  *   --no-robots   ignore robots.txt      --no-hcp-gate   do not click the HCP confirmation
@@ -23,6 +24,7 @@ let max = 40;
 let thumbs = 30;
 let components = 40;
 let robots = true;
+let sitemap = false;
 let hcpGate = true;
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
@@ -50,6 +52,7 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--thumbs') (thumbs = Math.max(0, Number(v) || 0)), i++;
   else if (a === '--components') (components = Math.max(0, Number(v) || 0)), i++;
   else if (a === '--no-robots') robots = false;
+  else if (a === '--sitemap') sitemap = true;
   else if (a === '--no-hcp-gate') hcpGate = false;
   else {
     console.error(`Unknown argument ${a}`);
@@ -61,9 +64,9 @@ if (!sites.length && !emails.length) {
   process.exit(2);
 }
 
-console.log(`Capturing ${sites.length} site(s), up to ${max} pages each${emails.length ? `, and ${emails.length} email source(s)` : ''}…`);
+console.log(`Capturing ${sites.length} site(s), up to ${max} pages each${sitemap ? ' (every page in the sitemap and links)' : ''}${emails.length ? `, and ${emails.length} email source(s)` : ''}…`);
 try {
-  const file = await capture({ sites, emails, max, thumbs, components, robots, hcpGate, onPage: (url, n) => console.log(`  ${String(n).padStart(3)}  ${url}`) });
+  const file = await capture({ sites, emails, max, sitemap, thumbs, components, robots, hcpGate, onPage: (url, n) => console.log(`  ${String(n).padStart(3)}  ${url}`) });
   await writeFile(out, JSON.stringify(file));
   const els = file.pages.reduce((s, p) => s + p.elements.length, 0);
   console.log(`Wrote ${out}: ${file.pages.length} pages, ${els} components. Import it at the Discover step.`);

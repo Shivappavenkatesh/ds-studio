@@ -4,8 +4,8 @@
  * read the same numbers. A check that didn't run is never shown as passed: the browser check of long content waits
  * until it has run on the current values, and the visual check waits for a person. Pure, no DOM.
  */
-import type { Discovery } from './discovery.ts';
-import { CLIENT_PAGES, contrastRatio, precedentNeeded, precedentSources, standardFor, type Evidence, type Lifecycle, type ProofCheck, type ThemeProof } from './evidence.ts';
+import { isManual, type Discovery } from './discovery.ts';
+import { CLIENT_PAGES, contrastRatio, manualNeed, precedentNeeded, precedentSources, standardFor, type Evidence, type Lifecycle, type ProofCheck, type ThemeProof } from './evidence.ts';
 import { components, statusOf, systemSpecs, themes, type LayoutId, type MvpState, type Signed, type SpecDocs } from './mvp.ts';
 import { PROOF_IDS, REQUIRED_STATES, SAFETY_IDS, SPECS, specById, specFor, tokenPath, type Spec, type SpecId } from './specs.ts';
 import type { Vals } from './specPreview.ts';
@@ -129,7 +129,7 @@ export function specEvidence(m: MvpState, d: Discovery, s: Spec, t = tokens(m, d
   const byTheme = specProof(m, d, s, t);
   const all = byTheme.flatMap((x) => x.checks);
   return {
-    need: { done: pages.length > 0 || !!added || !!request, pages: pages.length, sites: [...new Set(pages.map((p) => p.site))], sample: d.source === 'sample', ...(added ? { page: added } : {}) },
+    need: { done: pages.length > 0 || !!added || !!request || cs.some((c) => c.variants.some(isManual)), pages: pages.length, sites: [...new Set(pages.map((p) => p.site))], sample: d.source === 'sample', ...(added ? { page: added } : {}), ...manualNeed(cs.flatMap((c) => c.variants)) },
     precedent: { done: sources.length >= precedentNeeded(layer) && !!note, sources, note, needed: precedentNeeded(layer) },
     standard: { done: st.wcag.length > 0 && (!st.regulated || !!regulatory), std: st, regulatory },
     proof: { done: all.length > 0 && all.every((x) => x.pass), byTheme, failed: all.filter((x) => !x.pass).length, ran: all.length },

@@ -41,13 +41,13 @@ export function capturedCard(d: Discovery, vs: Variant[]): string {
     const styles = Object.entries(v.styles ?? {}).map(([k, val]) => `<dt>${esc(k)}</dt><dd><code>${esc(val)}</code></dd>`).join('');
     return `<div style="display:grid;gap:12px;padding:14px 18px;border-top:1px solid var(--line)">
       <div class="hrow"><b style="font-weight:500"><code>${esc(v.id)}</code> ${esc(roleName(v.kind, v.role))}</b><span class="faint" style="font-size:12px">${n(v.uses, 'use')} on ${n(v.pages, 'page')}</span></div>
-      ${sh.default ? `<div class="shots">${fig(sh.default, v.opened ? 'Opened by the capture' : 'As found')}${states}</div>${v.opened ? '<span class="faint" style="font-size:12px">Closed on the page: the capture opened it with the button that opens it, photographed it, and closed it again.</span>' : ''}` : `<span class="faint">No picture: the capture’s picture budget ran out before this variant, or it was not visible.</span>`}
+      ${sh.default ? `<div class="shots">${fig(sh.default, v.origin === 'upload' ? 'Uploaded screenshot' : v.opened ? 'Opened by the capture' : 'As found')}${states}</div>${v.opened ? '<span class="faint" style="font-size:12px">Closed on the page: the capture opened it with the button that opens it, photographed it, and closed it again.</span>' : ''}` : `<span class="faint">${v.origin === 'preset' ? 'Library preset: drawn from the DS Studio library, with this client’s tokens.' : 'No picture: the capture’s picture budget ran out before this variant, or it was not visible.'}</span>`}
       <div style="display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start"><dl class="kvs" style="flex:1;min-width:260px">
         <dt>Accessible name</dt><dd>${v.name ? esc(v.name) : v.name === '' ? '<span class="bad">None: a screen reader announces no name</span>' : '<span class="faint">Not recorded</span>'}</dd>
         ${v.html ? `<dt>HTML</dt><dd><code>${esc(v.html)}</code></dd>` : ''}
         ${styles}
-        <dt>Captured</dt><dd>${esc(date)}, from <a href="${esc(v.example)}" target="_blank" rel="noopener">${esc(shortPath(v.example))}</a></dd>
-        <dt>Found on</dt><dd>${places.slice(0, 12).map((u) => esc(shortPath(u))).join(', ')}${places.length > 12 ? `, and ${places.length - 12} more` : ''}</dd>
+        ${v.origin ? `<dt>${v.origin === 'upload' ? 'Uploaded' : 'Picked'}</dt><dd>${v.origin === 'upload' ? 'Screenshot' : 'Library preset'}${v.addedBy ? ` by ${esc(v.addedBy)}` : ''}${v.addedAt ? `, ${esc(v.addedAt.slice(0, 10))}` : ''}</dd>${v.note ? `<dt>Note</dt><dd>${esc(v.note)}</dd>` : ''}` : `<dt>Captured</dt><dd>${esc(date)}, from <a href="${esc(v.example)}" target="_blank" rel="noopener">${esc(shortPath(v.example))}</a></dd>
+        <dt>Found on</dt><dd>${places.slice(0, 12).map((u) => esc(shortPath(u))).join(', ')}${places.length > 12 ? `, and ${places.length - 12} more` : ''}</dd>`}
       </dl>${sh.context ? `<div class="shots">${fig(sh.context, 'On the page', 'ctx')}</div>` : ''}</div></div>`;
   };
   const shown = vs.slice(0, 6);

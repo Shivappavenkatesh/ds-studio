@@ -127,7 +127,16 @@ export interface Variant extends ElementDetail {
   uses: number;
   sites: string[];
   example: string;
+  /** Added by a designer instead of found by the capture: a screenshot they uploaded, or a library preset they picked. */
+  origin?: 'upload' | 'preset';
+  /** Who added it, and when (manual variants). */
+  addedBy?: string;
+  addedAt?: string;
+  /** What the designer wrote about it (uploads). */
+  note?: string;
 }
+/** A variant a designer added (screenshot or library preset) rather than one the capture found. */
+export const isManual = (v: Pick<Variant, 'origin'>) => !!v.origin;
 export interface PageSum {
   url: string;
   site: string;
@@ -144,7 +153,8 @@ export interface Counted {
   sites: string[];
 }
 export interface Discovery {
-  source: 'sample' | 'capture';
+  /** 'manual': no capture; built only from the designer's screenshots and library presets. */
+  source: 'sample' | 'capture' | 'manual';
   capturedAt: string;
   sites: (SiteInput & { pages: number })[];
   pages: PageSum[];
