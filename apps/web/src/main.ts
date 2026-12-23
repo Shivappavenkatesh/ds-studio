@@ -102,6 +102,8 @@ function go(route: Route, p: Project | null = parse().p): void {
 const resumeRoute = (p: Project): Route => (isUplift(p) ? upliftResume(p.uplift) : isMvp(p) ? resume(p.mvp) : 'overview');
 
 // ---------------------------------------------------------------- shell
+/** The signed-in account when DS Studio is shared with accounts (see serve.mjs); null otherwise. */
+let me: string | null = null;
 function sidebar(onProjects: boolean): string {
   const items: [string, string, string][] = [
     ['grid', 'Dashboard', 'home'],
@@ -115,8 +117,8 @@ function sidebar(onProjects: boolean): string {
     <span class="ov">WORKSPACE</span>
     ${items.map(([ic, l, a], i) => `<button type="button" class="nav ${(i === 0 && onProjects) || (i === 1 && !onProjects) ? 'on' : ''}" data-action="${a}">${icon(ic, 18)}<span>${l}</span></button>`).join('')}
     <div class="grow"></div>
-    <button type="button" class="nav" data-action="soon">${icon('sliders', 18)}<span>Settings</span></button>
-    <div class="user"><span class="av">AS</span><span><b style="font-weight:500">Ananya Shah</b><small>Design lead · Owner</small></span></div>
+    ${me ? `<a class="nav" href="/account">${icon('sliders', 18)}<span>Settings</span></a>` : `<button type="button" class="nav" data-action="soon">${icon('sliders', 18)}<span>Settings</span></button>`}
+    ${me ? `<div class="user"><span class="av">${esc(me.slice(0, 2).toUpperCase())}</span><span style="flex:1;min-width:0"><b style="font-weight:500">${esc(me)}</b><small>Signed in · <a href="/logout" style="color:inherit">Sign out</a></small></span></div>` : '<div class="user"><span class="av">AS</span><span><b style="font-weight:500">Ananya Shah</b><small>Design lead · Owner</small></span></div>'}
   </nav>`;
 }
 function hereLabel(p: Project, route: Route): string {
@@ -1231,5 +1233,12 @@ void connectRemote(state).then((remote) => {
   }
   render();
 });
+if (location.protocol.startsWith('http'))
+  void fetch('/api/me')
+    .then((r) => (r.ok ? (r.json() as Promise<{ name: string | null }>) : null))
+    .then((d) => {
+      if (d?.name) (me = d.name), render();
+    })
+    .catch(() => {});
 for (const q of state.projects) if (isMvp(q) && q.mvp.figma) pollFigma(q.id);
 for (const q of state.projects) if (isMvp(q) && q.mvp.capture?.state === 'running') pollCapture(q.id);

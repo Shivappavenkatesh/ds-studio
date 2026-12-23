@@ -24,6 +24,7 @@
     "playground:build": "node apps/playground/build.mjs",
     "web:build": "node apps/web/build.mjs",
     "web:serve": "node apps/web/serve.mjs",
+    "web:user": "node apps/web/users.mjs",
     "capture": "node apps/capture/src/main.ts"
   },
   "devDependencies": {

@@ -1,11 +1,12 @@
 /**
- * Sharing the server: with DS_STUDIO_PASSWORD set, pages and APIs need a sign-in, the Figma plugin endpoints
- * still work by pairing code, and wrong passwords are throttled. Without a password, requests that did not come
- * straight from this machine are refused. Starts the real server on spare ports with a throwaway data folder.
+ * Sharing the server: once an account exists, pages and APIs need a sign-in, the Figma plugin endpoints still work
+ * by pairing code, wrong passwords are throttled, and people change their own password at /account. With no
+ * accounts, requests that did not come straight from this machine are refused. Starts the real server on spare
+ * ports with throwaway data folders.
  */
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,15 +14,27 @@ import { fileURLToPath } from 'node:url';
 import { request } from 'node:http';
 
 const serve = fileURLToPath(new URL('../serve.mjs', import.meta.url));
-const data = mkdtempSync(join(tmpdir(), 'ds-studio-serve-test-'));
+const users = fileURLToPath(new URL('../users.mjs', import.meta.url));
+const withAccounts = mkdtempSync(join(tmpdir(), 'ds-studio-serve-test-'));
+const noAccounts = mkdtempSync(join(tmpdir(), 'ds-studio-serve-test-'));
 const children: ChildProcess[] = [];
 after(() => {
   for (const c of children) c.kill();
-  rmSync(data, { recursive: true, force: true });
+  rmSync(withAccounts, { recursive: true, force: true });
+  rmSync(noAccounts, { recursive: true, force: true });
 });
 
-async function start(port: number, password?: string) {
-  const env = { ...process.env, PORT: String(port), DS_STUDIO_DATA: data, DS_STUDIO_PASSWORD: password ?? '' };
+const cli = (args: string[]) => execFileSync(process.execPath, [users, ...args], { env: { ...process.env, DS_STUDIO_DATA: withAccounts }, encoding: 'utf8', stdio: 'pipe' });
+/** Creates an account with the command-line tool and returns its generated password. */
+function addUser(name: string): string {
+  const out = cli(['add', name]);
+  const pw = /Password: (\S+)/.exec(out)?.[1];
+  assert.ok(pw, out);
+  return pw;
+}
+
+async function start(port: number, data: string) {
+  const env = { ...process.env, PORT: String(port), DS_STUDIO_DATA: data, DS_STUDIO_PASSWORD: '' };
   const child = spawn(process.execPath, [serve], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(child);
   await new Promise<void>((ok, no) => {
@@ -33,79 +46,104 @@ async function start(port: number, password?: string) {
 
 // fetch() won't send a custom Host header, so requests "through Tailscale Serve" go out raw.
 function raw(base: string, path: string, o: { method?: string; headers?: Record<string, string>; body?: string } = {}) {
-  return new Promise<{ status: number; cookie: string }>((ok, no) => {
+  return new Promise<{ status: number; cookie: string; text: string }>((ok, no) => {
     const r = request(base + path, { method: o.method ?? 'GET', headers: { ...(o.body ? { 'content-type': 'application/x-www-form-urlencoded' } : {}), ...o.headers } }, (res) => {
-      res.resume();
-      ok({ status: res.statusCode ?? 0, cookie: String(res.headers['set-cookie'] ?? '') });
+      let text = '';
+      res.on('data', (c) => (text += c));
+      res.on('end', () => ok({ status: res.statusCode ?? 0, cookie: String(res.headers['set-cookie'] ?? ''), text }));
     });
     r.on('error', no);
     r.end(o.body);
   });
 }
+const form = (o: Record<string, string>) => new URLSearchParams(o).toString();
+const signIn = async (base: string, username: string, password: string, headers: Record<string, string> = {}) => {
+  const r = await raw(base, '/login', { method: 'POST', headers, body: form({ username, password }) });
+  return { ...r, session: r.cookie.split(';')[0] ?? '' };
+};
 
-const PW = 'correct horse battery';
+const testPw = addUser('test');
+const otherPw = addUser('designer.two');
 
-test('with a password: everything but the plugin endpoints needs a sign-in', async () => {
-  const base = await start(5291, PW);
-  const page = await fetch(`${base}/`, { redirect: 'manual' });
-  assert.equal(page.status, 303);
-  assert.equal(page.headers.get('location'), '/login');
-  assert.equal((await fetch(`${base}/api/projects`)).status, 401);
-  assert.equal((await fetch(`${base}/api/capture/status?job=x`)).status, 401);
-  assert.equal((await fetch(`${base}/api/figma/push`, { method: 'POST', body: '{}' })).status, 401);
-  // The plugin can't sign in: an unknown code is a 404, not a 401.
-  assert.equal((await fetch(`${base}/api/figma/pull?code=ZZZZZZ`)).status, 404);
+test('the command line makes readable random passwords and refuses duplicates and bad names', () => {
+  assert.match(testPw, /^[a-z2-9]{5}(-[a-z2-9]{5}){3}$/);
+  assert.notEqual(testPw, otherPw);
+  assert.throws(() => cli(['add', 'test']));
+  assert.throws(() => cli(['add', 'Bad Name!']));
+  const list = cli(['list']);
+  assert.match(list, /^test /m);
+  assert.match(list, /^designer\.two /m);
+  assert.ok(!list.includes(testPw));
+});
 
-  const wrong = await fetch(`${base}/login`, { method: 'POST', body: new URLSearchParams({ password: 'nope' }), redirect: 'manual' });
-  assert.equal(wrong.status, 401);
-  assert.equal(wrong.headers.get('set-cookie'), null);
+test('with accounts: everything but the plugin endpoints needs a sign-in', async () => {
+  const base = await start(5291, withAccounts);
+  assert.equal((await raw(base, '/')).status, 303);
+  assert.equal((await raw(base, '/api/projects')).status, 401);
+  assert.equal((await raw(base, '/account')).status, 303);
+  assert.equal((await raw(base, '/api/figma/pull?code=ZZZZZZ')).status, 404); // the plugin can't sign in, but still gets through
 
-  const ok = await fetch(`${base}/login`, { method: 'POST', body: new URLSearchParams({ password: PW }), redirect: 'manual' });
+  assert.equal((await signIn(base, 'test', 'not-the-password')).status, 401);
+  assert.equal((await signIn(base, 'nobody', testPw)).status, 401);
+  assert.equal((await signIn(base, 'test', otherPw)).status, 401); // another account's password
+
+  const ok = await signIn(base, 'TEST', testPw); // usernames aren't case-sensitive
   assert.equal(ok.status, 303);
-  const cookie = ok.headers.get('set-cookie') ?? '';
-  assert.match(cookie, /^ds_session=[A-Za-z0-9_-]{20,}; HttpOnly; SameSite=Strict/);
-  assert.doesNotMatch(cookie, /Secure/); // signed in on this machine, over http
-  const session = cookie.split(';')[0] ?? '';
-  const projects = await fetch(`${base}/api/projects`, { headers: { cookie: session } });
-  assert.equal(projects.status, 200);
-  assert.deepEqual(await projects.json(), { state: null, savedAt: null });
+  assert.match(ok.cookie, /^ds_session=[A-Za-z0-9_-]{20,}; HttpOnly; SameSite=Strict/);
+  assert.doesNotMatch(ok.cookie, /Secure/); // on this machine, over http
+  const me = await raw(base, '/api/me', { headers: { cookie: ok.session } });
+  assert.deepEqual(JSON.parse(me.text), { name: 'test', accounts: true });
+  assert.equal((await raw(base, '/api/projects', { headers: { cookie: ok.session } })).status, 200);
+  assert.equal((await raw(base, '/account', { headers: { cookie: ok.session } })).status, 200);
 
-  // Through Tailscale Serve: the shared address is the page's own origin, and the cookie is Secure.
-  const shared = { host: 'laptop.tailnet.ts.net', 'x-forwarded-for': '100.64.0.7' };
-  const viaProxy = await raw(base, '/api/projects', { headers: { ...shared, cookie: session, origin: 'https://laptop.tailnet.ts.net' } });
-  assert.equal(viaProxy.status, 200);
-  const onPort = await raw(base, '/api/projects', { headers: { host: 'laptop.tailnet.ts.net:8443', 'x-forwarded-for': '100.64.0.7', cookie: session, origin: 'https://laptop.tailnet.ts.net:8443' } });
-  assert.equal(onPort.status, 200); // served on its own HTTPS port beside another app
-  const other = await raw(base, '/api/projects', { headers: { ...shared, cookie: session, origin: 'https://evil.example' } });
-  assert.equal(other.status, 403);
-  const login2 = await raw(base, '/login', { method: 'POST', headers: shared, body: new URLSearchParams({ password: PW }).toString() });
-  assert.match(login2.cookie, /; Secure$/);
+  // Through Tailscale Serve: the cookie is Secure.
+  const shared = { host: 'laptop.tailnet.ts.net:8443', 'x-forwarded-for': '100.64.0.7' };
+  assert.equal((await raw(base, '/api/projects', { headers: { ...shared, cookie: ok.session } })).status, 200);
+  assert.match((await signIn(base, 'designer.two', otherPw, shared)).cookie, /; Secure$/);
 
-  const out = await fetch(`${base}/logout`, { headers: { cookie: session }, redirect: 'manual' });
-  assert.equal(out.status, 303);
-  assert.equal((await fetch(`${base}/api/projects`, { headers: { cookie: session } })).status, 401);
+  assert.equal((await raw(base, '/logout', { headers: { cookie: ok.session } })).status, 303);
+  assert.equal((await raw(base, '/api/projects', { headers: { cookie: ok.session } })).status, 401);
+});
+
+test('people change their own password at /account; their other sign-ins end', async () => {
+  const base = await start(5292, withAccounts);
+  const a = await signIn(base, 'designer.two', otherPw);
+  const b = await signIn(base, 'designer.two', otherPw); // the same person on another device
+  const post = (fields: Record<string, string>, extra: Record<string, string> = {}) =>
+    raw(base, '/account', { method: 'POST', headers: { cookie: a.session, ...extra }, body: form(fields) });
+  const next = 'a-new-long-password-2026';
+  assert.match((await post({ current: 'wrong', next, again: next })).text, /current password isn’t right/);
+  assert.match((await post({ current: otherPw, next, again: next + 'x' })).text, /don’t match/);
+  assert.match((await post({ current: otherPw, next: 'short', again: 'short' })).text, /at least 12/);
+  assert.match((await post({ current: otherPw, next: 'designer.two-123', again: 'designer.two-123' })).text, /username/);
+  assert.equal((await post({ current: otherPw, next, again: next }, { origin: 'https://evil.example' })).status, 403);
+
+  await new Promise((r) => setTimeout(r, 5)); // sessions issued in the same millisecond as the change would survive it
+  const done = await post({ current: otherPw, next, again: next });
+  assert.equal(done.status, 200);
+  assert.match(done.text, /Password changed/);
+  const fresh = done.cookie.split(';')[0] ?? '';
+  assert.equal((await raw(base, '/api/me', { headers: { cookie: fresh } })).status, 200); // this device stays signed in
+  assert.equal((await raw(base, '/api/me', { headers: { cookie: b.session } })).status, 401); // the other is signed out
+  assert.equal((await signIn(base, 'designer.two', otherPw)).status, 401);
+  assert.equal((await signIn(base, 'designer.two', next)).status, 303);
 });
 
 test('wrong passwords and unknown codes are throttled per address', async () => {
-  const base = await start(5292, PW);
+  const base = await start(5293, withAccounts);
   const from = { 'x-forwarded-for': '100.64.0.9', host: 'laptop.tailnet.ts.net' };
-  for (let i = 0; i < 10; i++) await raw(base, '/login', { method: 'POST', headers: from, body: new URLSearchParams({ password: `guess${i}` }).toString() });
-  const right = await raw(base, '/login', { method: 'POST', headers: from, body: new URLSearchParams({ password: PW }).toString() });
-  assert.equal(right.status, 429); // even the right password waits out the block
-  const elsewhere = await fetch(`${base}/login`, { method: 'POST', body: new URLSearchParams({ password: PW }), redirect: 'manual' });
-  assert.equal(elsewhere.status, 303);
+  for (let i = 0; i < 10; i++) await signIn(base, 'test', `guess-${i}`, from);
+  assert.equal((await signIn(base, 'test', testPw, from)).status, 429); // even the right password waits
+  assert.equal((await signIn(base, 'test', testPw)).status, 303); // another address is not blocked
 
   for (let i = 0; i < 10; i++) await raw(base, `/api/figma/pull?code=AAAAA${i}`, { headers: from });
   assert.equal((await raw(base, '/api/figma/pull?code=BBBBBB', { headers: from })).status, 429);
 });
 
-test('without a password: only this machine is served', async () => {
-  const base = await start(5293);
-  assert.equal((await fetch(`${base}/api/projects`)).status, 200);
+test('with no accounts: only this machine is served', async () => {
+  const base = await start(5294, noAccounts);
+  assert.equal((await raw(base, '/api/projects')).status, 200);
+  assert.deepEqual(JSON.parse((await raw(base, '/api/me')).text), { name: null, accounts: false });
   assert.equal((await raw(base, '/api/projects', { headers: { host: 'laptop.tailnet.ts.net' } })).status, 403);
   assert.equal((await raw(base, '/api/projects', { headers: { 'x-forwarded-for': '100.64.0.7' } })).status, 403);
-});
-
-test('a short password stops the server', async () => {
-  await assert.rejects(start(5294, 'short'), /server exited 1/);
 });
