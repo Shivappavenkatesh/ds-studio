@@ -10,8 +10,8 @@ import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { elementKey, emailSite, type CaptureFile, type Kind, type RawElement, type RawPage, type Shots, type ShotState, type SiteInput } from '../../web/src/discovery.ts';
-import { extractPage, interact, locate, passHcpGate, type Extracted } from './extract.ts';
+import { elementKey, emailSite, inScope, SCOPE_MAX, type A11yCheck, type CaptureFile, type Kind, type PageAudit, type RawElement, type RawPage, type Shots, type ShotState, type SiteInput, type Skipped } from '../../web/src/discovery.ts';
+import { auditPage, extractPage, interact, locate, passHcpGate, probePage, type Extracted } from './extract.ts';
 
 /** HTML email templates for one brand: a folder of .html files, one file, or a view-in-browser link. */
 export interface EmailInput {
@@ -34,6 +34,8 @@ export interface CaptureOptions {
   chrome?: string;
   timeoutMs?: number;
   onPage?: (url: string, n: number) => void;
+  /** Called for each page the crawl could not capture. */
+  onSkip?: (k: Skipped) => void;
 }
 
 const CHROME_PATHS = [
@@ -344,6 +346,13 @@ export async function emailFiles(src: string): Promise<{ url: string; name: stri
     .map((f) => ({ url: pathToFileURL(join(abs, f)).href, name: slugOf(f) }));
 }
 
+/** Runs the accessibility checks in the page. A failure only loses the audit, never the page. */
+async function auditOf(cdp: Cdp): Promise<PageAudit | undefined> {
+  const r = await cdp.eval(auditPage).catch(() => null);
+  if (!r) return undefined;
+  return { counts: r.counts as PageAudit['counts'], examples: r.examples.map((e) => ({ check: e.check as A11yCheck, text: e.text })) };
+}
+
 // ---------------------------------------------------------------- capture
 export async function capture(opts: CaptureOptions): Promise<CaptureFile> {
   const chrome = findChrome(opts.chrome);
@@ -356,6 +365,12 @@ export async function capture(opts: CaptureOptions): Promise<CaptureFile> {
   const perSiteThumbs = Math.max(1, Math.ceil(thumbsLeft / Math.max(1, opts.sites.length)));
   const { proc, port, dir } = await launch(chrome);
   const pages: RawPage[] = [];
+  const skipped: Skipped[] = [];
+  /** Records a page the crawl could not capture. The list is capped so a broken site can't flood the file. */
+  const skip = (k: Skipped) => {
+    if (skipped.length < 300 && !skipped.some((x) => x.url === k.url)) skipped.push(k);
+    opts.onSkip?.(k);
+  };
   try {
     const target = (await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json()) as { webSocketDebuggerUrl: string };
     const cdp = await Cdp.open(target.webSocketDebuggerUrl);
@@ -366,39 +381,77 @@ export async function capture(opts: CaptureOptions): Promise<CaptureFile> {
       const start = new URL(site.url.includes('://') ? site.url : `https://${site.url}`);
       const prefix = start.pathname.replace(/\/+$/, '');
       const blocked = opts.robots === false ? [] : await disallowed(start.origin);
+      // The site's own scope wins over the project's settings.
+      const scope = site.scope;
+      const siteMax = Math.max(1, Math.min(SCOPE_MAX, scope?.max ?? (scope?.all ? SCOPE_MAX : max)));
+      const wanted = (path: string) => (!prefix || path.startsWith(prefix)) && inScope(scope, path);
       const queue = [start.href];
       const visited = new Set<string>();
-      if (opts.sitemap) for (const u of await sitemapUrls(start.origin)) if ((!prefix || new URL(u).pathname.startsWith(prefix)) && !queue.includes(u)) queue.push(u);
+      if (scope?.all ?? opts.sitemap) for (const u of await sitemapUrls(start.origin)) if (wanted(new URL(u).pathname) && !queue.includes(u)) queue.push(u);
       let gate = site.type !== 'hcp' || opts.hcpGate === false;
       let kept = 0;
       let thumbs = 0;
-      while (queue.length && kept < max) {
+      while (queue.length && kept < siteMax) {
         const url = queue.shift() as string;
         if (visited.has(url)) continue;
         visited.add(url);
         const u = new URL(url);
-        if (SKIP.test(u.pathname) || blocked.some((b) => u.pathname.startsWith(b))) continue;
+        if (SKIP.test(u.pathname)) continue;
+        if (blocked.some((b) => u.pathname.startsWith(b))) {
+          skip({ url, reason: 'robots' });
+          continue;
+        }
+        // The home page is always opened, for its links, but kept only when it is in scope.
+        const keep = url === start.href ? wanted(u.pathname) : true;
         const loaded = cdp.once('Page.loadEventFired', timeout);
         const nav = await cdp.send<{ errorText?: string }>('Page.navigate', { url }).catch((e: Error) => ({ errorText: e.message }));
-        if (nav.errorText) continue;
-        await loaded;
+        if (nav.errorText) {
+          skip({ url, reason: /TIMED_OUT/.test(nav.errorText) ? 'timeout' : 'error', detail: nav.errorText });
+          continue;
+        }
+        const ok = await loaded;
         await wait(700);
-        if (!gate && (await cdp.eval(passHcpGate))) {
+        if (!gate && (await cdp.eval(passHcpGate).catch(() => false))) {
           gate = true;
           await cdp.once('Page.loadEventFired', 4000);
           await wait(700);
         }
+        const probe = await cdp.eval(probePage).catch(() => ({ status: 0, login: false }));
+        if (probe.status >= 400) {
+          skip({ url, reason: probe.status === 401 ? 'login' : probe.status === 404 || probe.status === 410 ? 'missing' : probe.status >= 500 ? 'error' : 'blocked', status: probe.status });
+          continue;
+        }
+        const finalUrl = await cdp.eval(() => location.href).catch(() => url);
+        const fu = new URL(finalUrl);
+        if (fu.origin !== start.origin) {
+          skip({ url, reason: 'offsite', detail: fu.host });
+          continue;
+        }
+        if (probe.login && url !== start.href) {
+          skip({ url, reason: 'login' }); // Served as 200: the status says nothing here.
+          continue;
+        }
         let x: Extracted;
         try {
           x = await cdp.eval(extractPage);
-        } catch {
+        } catch (e) {
+          skip({ url, reason: ok ? 'unreadable' : 'timeout', detail: ok ? (e as Error).message.slice(0, 120) : `No load event within ${Math.round(timeout / 1000)} seconds` });
           continue;
         }
-        const finalUrl = await cdp.eval(() => location.href);
-        const fu = new URL(finalUrl);
-        if (fu.origin !== start.origin) continue; // redirected off-site
         fu.hash = '';
         fu.search = '';
+        const queueLinks = () => {
+          for (const l of x.links) {
+            const lu = new URL(l);
+            lu.hash = '';
+            if (lu.origin === start.origin && wanted(lu.pathname) && !visited.has(lu.href) && !queue.includes(lu.href)) queue.push(lu.href);
+          }
+        };
+        if (!keep || !wanted(fu.pathname)) {
+          queueLinks();
+          continue;
+        }
+        const a11y = await auditOf(cdp);
         let thumb: string | undefined;
         if (thumbsLeft > 0 && thumbs < perSiteThumbs) {
           const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 55, clip: { x: 0, y: 0, width: 1280, height: 800, scale: 0.25 } }).catch(() => null);
@@ -410,15 +463,11 @@ export async function capture(opts: CaptureOptions): Promise<CaptureFile> {
         }
         // The extractor only emits kinds from the discovery vocabulary.
         await photographPage(cdp, x.elements as (Extracted['elements'][number] & RawElement)[], pictured, budget, DESKTOP.width, DESKTOP.height, true);
-        const { links, title, ...rest } = x;
-        pages.push({ url: fu.href, title, ...rest, elements: clean(rest.elements), ...(thumb ? { thumb } : {}) });
+        const { links: _links, title, ...rest } = x;
+        pages.push({ url: fu.href, title, ...rest, elements: clean(rest.elements), ...(thumb ? { thumb } : {}), ...(a11y ? { a11y } : {}) });
         kept++;
         opts.onPage?.(fu.href, pages.length);
-        for (const l of links) {
-          const lu = new URL(l);
-          lu.hash = '';
-          if (lu.origin === start.origin && (!prefix || lu.pathname.startsWith(prefix)) && !visited.has(lu.href) && !queue.includes(lu.href)) queue.push(lu.href);
-        }
+        queueLinks();
       }
     }
     // Email templates: each file is one page of the brand's email set; nothing to crawl.
@@ -434,15 +483,20 @@ export async function capture(opts: CaptureOptions): Promise<CaptureFile> {
         for (let i = 2; pages.some((x) => x.url === `${site}/${name}`); i++) name = `${file.name}-${i}`;
         const loaded = cdp.once('Page.loadEventFired', timeout);
         const nav = await cdp.send<{ errorText?: string }>('Page.navigate', { url: file.url }).catch((err: Error) => ({ errorText: err.message }));
-        if (nav.errorText) continue;
+        if (nav.errorText) {
+          skip({ url: `${site}/${name}`, reason: 'error', detail: nav.errorText });
+          continue;
+        }
         await loaded;
         await wait(400);
         let x: Extracted;
         try {
           x = await cdp.eval(extractPage);
-        } catch {
+        } catch (err) {
+          skip({ url: `${site}/${name}`, reason: 'unreadable', detail: (err as Error).message.slice(0, 120) });
           continue;
         }
+        const a11y = await auditOf(cdp);
         let thumb: string | undefined;
         if (thumbsLeft > 0 && thumbs < perEmailThumbs) {
           const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 55, clip: { x: 0, y: 0, width: 700, height: 1000, scale: 0.25 } }).catch(() => null);
@@ -454,7 +508,7 @@ export async function capture(opts: CaptureOptions): Promise<CaptureFile> {
         }
         await photographPage(cdp, x.elements as (Extracted['elements'][number] & RawElement)[], pictured, budget, 700, 1000, false);
         const { links: _links, title, ...rest } = x;
-        pages.push({ url: `${site}/${name}`, title, ...rest, elements: clean(rest.elements), ...(thumb ? { thumb } : {}) });
+        pages.push({ url: `${site}/${name}`, title, ...rest, elements: clean(rest.elements), ...(thumb ? { thumb } : {}), ...(a11y ? { a11y } : {}) });
         opts.onPage?.(`${site}/${name}`, pages.length);
       }
     }
@@ -465,5 +519,5 @@ export async function capture(opts: CaptureOptions): Promise<CaptureFile> {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
   const emailSites: SiteInput[] = [...new Set((opts.emails ?? []).map((e) => e.brand))].map((brand) => ({ url: emailSite(brand), type: 'email', brand }));
-  return { format: 'ds-studio-capture@1', capturedAt: new Date().toISOString(), sites: [...opts.sites, ...emailSites], pages };
+  return { format: 'ds-studio-capture@1', capturedAt: new Date().toISOString(), sites: [...opts.sites, ...emailSites], pages, ...(skipped.length ? { skipped } : {}) };
 }

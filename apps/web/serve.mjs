@@ -282,7 +282,24 @@ const plain = (res, status, data) => {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   res.end(typeof data === 'string' ? data : JSON.stringify(data));
 };
-const view = (j) => ({ state: j.state, pages: j.pages, last: j.last, perSite: j.perSite, error: j.error, log: j.log.slice(-8) });
+const view = (j) => ({ state: j.state, pages: j.pages, skipped: j.skipped, last: j.last, perSite: j.perSite, error: j.error, log: j.log.slice(-8) });
+
+/** A path glob from the app: starts with /, and has no comma or bar (they separate fields in --site). */
+const okPath = (x) => typeof x === 'string' && x.startsWith('/') && x.length <= 200 && !/[,|\s]/.test(x);
+/** --site url,type,brand plus the site's own scope, if it has one. Values are validated, never passed to a shell. */
+function siteArg(s) {
+  const f = [s.url, s.type, s.brand];
+  const sc = s.scope && typeof s.scope === 'object' ? s.scope : null;
+  if (sc) {
+    if (sc.all === true) f.push('all');
+    if (Number.isFinite(Number(sc.max)) && Number(sc.max) > 0) f.push(`max=${Math.max(1, Math.min(500, Math.round(Number(sc.max))))}`);
+    for (const k of ['include', 'exclude']) {
+      const paths = Array.isArray(sc[k]) ? sc[k].filter(okPath).slice(0, 20) : [];
+      if (paths.length) f.push(`${k}=${paths.join('|')}`);
+    }
+  }
+  return f.join(',');
+}
 
 async function captureApi(req, res, url) {
   if (!sameOrigin(req)) return plain(res, 403, { error: 'Capture can only be started from DS Studio itself' });
@@ -304,7 +321,7 @@ async function captureApi(req, res, url) {
     const out = join(tmpdir(), `ds-studio-capture-${job}.json`);
     const max = Math.max(1, Math.min(500, Number(data.max) || 40));
     const args = [captureMain, '--out', out, '--max', String(max)];
-    for (const s of sites) args.push('--site', `${s.url},${s.type},${s.brand}`);
+    for (const s of sites) args.push('--site', siteArg(s));
     for (const e of emails) args.push('--email', `${e.src.trim()},${e.brand}`);
     if (data.robots === false) args.push('--no-robots');
     if (data.sitemap === true) args.push('--sitemap');
@@ -312,7 +329,7 @@ async function captureApi(req, res, url) {
     // An argument list, not a shell string: nothing in a URL or path is interpreted.
     const child = spawn(process.execPath, args, { cwd: repoRoot, windowsHide: true });
     const hosts = sites.map((s) => new URL(s.url).host);
-    const rec = { project: data.project, state: 'running', pages: 0, last: '', perSite: {}, log: [], error: '', out, child, at: Date.now() };
+    const rec = { project: data.project, state: 'running', pages: 0, skipped: 0, last: '', perSite: {}, log: [], error: '', out, child, at: Date.now() };
     jobs.set(job, rec);
     let buf = '';
     child.stdout.on('data', (c) => {
@@ -320,6 +337,11 @@ async function captureApi(req, res, url) {
       const lines = buf.split(/\r?\n/);
       buf = lines.pop() ?? '';
       for (const line of lines) {
+        const k = /^\s*skip\s+(\S+)\s+(\S+)$/.exec(line);
+        if (k) {
+          rec.skipped += 1;
+          continue;
+        }
         const m = /^\s*(\d+)\s+(\S+)$/.exec(line);
         if (m) {
           rec.pages = Number(m[1]);

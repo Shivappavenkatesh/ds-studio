@@ -101,17 +101,49 @@ export interface RawPage {
   elements: RawElement[];
   /** Small JPEG data URL of the page, when the capture kept one. */
   thumb?: string;
+  /** Automated accessibility checks run on the page as it was captured. */
+  a11y?: PageAudit;
 }
 export interface SiteInput {
   url: string;
   type: SiteType;
   brand: string;
+  /** This site's own crawl scope. Missing: the project's crawl settings apply. */
+  scope?: SiteScope;
+}
+/** Which pages of one site are captured. Paths are globs on the URL path, like /products/* or /careers/*. */
+export interface SiteScope {
+  include?: string[];
+  exclude?: string[];
+  /** Pages kept for this site, 1 to 500. */
+  max?: number;
+  /** Read the sitemap and follow every link, not only links from the home page. */
+  all?: boolean;
+}
+/** Why a page the crawl tried could not be captured. */
+export type SkipReason = 'blocked' | 'login' | 'missing' | 'timeout' | 'error' | 'unreadable' | 'offsite' | 'robots';
+export interface Skipped {
+  url: string;
+  reason: SkipReason;
+  /** HTTP status, when the server answered. */
+  status?: number;
+  /** The browser's error, or where an off-site redirect went. */
+  detail?: string;
+}
+/** The automated checks: a fixed vocabulary, so reports and tests can rely on it. */
+export type A11yCheck = 'contrast' | 'target' | 'alt' | 'tiny' | 'label' | 'lang';
+/** Accessibility checks on one captured page: how many elements fail each, and a few examples. */
+export interface PageAudit {
+  counts: Partial<Record<A11yCheck, number>>;
+  examples?: { check: A11yCheck; text: string }[];
 }
 export interface CaptureFile {
   format: 'ds-studio-capture@1';
   capturedAt: string;
   sites: SiteInput[];
   pages: RawPage[];
+  /** Pages the crawl tried but could not capture. */
+  skipped?: Skipped[];
 }
 
 /** Detail and pictures come from the first instance the capture photographed. */
@@ -164,6 +196,18 @@ export interface Discovery {
   spacing: { px: number; uses: number }[];
   grids: { columns: number; pages: number }[];
   variants: Variant[];
+  /** Pages the crawl tried but could not capture, each with its site. */
+  skipped?: (Skipped & { site: string })[];
+  /** Accessibility findings across the captured pages, worst first. */
+  a11y?: A11yFinding[];
+}
+export interface A11yFinding {
+  check: A11yCheck;
+  /** Elements failing the check, across all pages. */
+  count: number;
+  pages: number;
+  sites: string[];
+  examples: string[];
 }
 
 // ---------------------------------------------------------------- helpers
@@ -220,6 +264,79 @@ export const elementKey = (e: Pick<RawElement, 'kind' | 'role' | 'fill' | 'borde
 export const placesOf = (d: Pick<Discovery, 'pages'>, variantId: string) => d.pages.filter((p) => p.variants.includes(variantId)).map((p) => p.url);
 
 /** Raw per-page observations → the Discovery the app shows. */
+// ---------------------------------------------------------------- crawl scope
+/** A path glob (* matches anything) as a test on URL paths. A glob ending in /* also matches the folder itself. */
+export function globTest(glob: string): (path: string) => boolean {
+  const g = glob.trim();
+  const re = new RegExp(`^${g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i');
+  const folder = g.endsWith('/*') ? g.slice(0, -2) : null;
+  return (path) => re.test(path) || (folder !== null && (path === folder || path === `${folder}/`));
+}
+/** Whether a URL path is in a site's scope: matches an include (when there are any) and no exclude. */
+export function inScope(scope: SiteScope | undefined, path: string): boolean {
+  const inc = (scope?.include ?? []).filter((x) => x.trim());
+  const exc = (scope?.exclude ?? []).filter((x) => x.trim());
+  if (inc.length && !inc.some((g) => globTest(g)(path))) return false;
+  return !exc.some((g) => globTest(g)(path));
+}
+/** Paths typed as a comma or newline separated list; each must start with /. */
+export function parsePaths(text: string): { paths: string[]; bad: string[] } {
+  const all = text.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+  return { paths: all.filter((x) => x.startsWith('/')), bad: all.filter((x) => !x.startsWith('/')) };
+}
+export const SCOPE_MAX = 500;
+/** One line describing a site's scope, for lists. */
+export function scopeLine(scope: SiteScope | undefined): string {
+  if (!scope) return 'Project crawl settings';
+  const parts = [scope.all ? `Every page, up to ${scope.max ?? SCOPE_MAX}` : `Up to ${scope.max ?? 40} pages`];
+  if (scope.include?.length) parts.push(`only ${scope.include.join(', ')}`);
+  if (scope.exclude?.length) parts.push(`excludes ${scope.exclude.join(', ')}`);
+  return parts.join(' · ');
+}
+
+// ---------------------------------------------------------------- crawl gaps and accessibility
+export const SKIP_META: Record<SkipReason, { label: string; tone: 'bad' | 'warn' | 'neutral'; fix: string }> = {
+  blocked: { label: 'Blocked', tone: 'bad', fix: 'The server refused the crawler. Ask the client’s IT to allow it, or capture the page another way.' },
+  login: { label: 'Login wall', tone: 'warn', fix: 'The page needs a sign-in. Leave it out, or capture it with a test account the client provides.' },
+  missing: { label: 'Not found', tone: 'neutral', fix: 'A broken link or an old sitemap entry. Usually safe to leave out.' },
+  timeout: { label: 'Timed out', tone: 'warn', fix: 'The page was too slow to load. Capture again, or leave it out if it is not typical.' },
+  error: { label: 'Failed to load', tone: 'bad', fix: 'The browser could not open it. Check the address, then capture again.' },
+  unreadable: { label: 'Unreadable', tone: 'warn', fix: 'The page loaded but could not be read, often an app or a PDF viewer. Add a screenshot of its components instead.' },
+  offsite: { label: 'Went off-site', tone: 'neutral', fix: 'It redirected to another site, so it is not part of this one. Add that site at Intake if it matters.' },
+  robots: { label: 'Skipped by robots.txt', tone: 'neutral', fix: 'The site asks crawlers not to visit. Turn off “Respect robots.txt” only with the client’s written permission.' },
+};
+/** What each check tests, its WCAG 2.2 criterion, and the step that fixes it in the new system. */
+export const A11Y_META: Record<A11yCheck, { label: string; wcag: string; into: string; route: string }> = {
+  contrast: { label: 'Text below the contrast minimum', wcag: '1.4.3', into: 'Foundations · Colour', route: 'color' },
+  target: { label: 'Click targets smaller than 24 × 24 px', wcag: '2.5.8', into: 'Components · target size', route: 'components' },
+  alt: { label: 'Images with no text alternative', wcag: '1.1.1', into: 'Components · Image', route: 'components' },
+  tiny: { label: 'Text smaller than 12 px', wcag: 'Readability', into: 'Foundations · Type', route: 'type' },
+  label: { label: 'Form fields with no label', wcag: '1.3.1 · 4.1.2', into: 'Components · Forms', route: 'components' },
+  lang: { label: 'Pages with no language set', wcag: '3.1.1', into: 'Delivery · page templates', route: 'deliver' },
+};
+export const A11Y_CHECKS = Object.keys(A11Y_META) as A11yCheck[];
+
+/** Sums the page audits: per check, failing elements, pages and sites, and up to three examples. */
+export function a11yFindings(pages: { url: string; site: string; a11y?: PageAudit }[]): A11yFinding[] {
+  const out: A11yFinding[] = [];
+  for (const check of A11Y_CHECKS) {
+    let count = 0;
+    const pg = new Set<string>();
+    const st = new Set<string>();
+    const ex: string[] = [];
+    for (const p of pages) {
+      const k = p.a11y?.counts[check] ?? 0;
+      if (!k) continue;
+      count += k;
+      pg.add(p.url);
+      st.add(p.site);
+      for (const e of p.a11y?.examples ?? []) if (e.check === check && ex.length < 3 && !ex.includes(e.text)) ex.push(e.text);
+    }
+    if (count) out.push({ check, count, pages: pg.size, sites: [...st], examples: ex });
+  }
+  return out.sort((a, b) => b.pages - a.pages || b.count - a.count);
+}
+
 export function aggregate(file: CaptureFile, source: Discovery['source'] = 'capture'): Discovery {
   const sites = file.sites.map((s) => ({ ...s, pages: 0 }));
   const colors = new Map<string, { uses: number; pages: Set<string>; sites: Set<string> }>();
@@ -229,6 +346,7 @@ export function aggregate(file: CaptureFile, source: Discovery['source'] = 'capt
   const grids = new Map<number, number>();
   const vars = new Map<string, { e: RawElement; pages: Set<string>; uses: number; sites: Set<string>; example: string }>();
   const pages: PageSum[] = [];
+  const audits: { url: string; site: string; a11y?: PageAudit }[] = [];
   const pageVariantKeys: string[][] = [];
   const seen = new Set<string>();
   for (const pg of file.pages) {
@@ -286,6 +404,7 @@ export function aggregate(file: CaptureFile, source: Discovery['source'] = 'capt
       if (!keys.includes(k)) keys.push(k);
     }
     pageVariantKeys.push(keys);
+    if (pg.a11y) audits.push({ url: pg.url, site: site.url, a11y: pg.a11y });
     pages.push({ url: pg.url, site: site.url, type: classifyPage(pg.url, site.type), kinds: [...new Set(pg.elements.map((e) => e.kind))], variants: [], values, ...(pg.thumb ? { thumb: pg.thumb } : {}) });
   }
   const ordered = [...vars.entries()].sort(([, a], [, b]) => KINDS.indexOf(a.e.kind) - KINDS.indexOf(b.e.kind) || b.pages.size - a.pages.size);
@@ -309,7 +428,22 @@ export function aggregate(file: CaptureFile, source: Discovery['source'] = 'capt
     spacing: [...spacing.entries()].map(([px, uses]) => ({ px, uses })).sort((a, b) => a.px - b.px),
     grids: [...grids.entries()].map(([columns, n]) => ({ columns, pages: n })).sort((a, b) => b.pages - a.pages),
     variants,
+    ...skippedOf(file),
+    ...(audits.length ? { a11y: a11yFindings(audits) } : {}),
   };
+}
+/** The skipped pages that belong to a listed site, once each, with the site they belong to. */
+function skippedOf(file: CaptureFile): { skipped?: Discovery['skipped'] } {
+  if (!file.skipped?.length) return {};
+  const seen = new Set<string>();
+  const out: NonNullable<Discovery['skipped']> = [];
+  for (const k of file.skipped) {
+    const site = siteOf(k.url, file.sites);
+    if (!site || seen.has(k.url)) continue;
+    seen.add(k.url);
+    out.push({ ...k, site: site.url });
+  }
+  return out.length ? { skipped: out } : {};
 }
 
 /** Accepts a capture file (raw pages) or an exported Discovery; anything else is refused with a reason. */
@@ -433,9 +567,39 @@ function sampleElements(site: SampleSite, path: string, i: number, r: () => numb
   return out;
 }
 
+/** Typical findings for a sample page: light text on brand tints, small icon links, small legal text. */
+function sampleAudit(site: SampleSite, i: number, r: () => number): PageAudit {
+  const counts: PageAudit['counts'] = {};
+  const examples: NonNullable<PageAudit['examples']> = [];
+  if (i % 3 !== 1) {
+    counts.contrast = 1 + Math.floor(r() * 4);
+    examples.push({ check: 'contrast', text: `White text on ${shade(site.hex, 0.35)} (2.9:1)` });
+  }
+  if (site.type !== 'email') {
+    counts.target = 2 + Math.floor(r() * 5);
+    examples.push({ check: 'target', text: 'Social icon links, 20 × 20 px' });
+  }
+  counts.tiny = site.type === 'patient' ? 4 : 2;
+  examples.push({ check: 'tiny', text: 'Safety footnote at 10 px' });
+  if (i % 4 === 2) {
+    counts.alt = 1;
+    examples.push({ check: 'alt', text: 'Hero image with no alt attribute' });
+  }
+  if (site.type === 'support' && i % 2 === 0) counts.label = 1;
+  if (site.type === 'email') counts.lang = 1;
+  return { counts, examples };
+}
+function sampleSkipped(base: string, type: SiteType): Skipped[] {
+  if (type === 'hcp') return [{ url: `${base}/dosing/calculator`, reason: 'timeout', detail: 'No response within 20 seconds' }];
+  if (type === 'support') return [{ url: `${base}/enrol/`, reason: 'login', status: 401 }];
+  if (type === 'patient') return [{ url: `${base}/de/therapie`, reason: 'blocked', status: 403 }, { url: `${base}/press/`, reason: 'missing', status: 404 }];
+  return [{ url: `${base}/careers/apply`, reason: 'offsite', detail: 'jobs.example-ats.com' }];
+}
 export function sampleCapture(sites: SampleSite[], seed = 7): CaptureFile {
   const r = rng(seed);
+  const ra = rng(seed + 101); // A separate stream, so audits don't change the rest of the sample.
   const pages: RawPage[] = [];
+  const skipped: Skipped[] = [];
   for (const site of sites) {
     const base = site.url.replace(/\/+$/, '');
     const products = [...new Set(sites.map((x) => x.brand).filter((b) => b !== 'corporate'))];
@@ -465,8 +629,9 @@ export function sampleCapture(sites: SampleSite[], seed = 7): CaptureFile {
         delete sizes['10'];
         delete sizes['11'];
       }
-      pages.push({ url: `${base}/${path}`.replace(/\/$/, '/') || base, title: path || 'Home', colors, fonts, sizes, spacing, columns: site.columns, elements: sampleElements(site, path, i, r) });
+      pages.push({ url: `${base}/${path}`.replace(/\/$/, '/') || base, title: path || 'Home', colors, fonts, sizes, spacing, columns: site.columns, elements: sampleElements(site, path, i, r), a11y: sampleAudit(site, i, ra) });
     });
+    if (site.type !== 'email') skipped.push(...sampleSkipped(base, site.type));
   }
-  return { format: 'ds-studio-capture@1', capturedAt: '2026-12-02T10:40:00Z', sites: sites.map(({ url, type, brand }) => ({ url, type, brand })), pages };
+  return { format: 'ds-studio-capture@1', capturedAt: '2026-12-02T10:40:00Z', sites: sites.map(({ url, type, brand }) => ({ url, type, brand })), pages, skipped };
 }

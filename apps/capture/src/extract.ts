@@ -398,3 +398,102 @@ export function interact(a: { cap: number; act: 'target' | 'focus' | 'blur' | 't
   }
   return false;
 }
+
+/**
+ * Automated accessibility checks on the page as loaded. Runs inside the page, so it is self-contained.
+ * Not a full audit: each check is one that can be measured reliably from computed styles and the DOM.
+ * The check ids match A11yCheck in apps/web/src/discovery.ts.
+ */
+export function auditPage(): { counts: Record<string, number>; examples: { check: string; text: string }[] } {
+  const counts: Record<string, number> = {};
+  const examples: { check: string; text: string }[] = [];
+  const hit = (check: string, text: string) => {
+    counts[check] = (counts[check] ?? 0) + 1;
+    if (examples.filter((e) => e.check === check).length < 3) examples.push({ check, text: text.replace(/\s+/g, ' ').trim().slice(0, 90) });
+  };
+  const rgb = (c: string): [number, number, number, number] | null => {
+    const m = /rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+)(%?))?\s*\)/.exec(c);
+    if (!m) return null;
+    const a = m[4] === undefined ? 1 : m[5] ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+    return [Number(m[1]), Number(m[2]), Number(m[3]), a];
+  };
+  const lum = ([r, g, b]: number[]) => {
+    const f = (v: number) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * f(r as number) + 0.7152 * f(g as number) + 0.0722 * f(b as number);
+  };
+  const hexOf = (c: number[]) => `#${c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+  /** The solid colour behind an element, or null when an image or gradient is behind it (contrast can't be measured). */
+  const backdrop = (el: Element): number[] | null => {
+    for (let n: Element | null = el; n; n = n.parentElement) {
+      const s = getComputedStyle(n);
+      if (s.backgroundImage && s.backgroundImage !== 'none') return null;
+      const c = rgb(s.backgroundColor);
+      if (c && c[3] >= 0.95) return c;
+      if (c && c[3] > 0.05) return null; // translucent layers: too uncertain to judge
+    }
+    return [255, 255, 255, 1];
+  };
+  const shown = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return false;
+    const s = getComputedStyle(el);
+    return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.1;
+  };
+  const ownText = (el: Element) => Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent ?? '').join('').trim();
+
+  // Text: contrast (1.4.3) and very small sizes.
+  for (const el of Array.from(document.body?.querySelectorAll('*') ?? []).slice(0, 5000)) {
+    const t = ownText(el);
+    if (t.length < 2 || !shown(el) || el.closest('[aria-hidden="true"]')) continue;
+    const s = getComputedStyle(el);
+    const px = parseFloat(s.fontSize);
+    if (px < 12) hit('tiny', `“${t.slice(0, 50)}” at ${Math.round(px * 10) / 10} px`);
+    const fg = rgb(s.color);
+    const bg = backdrop(el);
+    if (!fg || !bg || fg[3] < 0.95) continue;
+    const [a, b] = [lum(fg), lum(bg)];
+    const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    const large = px >= 24 || (px >= 18.66 && Number(s.fontWeight) >= 700);
+    if (ratio < (large ? 3 : 4.5)) hit('contrast', `${hexOf(fg)} on ${hexOf(bg)} (${ratio.toFixed(1)}:1): “${t.slice(0, 40)}”`);
+  }
+  // Click targets (2.5.8): at least 24 × 24, except links inside a sentence.
+  for (const el of Array.from(document.querySelectorAll('a[href],button,[role="button"],input[type="checkbox"],input[type="radio"],input[type="submit"],input[type="button"]'))) {
+    if (!shown(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width >= 24 && r.height >= 24) continue;
+    const block = el.tagName === 'A' ? el.closest('p,li,td,dd,figcaption,span') : null;
+    if (block && (block.textContent ?? '').trim().length > (el.textContent ?? '').trim().length + 3) continue;
+    const name = (el.getAttribute('aria-label') || (el.textContent ?? '').trim() || el.tagName.toLowerCase()).slice(0, 40);
+    hit('target', `${name}, ${Math.round(r.width)} × ${Math.round(r.height)} px`);
+  }
+  // Text alternatives (1.1.1): images need alt; alt="" marks a decorative one, which is fine.
+  for (const el of Array.from(document.querySelectorAll('img,[role="img"]'))) {
+    if (!shown(el) || el.closest('[aria-hidden="true"]')) continue;
+    const named = el.tagName === 'IMG' ? el.hasAttribute('alt') || el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby') : el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby');
+    if (!named) hit('alt', `${el.tagName === 'IMG' ? ((el as HTMLImageElement).currentSrc || (el as HTMLImageElement).src).split('/').pop() || 'image' : 'role="img" element'} has no text alternative`);
+  }
+  // Form labels (1.3.1, 4.1.2).
+  for (const el of Array.from(document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="image"]),select,textarea'))) {
+    if (!shown(el)) continue;
+    const id = el.getAttribute('id');
+    const labelled = el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby') || !!el.closest('label') || (!!id && !!document.querySelector(`label[for="${CSS.escape(id)}"]`)) || el.hasAttribute('title');
+    if (!labelled) hit('label', `${el.tagName.toLowerCase()}${el.getAttribute('type') ? `[type=${el.getAttribute('type')}]` : ''}${el.getAttribute('name') ? ` “${el.getAttribute('name')}”` : ''} has no label`);
+  }
+  // Language (3.1.1).
+  if (!document.documentElement.getAttribute('lang')?.trim()) hit('lang', 'The html element has no lang attribute');
+  return { counts, examples };
+}
+
+/** What the server answered for this page, and whether it looks like a sign-in wall. */
+export function probePage(): { status: number; login: boolean } {
+  const nav = performance.getEntriesByType('navigation')[0] as (PerformanceEntry & { responseStatus?: number }) | undefined;
+  const status = nav?.responseStatus ?? 0;
+  const path = location.pathname.toLowerCase();
+  const pw = !!document.querySelector('input[type="password"]');
+  const words = (document.body?.innerText ?? '').length;
+  const login = /(^|\/)(log-?in|sign-?in|signin|auth|sso|account\/login)(\/|$|\.)/.test(path) || (pw && words < 1500);
+  return { status, login };
+}

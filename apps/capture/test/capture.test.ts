@@ -133,3 +133,60 @@ test('crawl every page: the sitemap lists pages, follows indexes and drops other
   assert.deepEqual(plain, ['https://x.com/a']);
   assert.deepEqual(await sitemapUrls('https://none.com', async () => null), []);
 });
+
+test('records the pages it could not capture, honours the site scope, and audits accessibility', { skip: !findChrome() && 'Chrome not installed', timeout: 120_000 }, async () => {
+  const page = (body: string, lang = 'en') => `<!doctype html><html${lang ? ` lang="${lang}"` : ''}><head><title>t</title></head><body style="font:16px Arial;background:#fff;color:#111">${body}</body></html>`;
+  const visited: string[] = [];
+  const server = createServer((req, res) => {
+    const path = (req.url ?? '/').split('?')[0] as string;
+    visited.push(path);
+    const html = (code: number, body: string) => void res.writeHead(code, { 'content-type': 'text/html' }).end(body);
+    if (path === '/')
+      return html(
+        200,
+        page(
+          `<h1>Home</h1>
+          <p style="color:#bbbbbb">Light grey text that fails contrast</p>
+          <p style="font-size:10px">Tiny legal text on the home page</p>
+          <img src="/hero.png" width="40" height="40">
+          <img src="/divider.png" alt="" width="40" height="4">
+          <input type="text" name="zip">
+          <a href="/ok" style="display:inline-block;width:16px;height:16px;overflow:hidden">OK page</a>
+          <a href="/forbidden">Forbidden</a> <a href="/gone">Gone</a> <a href="/login">Login</a> <a href="/careers/apply">Careers</a>`,
+          '',
+        ),
+      );
+    if (path === '/ok') return html(200, page('<h1>Fine</h1><p>Everything here passes.</p>'));
+    if (path === '/forbidden') return html(403, page('<h1>Forbidden</h1>'));
+    if (path === '/login') return html(200, page('<form><label>User <input name="u"></label><label>Password <input type="password" name="p"></label></form>'));
+    if (path === '/careers/apply') return html(200, page('<h1>Careers</h1>'));
+    if (path === '/hero.png' || path === '/divider.png') return void res.writeHead(200, { 'content-type': 'image/png' }).end();
+    return html(404, page('<h1>Not found</h1>'));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const file = await capture({ sites: [{ url: origin, type: 'corporate', brand: 'fixture', scope: { exclude: ['/careers/*'], max: 10 } }], robots: false, thumbs: 0, components: 0, timeoutMs: 8000 });
+    assert.deepEqual(file.pages.map((p) => new URL(p.url).pathname).sort(), ['/', '/ok']);
+    const why = Object.fromEntries((file.skipped ?? []).map((k) => [new URL(k.url).pathname, `${k.reason}${k.status ? ` ${k.status}` : ''}`]));
+    assert.deepEqual(why, { '/forbidden': 'blocked 403', '/gone': 'missing 404', '/login': 'login' });
+    assert.ok(!visited.includes('/careers/apply'), 'an excluded path is never opened');
+    const home = file.pages.find((p) => new URL(p.url).pathname === '/')!;
+    const c = home.a11y?.counts ?? {};
+    assert.equal(c.contrast, 1, 'the light grey paragraph');
+    assert.equal(c.tiny, 1, 'the 10 px text');
+    assert.equal(c.alt, 1, 'the image with no alt; alt="" is decorative and passes');
+    assert.equal(c.label, 1, 'the unlabelled field');
+    assert.equal(c.lang, 1, 'no lang on the html element');
+    assert.ok((c.target ?? 0) >= 1, 'the 16 px link');
+    assert.ok(home.a11y?.examples?.some((e) => e.check === 'contrast' && /#BBBBBB on #FFFFFF/.test(e.text)));
+    const ok = file.pages.find((p) => new URL(p.url).pathname === '/ok')!;
+    assert.deepEqual(ok.a11y?.counts, {}, 'a clean page has no findings');
+    const d = aggregate(file);
+    assert.equal(d.skipped?.length, 3);
+    assert.equal(d.skipped?.[0]?.site, origin);
+    assert.ok(d.a11y?.some((f) => f.check === 'contrast' && f.pages === 1));
+  } finally {
+    server.close();
+  }
+});

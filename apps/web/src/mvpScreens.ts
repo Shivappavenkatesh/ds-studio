@@ -7,7 +7,7 @@
 
 import { manualSources } from './manualScreens.ts';
 import { badge, btn, esc, icon, iconBox, stageBanner, swatch, type Tone } from './ui.ts';
-import { KIND_META, KINDS, PAGE_TYPES, SITE_TYPES, WEB_SITE_TYPES, emailSite, hostOf, siteLabel, type Discovery, type Kind, type Variant } from './discovery.ts';
+import { A11Y_META, KIND_META, KINDS, PAGE_TYPES, SCOPE_MAX, SITE_TYPES, SKIP_META, WEB_SITE_TYPES, emailSite, hostOf, pagePath, scopeLine, siteLabel, type Discovery, type Kind, type Variant } from './discovery.ts';
 import { figmaLibrary, summarize as librarySummary } from './figma.ts';
 import { BUTTON_VARIANT } from './figmaComponents.ts';
 import { openEdits, pendingReverts } from './figmaEdits.ts';
@@ -22,7 +22,7 @@ import { brandCtxs, specValues } from './componentDocs.ts';
 import type { DocPage } from './componentDocs.ts';
 import { ACCEPT_TARGET, FOUNDATIONS, acceptance, foundationCheck, foundationOf, phase2Gate, type FoundationCheck, type FoundationId } from './foundations.ts';
 import { walk, type Token } from './tokensExport.ts';
-import { itemOf, systemSpecs, AUDIENCES, PATIENT_STACK, PATIENT_TYPE, SPACE_ROLES, audienceStep, spaceStepFor, typeSteps, BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, boxShadow, containerWidth, cubicBezier } from './mvp.ts';
+import { GAP_DECISION_LABEL, gapsToDecide, openGaps, itemOf, systemSpecs, AUDIENCES, PATIENT_STACK, PATIENT_TYPE, SPACE_ROLES, audienceStep, spaceStepFor, typeSteps, BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, boxShadow, containerWidth, cubicBezier } from './mvp.ts';
 export { preview };
 import { CLIENT_PAGES, LIFECYCLE_HELP, LIFECYCLE_LABEL, NOT_RUN, evidenceOf, lifecycle, looks, precedentSources, userTested, type Evidence, type Lifecycle, type Look } from './evidence.ts';
 import {
@@ -105,7 +105,16 @@ export interface MvpUI {
   splitting?: string | null;
   /** The documentation page open on a proof component. */
   docTab?: DocPage;
+  /** The part of the discovery report on show. */
+  discoverTab?: DiscoverTab;
+  /** The site (index into sites) whose crawl-scope drawer is open. */
+  scopeSite?: number | null;
+  /** Why the last scope save was refused. */
+  scopeError?: string | null;
+  /** What was typed in the scope drawer when a save was refused, so it isn't lost; and the field at fault. */
+  scopeDraft?: { include: string; exclude: string; all: boolean; max: string; bad: 'scope-include' | 'scope-exclude' | 'scope-max' } | null;
 }
+export type DiscoverTab = 'report' | 'gaps' | 'a11y';
 
 export const title = (t: string) => `<h3 style="font:600 16px/24px Inter;margin:0">${esc(t)}</h3>`;
 const kv = (k: string, v: string) => `<div class="hrow"><span class="muted" style="font-size:13px">${esc(k)}</span><b style="font-weight:500;font-size:13px">${esc(v)}</b></div>`;
@@ -264,7 +273,7 @@ export function intake(p: MP): View {
   const brandSel = (id: string) => `<select id="${id}" aria-label="Brand">${m.brands.map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select>`;
   const books = m.books.map((b) => `<div class="srow"><div class="sh">${iconBox('book', 32)}<span class="sm"><b style="font-weight:500">${esc(b.name)}</b><span class="faint">${esc(brandName(m, b.brand))} · ${fmtSize(b.size)}${b.pages ? ` · ${b.pages} pages` : ''}</span></span><span class="sa">${locked ? '' : btn('ghost', '', { 'data-action': 'book-remove', 'data-arg': b.id, 'aria-label': `Remove ${b.name}` }, 'x')}</span></div></div>`).join('');
   const missing = m.brands.filter((b) => !m.books.some((x) => x.brand === b.id));
-  const sites = m.sites.map((s, i) => `<div class="srow"><div class="sh">${iconBox('globe', 32)}<span class="sm"><b style="font-weight:500">${esc(hostOf(s.url))}</b><span class="faint">${esc(SITE_TYPES.find((t) => t.id === s.type)?.label ?? s.type)} · ${esc(brandName(m, s.brand))}</span></span><span class="sa">${locked ? '' : btn('ghost', '', { 'data-action': 'site-remove', 'data-arg': i, 'aria-label': `Remove ${s.url}` }, 'x')}</span></div></div>`).join('');
+  const sites = m.sites.map((s, i) => `<div class="srow"><div class="sh">${iconBox('globe', 32)}<span class="sm"><b style="font-weight:500">${esc(hostOf(s.url))}</b><span class="faint">${esc(SITE_TYPES.find((t) => t.id === s.type)?.label ?? s.type)} · ${esc(brandName(m, s.brand))}${s.scope ? ` · ${esc(scopeLine(s.scope))}` : ''}</span></span><span class="sa">${locked ? '' : `${btn('ghost', 'Scope', { 'data-action': 'scope-open', 'data-arg': i, 'aria-label': `Crawl scope for ${hostOf(s.url)}` }, 'sliders')}${btn('ghost', '', { 'data-action': 'site-remove', 'data-arg': i, 'aria-label': `Remove ${s.url}` }, 'x')}`}</span></div></div>`).join('');
   const opt = m.optional.map((o) => `<span class="chip" style="display:inline-flex;align-items:center;gap:6px;cursor:default">${esc(o.name)} <span class="faint">${{ uikit: 'UI kit', docs: 'Docs', library: 'Library' }[o.kind]}</span>${locked ? '' : `<button type="button" class="btn ghost" style="height:20px;padding:0 2px" data-action="opt-remove" data-arg="${esc(o.id)}" aria-label="Remove">${icon('x', 12)}</button>`}</span>`).join('');
   const ready = intakeReady(m);
   const emails = emailsOf(m).map((x) => `<div class="srow"><div class="sh">${iconBox('mail', 32)}<span class="sm"><b style="font-weight:500">${esc(x.src)}</b><span class="faint">Email templates · ${esc(brandName(m, x.brand))}</span></span><span class="sa">${locked ? '' : btn('ghost', '', { 'data-action': 'email-remove', 'data-arg': x.id, 'aria-label': `Remove ${x.src}` }, 'x')}</span></div></div>`).join('');
@@ -320,7 +329,9 @@ function permissionCard(p: MP): string {
 export function captureCommand(p: MP): string {
   const r = captureRequest(p.mvp);
   const flags = `${r.sitemap ? ' --sitemap' : ''}${r.robots ? '' : ' --no-robots'}${r.hcpGate ? '' : ' --no-hcp-gate'}`;
-  return [`npm run capture -- --out capture.json --max ${r.max}${flags}`, ...r.sites.map((s) => `  --site ${s.url},${s.type},${s.brand}`), ...r.emails.map((x) => `  --email ${/\s/.test(x.src) ? `"${x.src}"` : x.src},${x.brand}`)].join(' \\\n');
+  const scope = (sc: NonNullable<(typeof r.sites)[number]['scope']>) => [sc.all && 'all', sc.max && `max=${sc.max}`, sc.include?.length && `include=${sc.include.join('|')}`, sc.exclude?.length && `exclude=${sc.exclude.join('|')}`].filter(Boolean).map((x) => `,${x}`).join('');
+  const quote = (v: string) => (/[|*]/.test(v) ? `"${v}"` : v);
+  return [`npm run capture -- --out capture.json --max ${r.max}${flags}`, ...r.sites.map((s) => `  --site ${quote(`${s.url},${s.type},${s.brand}${s.scope ? scope(s.scope) : ''}`)}`), ...r.emails.map((x) => `  --email ${/\s/.test(x.src) ? `"${x.src}"` : x.src},${x.brand}`)].join(' \\\n');
 }
 const served = () => !!(globalThis as { location?: { protocol: string } }).location?.protocol.startsWith('http');
 /** The manual route: run the tool yourself, then import its file. Used when the app is opened as a file, or as a fallback. */
@@ -361,7 +372,7 @@ export function discover(p: MP, ui: MvpUI): View {
     const c = m.capture;
     const targets = [...r.sites.map((s) => ({ key: hostOf(s.url), label: hostOf(s.url), sub: SITE_TYPES.find((t) => t.id === s.type)?.label ?? s.type, max: r.max })), ...[...new Set(r.emails.map((x) => x.brand))].map((b) => ({ key: emailSite(b), label: `Emails · ${brandName(m, b)}`, sub: 'Email templates', max: 0 }))];
     const sample = `<div class="card" style="display:grid;gap:8px">${title('Just exploring?')}<p class="faint" style="margin:0">Fill this project with generated sample data, clearly labelled as such, to walk through the rest of the journey.</p><div>${btn('sec', 'Use sample data (demo)', { 'data-action': 'use-sample' })}</div></div>`;
-    const panel = `${title('Sites to capture')}${m.sites.map((s) => kv(hostOf(s.url), SITE_TYPES.find((t) => t.id === s.type)?.label ?? s.type)).join('')}${r.emails.length ? `${title('Emails to capture')}${r.emails.map((x) => kv(x.src, brandName(m, x.brand))).join('')}` : ''}${title('Settings')}${kv('Pages per site', r.sitemap ? `every page, up to ${r.max}` : `up to ${r.max}`)}${kv('robots.txt', r.robots ? 'Respected' : 'Ignored')}${kv('HCP gate', r.hcpGate ? 'Confirmed once per site' : 'Not clicked')}<div class="grow"></div><p class="faint" style="margin:0">Pages are opened in headless Chrome on this machine. Only the summary is kept.</p>`;
+    const panel = `${title('Sites to capture')}${m.sites.map((s) => kv(hostOf(s.url), s.scope ? scopeLine(s.scope) : SITE_TYPES.find((t) => t.id === s.type)?.label ?? s.type)).join('')}${r.emails.length ? `${title('Emails to capture')}${r.emails.map((x) => kv(x.src, brandName(m, x.brand))).join('')}` : ''}${title('Settings')}${kv('Pages per site', r.sitemap ? `every page, up to ${r.max}` : `up to ${r.max}`)}${kv('robots.txt', r.robots ? 'Respected' : 'Ignored')}${kv('HCP gate', r.hcpGate ? 'Confirmed once per site' : 'Not clicked')}<div class="grow"></div><p class="faint" style="margin:0">Pages are opened in headless Chrome on this machine. Only the summary is kept.</p>`;
     if (c && c.state === 'running') {
       const rows = targets.map((t) => {
         const k = c.perSite[t.key] ?? 0;
@@ -374,6 +385,7 @@ export function discover(p: MP, ui: MvpUI): View {
         main: `${stageBanner('working', `Capturing ${n(targets.length, 'source')}`, 'Each site is opened in headless Chrome, its links followed, and colors, type, spacing and components recorded. The report opens by itself when it finishes.', btn('sec', 'Cancel', { 'data-action': 'capture-cancel' }), pct)}
       <div class="card pad0"><table><thead><tr><th>Source</th><th>Progress</th><th>Captured</th></tr></thead><tbody>${rows}</tbody></table></div>
       ${c.last ? `<p class="faint" style="margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Now: ${esc(c.last)}</p>` : ''}
+      ${c.skipped ? `<div class="note warn">${icon('alert', 16)}<span>${n(c.skipped, 'page')} couldn’t be captured so far. The crawl keeps going; each one is listed in the report with a suggested fix.</span></div>` : ''}
       ${extra}`,
         panel,
       };
@@ -417,8 +429,31 @@ export function discover(p: MP, ui: MvpUI): View {
   const banner = locked
     ? stageBanner('ready', 'Capture approved', `${what}. The design team confirmed what was found; it is locked.`, btn('pri', 'Consolidate', { 'data-route': 'consolidate' }, 'arrow-right'))
     : stageBanner(left ? 'blocked' : 'ready', left ? `Review the capture · ${n(left, 'group')} left` : 'Every group reviewed: approve the capture', 'Nothing is built from a client’s site until the design team confirms it was found and named correctly.');
+  const gaps = gapsToDecide(d);
+  const open = openGaps(m, d).length;
+  const robots = (d.skipped ?? []).length - gaps.length;
+  const tab: DiscoverTab = manualOnly ? 'report' : (ui.discoverTab ?? 'report');
+  const tabs = manualOnly
+    ? ''
+    : `<div class="seg" role="tablist" aria-label="Discovery report">${(
+        [
+          ['report', 'Report'],
+          ['gaps', `Pages not captured${d.skipped?.length ? ` · ${open ? `${open} to decide` : d.skipped.length}` : ''}`],
+          ['a11y', `Accessibility${d.a11y?.length ? ` · ${d.a11y.length}` : ''}`],
+        ] as [DiscoverTab, string][]
+      )
+        .map(([id, label]) => `<button type="button" role="tab" data-action="discover-tab" data-arg="${id}" aria-selected="${id === tab}" aria-pressed="${id === tab}">${esc(label)}</button>`)
+        .join('')}</div>`;
+  const panel = `${title('Deliverable 1 · Discovery')}
+      ${btn('sec', 'Discovery report (.md)', { 'data-action': 'download', 'data-arg': 'discovery' }, 'file')}
+      ${btn('sec', 'Component inventory (.csv)', { 'data-action': 'download', 'data-arg': 'inventory' }, 'file')}
+      ${manualOnly ? '' : `${title('Coverage')}${kv('Pages captured', String(d.pages.length))}${kv('Not captured', d.skipped?.length ? `${d.skipped.length}${open ? ` · ${open} to decide` : ''}` : 'None')}${kv('Accessibility issues', d.a11y ? String(d.a11y.reduce((t, f) => t + f.count, 0)) : 'Not checked')}`}
+      ${m.optional.length ? `${title('Existing assets')}${m.optional.map((o) => `<span class="faint">${esc(o.name)}</span>`).join('')}` : ''}
+      <div class="grow"></div><div class="btns">${btn('pri', 'Consolidate', { 'data-route': 'consolidate', disabled: !locked }, 'arrow-right')}</div>`;
+  if (tab === 'gaps') return { main: `${banner}${tabs}${gapsView(p, d, robots)}`, panel };
+  if (tab === 'a11y') return { main: `${banner}${tabs}${a11yView(d)}`, panel };
   return {
-    main: `${banner}
+    main: `${banner}${tabs}
     ${captureReviewCard(p, ui)}
     <div class="g4">${manualOnly ? `${stat('Screenshots', String(ms.uploads.length))}${stat('Library presets', String(ms.presets.length))}` : `${stat('Pages', String(d.pages.length))}${stat('Component variants', String(d.variants.length))}`}${stat('Colors', String(d.colors.length))}${stat('Type sizes', String(d.sizes.length))}</div>
     ${manualOnly ? '' : `<div class="g2"><div class="card" style="display:grid;gap:8px">${title('Sites')}${d.sites.map((s) => kv(`${siteLabel(s.url)} · ${brandName(m, s.brand)}`, s.type === 'email' ? n(s.pages, 'template') : n(s.pages, 'page'))).join('')}</div>
@@ -429,12 +464,70 @@ export function discover(p: MP, ui: MvpUI): View {
     ${thumbs.length ? `<div class="card" style="display:grid;gap:10px">${title('Pages')}<div class="g4">${thumbs.map((x) => `<figure style="margin:0;display:grid;gap:4px"><img class="thumb" src="${esc(x.thumb)}" alt=""><figcaption class="faint" style="font-size:12px">${esc(shortPath(x.url))}</figcaption></figure>`).join('')}</div></div>` : ''}
     ${locked ? (hasManual(m) ? `<p class="faint" style="margin:0">Includes ${n(ms.uploads.length, 'uploaded screenshot')} and ${n(ms.presets.length, 'library preset')}.</p>` : '') : `<details class="card" style="display:grid;gap:12px" ${manualOnly ? 'open' : ''}><summary style="cursor:pointer;font-weight:600">Add screenshots or library presets <span class="faint" style="font-weight:400">· until the capture is approved</span></summary><div style="display:grid;gap:16px;margin-top:12px">${manualSources(m, { build: false })}</div></details>`}
     ${sampleNote(d)}`,
-    panel: `${title('Deliverable 1 · Discovery')}
-      ${btn('sec', 'Discovery report (.md)', { 'data-action': 'download', 'data-arg': 'discovery' }, 'file')}
-      ${btn('sec', 'Component inventory (.csv)', { 'data-action': 'download', 'data-arg': 'inventory' }, 'file')}
-      ${m.optional.length ? `${title('Existing assets')}${m.optional.map((o) => `<span class="faint">${esc(o.name)}</span>`).join('')}` : ''}
-      <div class="grow"></div><div class="btns">${btn('pri', 'Consolidate', { 'data-route': 'consolidate', disabled: !locked }, 'arrow-right')}</div>`,
+    panel,
   };
+}
+
+/** D4 · The pages the crawl tried and could not capture, why, the fix, and the team's decision on each. */
+function gapsView(p: MP, d: Discovery, robots: number): string {
+  const m = p.mvp;
+  const all = d.skipped ?? [];
+  if (!all.length) return `<div class="card" style="display:grid;gap:8px">${title('Every page was captured')}<p class="faint" style="margin:0">The crawl reached every page it tried.${d.source === 'capture' ? '' : ' Captures made before DS Studio recorded gaps don’t list them: capture again to check.'}</p></div>`;
+  const open = openGaps(m, d).length;
+  const row = (k: NonNullable<Discovery['skipped']>[number]) => {
+    const meta = SKIP_META[k.reason];
+    const dec = m.gapDecisions?.[k.url];
+    const decide =
+      k.reason === 'robots'
+        ? '<span class="faint" style="font-size:12px">Client’s choice</span>'
+        : dec
+          ? `<span style="display:inline-flex;gap:6px;align-items:center">${badge(dec === 'out' ? 'neutral' : 'info', GAP_DECISION_LABEL[dec])}${btn('ghost', 'Undo', { 'data-action': 'gap-decide', 'data-arg': k.url, 'data-v': '', 'aria-label': `Undo the decision on ${k.url}` })}</span>`
+          : `<span style="display:inline-flex;gap:4px;flex-wrap:wrap">${btn('sec', 'Known gap', { 'data-action': 'gap-decide', 'data-arg': k.url, 'data-v': 'gap' })}${btn('ghost', 'Out of scope', { 'data-action': 'gap-decide', 'data-arg': k.url, 'data-v': 'out' })}</span>`;
+    return `<tr><td><b style="font-weight:500;word-break:break-all">${esc(hostOf(k.site))}${esc(pagePath(k.url))}</b>${k.detail ? `<br><span class="faint" style="font-size:12px">${esc(k.detail)}</span>` : ''}</td><td>${badge(meta.tone, meta.label)}${k.status ? ` <span class="faint" style="font-size:12px">${k.status}</span>` : ''}</td><td class="muted" style="font-size:13px;max-width:320px">${esc(meta.fix)}</td><td>${decide}</td></tr>`;
+  };
+  return `${open ? `<div class="note warn">${icon('alert', 16)}<span>${n(open, 'page')} couldn’t be captured. The report is built without them. Decide on each: a <b>known gap</b> is listed in the discovery report; <b>out of scope</b> means it doesn’t matter for the system.</span></div>` : `<div class="note info">${icon('check', 16)}<span>Every page that couldn’t be captured has a decision. They’re listed in the discovery report.</span></div>`}
+    <div class="card pad0"><div class="hrow" style="padding:16px 18px 0">${title(`Pages we couldn’t capture · ${all.length}`)}${open > 1 ? btn('sec', `Mark all ${open} as known gaps`, { 'data-action': 'gap-accept-all' }) : ''}</div>
+    <div class="scroll"><table><thead><tr><th>Page</th><th>Problem</th><th>Suggested fix</th><th>Decision</th></tr></thead><tbody>${all.map(row).join('')}</tbody></table></div></div>
+    ${robots ? `<p class="faint" style="margin:0">${n(robots, 'page')} skipped because the site’s robots.txt asks crawlers not to visit them. That’s the client’s choice, so there’s nothing to decide.</p>` : ''}
+    <p class="faint" style="margin:0">To capture a page after a fix, change its site’s scope at Intake in a new project, or add a screenshot of its components on the Report tab.</p>`;
+}
+
+/** D7 · Automated accessibility checks on today's sites, and the step of the new system that fixes each. */
+function a11yView(d: Discovery): string {
+  const f = d.a11y;
+  if (!f) return `<div class="card" style="display:grid;gap:8px">${title('Not checked')}<p class="faint" style="margin:0">This capture was made before DS Studio checked accessibility. Capture again to see contrast, target size, text alternatives, small text and form labels on today’s sites.</p></div>`;
+  if (!f.length) return `<div class="card" style="display:grid;gap:8px">${title('No issues found')}<p class="faint" style="margin:0">None of the automated checks failed on the ${n(d.pages.length, 'captured page')}. That doesn’t replace a manual audit.</p></div>`;
+  const top = f.slice(0, 4);
+  return `<p class="muted" style="margin:0">Automated checks on the ${n(d.pages.length, 'captured page')}. Not a full audit, but enough to steer the decisions ahead. Each issue is fixed once, in the new system, not page by page.</p>
+    <div class="g4">${top.map((x) => `<div class="card stat"><span class="muted">${esc(A11Y_META[x.check].label)}</span><div class="${x.check === 'contrast' || x.check === 'label' ? 'bad' : ''}">${x.count}</div><span class="faint" style="font-size:12px">${n(x.pages, 'page')}</span></div>`).join('')}</div>
+    <div class="card pad0"><div class="scroll"><table><thead><tr><th>Issue</th><th>WCAG</th><th>Where</th><th>Examples</th><th>Fixed in</th></tr></thead><tbody>${f
+      .map(
+        (x) =>
+          `<tr><td><b style="font-weight:500">${esc(A11Y_META[x.check].label)}</b></td><td class="num">${esc(A11Y_META[x.check].wcag)}</td><td>${x.check === 'lang' ? n(x.pages, 'page') : `${n(x.count, 'element')} · ${n(x.pages, 'page')}`}<br><span class="faint" style="font-size:12px">${esc(x.sites.map(siteLabel).join(', '))}</span></td><td class="faint" style="font-size:12px;max-width:300px">${x.examples.map(esc).join('<br>') || '—'}</td><td><button type="button" class="chip" data-route="${esc(A11Y_META[x.check].route)}">${esc(A11Y_META[x.check].into)}</button></td></tr>`,
+      )
+      .join('')}</tbody></table></div></div>
+    <p class="faint" style="margin:0">Contrast is measured only where text sits on a solid colour; text over images is left for the manual audit.</p>`;
+}
+
+/** D2 · One site's crawl scope, in a drawer so the site list stays in view. */
+export function scopeDrawer(p: MP, ui: MvpUI): string {
+  const s = p.mvp.sites[ui.scopeSite ?? -1];
+  if (!s) return '';
+  const sc = s.scope;
+  const dr = ui.scopeDraft;
+  const all = dr ? dr.all : !!sc?.all;
+  const field = (id: NonNullable<MvpUI['scopeDraft']>['bad'], label: string, value: string, hint: string, type = 'text', extra = '') =>
+    `<label class="fld" style="display:grid;gap:4px"><span style="font-size:13px;font-weight:500">${esc(label)}</span><input type="${type}" id="${id}" value="${esc(value)}"${extra ? ` ${extra}` : ''} aria-describedby="${id}-hint${dr?.bad === id ? ' scope-error' : ''}"${dr?.bad === id ? ' aria-invalid="true"' : ''}><span id="${id}-hint" class="faint" style="font-size:12px">${esc(hint)}</span></label>`;
+  return `<div class="scrim" data-action="scope-close"></div><aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="scope-title" style="display:grid;gap:16px;align-content:start">
+    <div class="hrow"><div><h2 class="t" id="scope-title">Crawl scope · ${esc(hostOf(s.url))}</h2><span class="faint">${esc(SITE_TYPES.find((t) => t.id === s.type)?.label ?? s.type)} · ${esc(brandName(p.mvp, s.brand))}</span></div>${btn('ghost', 'Close', { 'data-action': 'scope-close' }, 'x')}</div>
+    <p class="faint" style="margin:0">${sc ? 'This site has its own scope.' : 'This site uses the project’s crawl settings. Change anything here to give it its own.'}</p>
+    ${field('scope-include', 'Include paths', dr ? dr.include : (sc?.include ?? []).join(', '), 'Only pages under these paths. Empty means the whole site. Like /products/*')}
+    ${field('scope-exclude', 'Exclude paths', dr ? dr.exclude : (sc?.exclude ?? []).join(', '), 'Never these pages. Like /careers/*, /press/*')}
+    <label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="scope-all" ${all ? 'checked' : ''} style="margin-top:3px"><span style="display:grid;gap:2px"><span style="font-size:13px">Crawl every page</span><span class="faint" style="font-size:12px">Reads the site’s sitemap and follows every link, up to ${SCOPE_MAX} pages. Takes much longer.</span></span></label>
+    ${field('scope-max', 'Page limit', dr ? dr.max : String(sc?.max ?? (all ? SCOPE_MAX : 40)), `1 to ${SCOPE_MAX}. Pages kept for this site.`, 'number', `min="1" max="${SCOPE_MAX}" inputmode="numeric"`)}
+    ${ui.scopeError ? `<div class="note bad" role="alert" id="scope-error">${icon('alert', 16)}<span>${esc(ui.scopeError)}</span></div>` : ''}
+    <div class="btns">${btn('pri', 'Save scope', { 'data-action': 'scope-save' }, 'check')}${sc ? btn('ghost', 'Use project settings', { 'data-action': 'scope-reset' }) : ''}${btn('ghost', 'Cancel', { 'data-action': 'scope-close' })}</div>
+  </aside>`;
 }
 
 const attrsOfVariant = (v: Variant) => [v.fill && `fill ${v.fill}`, v.border && `border ${v.border}`, v.radius !== undefined && `radius ${v.radius}`, v.size && `${v.size}px`].filter(Boolean).join(' · ') || 'default styles';

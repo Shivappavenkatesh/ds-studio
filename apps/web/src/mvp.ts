@@ -5,7 +5,7 @@
  */
 
 import { SPECS, specFor, type Spec } from './specs.ts';
-import { KIND_META, KINDS, PAGE_TYPES, SITE_TYPES, emailSite, hostOf, isEmailUrl, isManual, pagePath, sampleCapture, aggregate, siteLabel, type Discovery, type Kind, type Layer, type PageSum, type SampleSite, type SiteInput, type Variant } from './discovery.ts';
+import { A11Y_META, KIND_META, KINDS, PAGE_TYPES, SCOPE_MAX, SITE_TYPES, SKIP_META, emailSite, hostOf, isEmailUrl, isManual, pagePath, sampleCapture, aggregate, siteLabel, type Discovery, type Kind, type Layer, type PageSum, type SampleSite, type SiteInput, type SiteScope, type Variant } from './discovery.ts';
 
 export type Step = 'intake' | 'discover' | 'consolidate' | 'foundations' | 'components' | 'brands' | 'approve' | 'pilot' | 'deliver';
 export const STEPS: { id: Step; label: string }[] = [
@@ -152,6 +152,8 @@ export interface CaptureRun {
   pages: number;
   /** Pages captured so far, by site host (or email://brand). */
   perSite: Record<string, number>;
+  /** Pages the crawl could not capture so far. */
+  skipped?: number;
   last: string;
   error?: string;
   startedAt: string;
@@ -163,7 +165,7 @@ export const ALL_PAGES_MAX = 500;
 export function captureRequest(m: MvpState): { sites: SiteInput[]; emails: { src: string; brand: string }[]; max: number; sitemap: boolean; robots: boolean; hcpGate: boolean } {
   const all = m.crawlOpts.includes('all-pages');
   return {
-    sites: m.sites.map(({ url, type, brand }) => ({ url, type, brand })),
+    sites: m.sites.map(({ url, type, brand, scope }) => ({ url, type, brand, ...(scope ? { scope } : {}) })),
     emails: hasEmail(m) ? emailsOf(m).map(({ src, brand }) => ({ src, brand })) : [],
     max: all ? ALL_PAGES_MAX : m.crawlOpts.includes('links') ? 40 : 1,
     sitemap: all,
@@ -317,11 +319,53 @@ export interface MvpState {
   manual?: ManualSources;
   /** The client has no website to capture: discovery starts from screenshots and library presets only. */
   noWebsite?: boolean;
+  /** What the team decided about each page the capture could not get, by URL: leave it out, or list it as a known gap. */
+  gapDecisions?: Record<string, GapDecision>;
   /** Who approved each review item, and when. */
   approvals?: Record<string, Signed>;
   proofReviews?: ProofReviews;
   delivered: boolean;
   log: { at: string; text: string }[];
+}
+
+export type GapDecision = 'out' | 'gap';
+export const GAP_DECISION_LABEL: Record<GapDecision, string> = { out: 'Out of scope', gap: 'Known gap' };
+
+/** Sets one site's own crawl scope, or clears it (undefined) so the project's settings apply. Refused once discovery has started. */
+export function setSiteScope(m: MvpState, index: number, scope: SiteScope | undefined): boolean {
+  const site = m.sites[index];
+  if (!site || m.discovery || m.capture?.state === 'running') return false;
+  if (!scope) {
+    delete site.scope;
+    return true;
+  }
+  const clean: SiteScope = {};
+  if (scope.all) clean.all = true;
+  if (scope.max !== undefined) clean.max = Math.max(1, Math.min(SCOPE_MAX, Math.round(scope.max)));
+  for (const k of ['include', 'exclude'] as const) {
+    const paths = [...new Set((scope[k] ?? []).map((x) => x.trim()).filter((x) => x.startsWith('/') && !/[,|\s]/.test(x)))];
+    if (paths.length) clean[k] = paths;
+  }
+  site.scope = clean;
+  return true;
+}
+/** Pages the capture could not get that are worth a decision. robots.txt skips are the client's own choice, so they are only listed. */
+export const gapsToDecide = (d: Discovery) => (d.skipped ?? []).filter((k) => k.reason !== 'robots');
+export const openGaps = (m: MvpState, d: Discovery) => gapsToDecide(d).filter((k) => !m.gapDecisions?.[k.url]);
+/** Records (or clears, with null) the team's decision on a page the capture could not get. */
+export function decideGap(m: MvpState, d: Discovery, url: string, decision: GapDecision | null): boolean {
+  if (!gapsToDecide(d).some((k) => k.url === url)) return false;
+  const all = { ...(m.gapDecisions ?? {}) };
+  if (decision) all[url] = decision;
+  else delete all[url];
+  m.gapDecisions = all;
+  return true;
+}
+/** Marks every open gap as a known gap. Returns how many were marked. */
+export function acceptOpenGaps(m: MvpState, d: Discovery): number {
+  const open = openGaps(m, d);
+  m.gapDecisions = { ...(m.gapDecisions ?? {}), ...Object.fromEntries(open.map((k) => [k.url, 'gap' as const])) };
+  return open.length;
 }
 
 export const INDUSTRIES = ['Pharma & life sciences', 'Medical devices', 'Consumer health', 'Other'];
@@ -1294,6 +1338,12 @@ export function discoveryReport(client: string, m: MvpState, d: Discovery): stri
     `- ${d.colors.length} colors, ${d.fonts.length} font families, ${d.sizes.length} type sizes, ${d.spacing.length} spacing values, ${d.grids.length} grids`,
     '## Components found',
     mdTable(['Element', 'Layer', 'Variants', 'Pages'], KINDS.filter((k) => d.variants.some((v) => v.kind === k)).map((k) => [KIND_META[k].label, KIND_META[k].layer, d.variants.filter((v) => v.kind === k).length, new Set(d.pages.filter((p) => p.kinds.includes(k)).map((p) => p.url)).size])),
+    ...(d.skipped?.length
+      ? ['## Pages not captured', 'The report was built without these pages.', mdTable(['Page', 'Problem', 'Decision'], d.skipped.map((k) => [k.url, `${SKIP_META[k.reason].label}${k.status ? ` (${k.status})` : ''}`, k.reason === 'robots' ? 'Client’s robots.txt' : m.gapDecisions?.[k.url] ? GAP_DECISION_LABEL[m.gapDecisions[k.url] as GapDecision] : 'Not decided yet']))]
+      : []),
+    ...(d.a11y?.length
+      ? ['## Accessibility on today’s sites', 'Automated checks on the captured pages. Not a full audit: enough to steer the decisions ahead.', mdTable(['Issue', 'WCAG', 'Elements', 'Pages', 'Carried into'], d.a11y.map((f) => [A11Y_META[f.check].label, A11Y_META[f.check].wcag, f.count, f.pages, A11Y_META[f.check].into]))]
+      : []),
   ].join('\n\n');
 }
 export function inventoryCsv(d: Discovery): string {

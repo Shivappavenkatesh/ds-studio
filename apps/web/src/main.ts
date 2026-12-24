@@ -7,7 +7,7 @@ import { badge, btn, esc, icon } from './ui.ts';
 import * as S from './mvpScreens.ts';
 import * as U from './upliftScreens.ts';
 import { SAMPLE_SCAN, UP_STEPS, canOpen as upCanOpen, planCounts, progress, stepDone as upStepDone, upliftResume } from './uplift.ts';
-import { emailSite, normHex, parseImport } from './discovery.ts';
+import { SCOPE_MAX, emailSite, normHex, parsePaths, parseImport } from './discovery.ts';
 import { FOUNDATIONS, applyFix, foundationCheck } from './foundations.ts';
 import { approvalBlock, builders, recordDocs, specFingerprint, type DocPage } from './componentDocs.ts';
 import { specById } from './specs.ts';
@@ -58,7 +58,7 @@ import {
 import { tokens } from './tokensExport.ts';
 import { checkRow, initials, profileUI, profileView, pwChecks, type Me } from './profile.ts';
 import { MAX_UPLOADS } from './manualScreens.ts';
-import { addUpload, hasManual, manualOf, removeUpload, retagUpload, startManual, togglePreset, withManual } from './mvp.ts';
+import { acceptOpenGaps, addUpload, decideGap, hasManual, manualOf, removeUpload, retagUpload, setSiteScope, startManual, togglePreset, withManual, type GapDecision } from './mvp.ts';
 import { SPECS as LIBRARY } from './specs.ts';
 import { recordEvidence } from './evidence.ts';
 import { KINDS, type Kind } from './discovery.ts';
@@ -227,7 +227,7 @@ function render(): void {
   state.currentId = p?.id ?? null;
   const v = p ? view(p, route) : route === 'new' ? S.setup(ui) : route === 'profile' ? profileView(account, pui, served) : S.dashboard(state, ui.dashFilter);
   const body = `<div class="body ${v.sub ? 'sub' : ''} ${v.panel ? '' : 'wide'}">${v.sub ? `<nav class="subnav" aria-label="Section">${v.sub}</nav>` : ''}<main class="canvas">${v.main}</main>${v.panel ? `<aside class="panel">${v.panel}</aside>` : ''}</div>`;
-  root.innerHTML = `<div class="app">${sidebar(!p, route === 'profile')}<div class="mainc">${topbar(p, route)}${mobilenav(p, route)}${p ? projectHeader(p, route) : ''}${body}</div></div>${ui.drawer && p ? (isUplift(p) ? U.activity(p) : S.activity(p)) : ''}`;
+  root.innerHTML = `<div class="app">${sidebar(!p, route === 'profile')}<div class="mainc">${topbar(p, route)}${mobilenav(p, route)}${p ? projectHeader(p, route) : ''}${body}</div></div>${ui.drawer && p ? (isUplift(p) ? U.activity(p) : S.activity(p)) : ''}${ui.scopeSite != null && p && isMvp(p) && route === 'intake' ? S.scopeDrawer(p, ui) : ''}`;
   save(state);
   if (p && isMvp(p) && route === 'layout') check320(p.mvp);
   if (p && isMvp(p) && route === 'component' && ui.docTab === 'accessibility' && ui.comp && specById(ui.comp)) checkStress(p.mvp, ui.comp);
@@ -448,10 +448,11 @@ function pollCapture(id: string): void {
         c.error = 'the DS Studio server restarted while capturing';
         return here();
       }
-      const st = (await res.json()) as { state: 'running' | 'done' | 'failed'; pages: number; last: string; perSite: Record<string, number>; error: string };
+      const st = (await res.json()) as { state: 'running' | 'done' | 'failed'; pages: number; skipped?: number; last: string; perSite: Record<string, number>; error: string };
       c.pages = st.pages;
       c.last = st.last;
       c.perSite = st.perSite;
+      c.skipped = st.skipped;
       if (st.state === 'failed') {
         c.state = 'failed';
         c.error = st.error;
@@ -777,6 +778,46 @@ function addOpt(p: MP): void {
   render();
 }
 
+/** Closes the crawl-scope drawer and puts focus back on the site's Scope button. */
+function closeScope(): void {
+  const i = ui.scopeSite;
+  ui.scopeSite = null;
+  ui.scopeError = null;
+  ui.scopeDraft = null;
+  render();
+  if (i != null) document.querySelector<HTMLElement>(`[data-action="scope-open"][data-arg="${i}"]`)?.focus();
+}
+/** Reads the scope drawer and saves it to the site, or shows what's wrong. */
+function saveScope(p: MP): void {
+  const m = p.mvp;
+  const i = ui.scopeSite ?? -1;
+  const val = (id: string) => (document.getElementById(id) as HTMLInputElement | null)?.value ?? '';
+  const inc = parsePaths(val('scope-include'));
+  const exc = parsePaths(val('scope-exclude'));
+  const all = (document.getElementById('scope-all') as HTMLInputElement | null)?.checked ?? false;
+  const max = Number(val('scope-max'));
+  const bad = [...inc.bad, ...exc.bad];
+  ui.scopeError = bad.length
+    ? `Paths start with a slash, like /products/*. Check: ${bad.join(', ')}`
+    : !Number.isInteger(max) || max < 1 || max > SCOPE_MAX
+      ? `The page limit is a whole number from 1 to ${SCOPE_MAX}.`
+      : null;
+  if (ui.scopeError) {
+    const at = bad.length ? (inc.bad.length ? 'scope-include' : 'scope-exclude') : 'scope-max';
+    ui.scopeDraft = { include: val('scope-include'), exclude: val('scope-exclude'), all, max: val('scope-max'), bad: at };
+    render();
+    return document.getElementById(at)?.focus();
+  }
+  if (!setSiteScope(m, i, { include: inc.paths, exclude: exc.paths, all, max })) {
+    ui.scopeError = 'Discovery has started, so this site’s scope is locked.';
+    return render();
+  }
+  log(m, `${actor()} set the crawl scope of ${m.sites[i]?.url ?? 'a site'}`);
+  p.updated = 'just now';
+  toast('Scope saved');
+  closeScope();
+}
+
 root.addEventListener('click', (e) => {
   const t = (e.target as HTMLElement).closest<HTMLElement>('[data-route],[data-action],[data-seg]');
   if (!t || (t as HTMLButtonElement).disabled) return;
@@ -874,7 +915,43 @@ root.addEventListener('click', (e) => {
       return render();
     case 'site-remove':
       m.sites.splice(Number(arg), 1);
+      ui.scopeSite = null;
       return render();
+    case 'scope-open':
+      ui.scopeSite = Number(arg);
+      ui.scopeError = null;
+      ui.scopeDraft = null;
+      render();
+      return document.getElementById('scope-include')?.focus();
+    case 'scope-close':
+      return closeScope();
+    case 'scope-reset': {
+      const i = ui.scopeSite ?? -1;
+      if (setSiteScope(m, i, undefined)) log(m, `${actor()} set ${m.sites[i]?.url ?? 'a site'} back to the project’s crawl settings`), touched();
+      return closeScope();
+    }
+    case 'scope-save':
+      return saveScope(p);
+    case 'discover-tab':
+      ui.discoverTab = arg as S.DiscoverTab;
+      return render();
+    case 'gap-decide': {
+      if (!m.discovery) return;
+      const v = (t.dataset.v || null) as GapDecision | null;
+      if (decideGap(m, m.discovery, arg, v)) {
+        log(m, v ? `${actor()} marked ${arg} as ${v === 'out' ? 'out of scope' : 'a known gap'}` : `${actor()} reopened ${arg}`);
+        touched();
+      }
+      return render();
+    }
+    case 'gap-accept-all': {
+      if (!m.discovery) return;
+      const k = acceptOpenGaps(m, m.discovery);
+      log(m, `${actor()} marked ${k} pages as known gaps`);
+      touched();
+      toast(`${k} pages listed as known gaps`);
+      return render();
+    }
     case 'add-site':
       return addSite(p);
     case 'add-opt':
@@ -1443,6 +1520,7 @@ root.addEventListener('keydown', (e) => {
   }
 });
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && ui.scopeSite != null) return closeScope();
   if (e.key === 'Escape' && ui.drawer) {
     ui.drawer = false;
     render();
