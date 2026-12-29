@@ -198,6 +198,18 @@ export interface Recipe {
 
 const tokenName = (surface: Surface, type: ButtonType, slot: Slot) => `button/on-${surface}/${type.toLowerCase()}/${slot}`;
 const ringName = (surface: Surface) => `button/on-${surface}/focus-ring`;
+const ringTarget = (surface: Surface): Target => ['Color', surface === 'dark' ? 'border/focus-on-dark' : 'border/focus'];
+
+/** The Button family's Component variables, for these types: name, the variable it aliases, and its slot (or 'ring'). */
+export function buttonComponentColors(types: readonly ButtonType[]): [name: string, target: Target, slot: Slot | 'ring'][] {
+  const out: [string, Target, Slot | 'ring'][] = [];
+  for (const s of ['light', 'dark'] as Surface[]) {
+    const table = slotTable(s);
+    for (const type of types) for (const [slot, target] of Object.entries(table[type]) as [Slot, Target][]) out.push([tokenName(s, type, slot), target, slot]);
+    out.push([ringName(s), ringTarget(s), 'ring']);
+  }
+  return out;
+}
 export const buttonVariantName = (type: string, state = 'Default', icon = 'None', theme = 'Light', size = 'Regular') => `Type=${type}, State=${state}, Icon position=${icon}, Theme=${theme}, Size=${size}`;
 
 function luminance(hex: string): number {
@@ -217,17 +229,13 @@ export function buttonFamily(ctx: RecipeCtx): Recipe {
 
   // ---- system and component tokens
   const variables: RecipeVariable[] = [...systemVariables(ctx.statusSteps)];
-  for (const s of surfaces) {
-    for (const type of ctx.types) {
-      for (const [slot, target] of Object.entries(tables[s][type]) as [Slot, Target][]) {
-        variables.push({ collection: COMPONENT_COLLECTION, name: tokenName(s, type, slot), type: 'COLOR', valuesByMode: { Value: { alias: { collection: target[0], name: target[1] } } }, scopes: slot.startsWith('text') ? ['TEXT_FILL'] : slot.startsWith('border') ? ['STROKE_COLOR'] : ['FRAME_FILL', 'SHAPE_FILL', 'STROKE_COLOR'] });
-      }
-    }
-    variables.push({ collection: COMPONENT_COLLECTION, name: ringName(s), type: 'COLOR', valuesByMode: { Value: { alias: { collection: 'Color', name: s === 'dark' ? 'border/focus-on-dark' : 'border/focus' } } }, scopes: ['STROKE_COLOR'], description: 'Keyboard focus. 2px, 4px outside the control.' });
+  for (const [name, target, slot] of buttonComponentColors(ctx.types)) {
+    if (slot === 'ring') variables.push({ collection: COMPONENT_COLLECTION, name, type: 'COLOR', valuesByMode: { Value: { alias: { collection: target[0], name: target[1] } } }, scopes: ['STROKE_COLOR'], description: 'Keyboard focus. 2px, 4px outside the control.' });
+    else variables.push({ collection: COMPONENT_COLLECTION, name, type: 'COLOR', valuesByMode: { Value: { alias: { collection: target[0], name: target[1] } } }, scopes: slot.startsWith('text') ? ['TEXT_FILL'] : slot.startsWith('border') ? ['STROKE_COLOR'] : ['FRAME_FILL', 'SHAPE_FILL', 'STROKE_COLOR'] });
   }
   const targetOf = (name: string): Target | undefined => {
     for (const s of surfaces) {
-      if (name === ringName(s)) return ['Color', s === 'dark' ? 'border/focus-on-dark' : 'border/focus'];
+      if (name === ringName(s)) return ringTarget(s);
       for (const type of ctx.types) for (const [slot, t] of Object.entries(tables[s][type]) as [Slot, Target][]) if (tokenName(s, type, slot) === name) return t;
     }
     return undefined;

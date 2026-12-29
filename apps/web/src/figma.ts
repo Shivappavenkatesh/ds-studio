@@ -28,12 +28,13 @@
 import { tokenBinder } from './figmaTokenBinding.ts';
 import { BRAND_STEPS, colorRoles, fieldRadius, statusSteps } from './tokenRoles.ts';
 import { itemOf, BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, IMAGE_RATIOS, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, RESPONSIVE, containerWidth, cubicBezier, gridStyle, ratioCss, ratioLabel, RAMP_STEPS, SPACE_ROLES, boxShadow, colorPlan, components, coreTheme, elevationStyle, layoutsOf, motionPlan, ramp, spaceStepFor, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState, type ShadowLayer } from './mvp.ts';
-import { BUTTON_VARIANT, STATUS_LABEL, componentTree, fingerprint, type FrameSpec, type FrameVars, type NodeSpec, type SetProperty, type TreeSet, type TreeVariantList, type VarRef } from './figmaComponents.ts';
+import { STATUS_LABEL, componentTree, fingerprint, type FrameSpec, type FrameVars, type NodeSpec, type SetProperty, type TreeSet, type TreeVariantList, type VarRef } from './figmaComponents.ts';
 import { ICON_NAMES, TYPOGRAPHY_COLLECTION, buttonFamily, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
 import { FAMILY_SET_KIND, KIND_FAMILY_SET, componentFamilies } from './figmaFamilies.ts';
 import { NAV_ROLE_SET, NAV_SET_KIND, SOCIAL_COLORS, navigationFamilies } from './figmaNavigation.ts';
 import { CONTENT_SET_KIND, contentFamilies, contentSetFor } from './figmaContent.ts';
 import { mediaFamilies } from './figmaMedia.ts';
+import { buttonTypes } from './componentColors.ts';
 import { PATTERN_SET_KIND, patternFamilies, patternSetFor } from './figmaPatterns.ts';
 import { foundationDocs, webName, type DocPage } from './figmaFoundationDocs.ts';
 import { shapeDocs } from './figmaFoundationDocsShape.ts';
@@ -233,8 +234,7 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   type V = ButtonType;
   // The project's button components decide which Type values exist (a merged-away button drops out).
   const comps = components(m, d);
-  const found = new Set(comps.filter((c) => c.kind === 'button').map((c) => BUTTON_VARIANT[c.role]).filter((v): v is V => !!v));
-  const buttonValues = (['Primary', 'Secondary', 'Tertiary', 'Danger'] as V[]).filter((v) => !found.size || found.has(v));
+  const buttonValues: V[] = buttonTypes(m, d);
   // System tokens alias the core ramps; their first-mode hex comes from the primitives (tokenRoles.ts).
   const status = statusSteps(cp);
   for (const v of systemVariables(status)) {

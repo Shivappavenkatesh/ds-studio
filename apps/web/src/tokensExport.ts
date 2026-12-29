@@ -10,6 +10,7 @@
 import type { Discovery } from './discovery.ts';
 import { BRAND_STEPS, TYPE_ROLES, colorRoles, fieldRadius, statusSteps, type RoleValue } from './tokenRoles.ts';
 import { systemVariables } from './figmaRecipes.ts';
+import { componentColors } from './componentColors.ts';
 import { specFor, type Spec } from './specs.ts';
 import {
   BORDER_WIDTHS,
@@ -215,6 +216,21 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
   // ---- component: each points at a role.
   // The proof components' tokens come from their spec: one record for tokens, previews and docs.
   for (const sp of systemSpecs(m, d) as Spec[]) for (const x of sp.tokens) put(['component', sp.id, ...x.name.split('.')], x.type, ref(...x.role.split('.')), `${sp.name}: ${x.purpose}`, 'inferred');
+  // The Figma library's Component collection: the same names and the same roles (componentColors.ts). A spec token at
+  // the same path, or with the same CSS name, must hold the same value: they are one token.
+  const cssTaken = new Map<string, string>();
+  for (const x of walk(root)) cssTaken.set(x.token.$extensions[EXT].cssName, String(x.token.$value));
+  for (const c of componentColors(m, d)) {
+    const path = ['component', ...c.name.split('/')];
+    const value = `{role.color.${colorKey(c.target.name)}}`;
+    const taken = cssTaken.get(cssNameOf(path));
+    if (taken !== undefined) {
+      if (taken !== value) throw new Error(`${c.name}: Figma aliases ${c.target.collection}/${c.target.name} but code has ${taken} for ${cssNameOf(path)}`);
+      continue;
+    }
+    put(path, 'color', value, `Figma component color: ${c.target.collection} / ${c.target.name}`, 'default');
+    cssTaken.set(cssNameOf(path), value);
+  }
   for (const c of components(m, d)) {
     if (specFor(c)) continue;
     const radius = c.kind === 'button' || c.kind === 'input' || c.kind === 'dropdown' ? 'control' : c.kind === 'isi' || c.kind === 'safety' ? 'safety' : 'card';

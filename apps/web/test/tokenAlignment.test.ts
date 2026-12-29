@@ -1,5 +1,5 @@
 /**
- * The Figma library and the code tokens are one system: every Figma variable outside the Component collection has a
+ * The Figma library and the code tokens are one system: every Figma variable, the Component collection included, has a
  * code token with the same CSS name (its code syntax), and the same value in every brand and layout mode.
  */
 import { test } from 'node:test';
@@ -60,7 +60,6 @@ function compare(m: M.MvpState, d: Parameters<typeof tokens>[1]) {
   const differ: string[] = [];
   let checked = 0;
   for (const o of vars.values()) {
-    if (o.collection === 'Component') continue;
     const css = o.codeSyntax?.WEB?.replace(/^var\((.*)\)$/, '$1') ?? '';
     const path = byCss.get(css);
     if (!path) {
@@ -76,15 +75,17 @@ function compare(m: M.MvpState, d: Parameters<typeof tokens>[1]) {
       if (f === undefined || c === undefined || f !== c) differ.push(`${o.collection}/${o.name} @${mode}: Figma ${f} ≠ code ${c} (${path})`);
     }
   }
-  return { missing, differ, checked, componentVars: [...vars.values()].filter((o) => o.collection === 'Component').length };
+  const componentVars = [...vars.values()].filter((o) => o.collection === 'Component');
+  return { missing, differ, checked, componentVars: componentVars.length, componentChecked: componentVars.filter((o) => byCss.has(o.codeSyntax?.WEB?.replace(/^var\((.*)\)$/, '$1') ?? '')).length };
 }
 
-test('every Figma foundation variable is a code token with the same CSS name and the same value in every mode', () => {
+test('every Figma variable is a code token with the same CSS name and the same value in every mode', () => {
   const { m, d } = sample();
   const r = compare(m, d);
   assert.deepEqual(r.missing, []);
   assert.deepEqual(r.differ, []);
-  assert.ok(r.checked > 400, `checked ${r.checked} values`);
+  assert.ok(r.checked > 900, `checked ${r.checked} values`);
+  assert.ok(r.componentVars > 400 && r.componentChecked === r.componentVars, `all ${r.componentVars} component colors are in code`);
 });
 
 test('…also with a brand added after the first sync', () => {

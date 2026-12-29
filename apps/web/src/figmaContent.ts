@@ -90,7 +90,7 @@ const TOKENS: [string, Target][] = [
   ['alert/close', C('icon/default')],
   ['references/bg', C('surface/page')],
   ['references/heading', C('text/primary')],
-  ['references/text', C('text/primary')],
+  ['references/text', C('text/muted')],
   ['footnote/text', C('text/muted')],
   ['footnote/divider', C('border/default')],
   ['data-callout/bg-light', C('fill/accent')],
@@ -114,13 +114,13 @@ const TOKENS: [string, Target][] = [
   }),
   ['highlight/media', C('border/default')],
   ['highlight/media-icon', C('icon/default')],
-  ['table/caption', C('text/primary')],
+  ['table/caption', C('text/muted')],
   ['table/heading-bg', C('fill/accent')],
   ['table/heading-text', C('text/primary')],
   ['table/body-bg', C('surface/page')],
   ['table/body-bg-alt', C('surface/subtle')],
   ['table/text', C('text/primary')],
-  ['table/border', C('border/control')],
+  ['table/border', C('border/default')],
   ['table/footnote', C('text/muted')],
   ['data-viz/bg-light', C('fill/accent')],
   ['data-viz/bg-white', C('surface/page')],
@@ -872,3 +872,6 @@ export function contentFamilies(ctx: ContentCtx): { variables: RecipeVariable[];
   ];
   return { variables, pages };
 }
+
+/** This file's Component variables: each name and the Color or System variable it aliases. The code export writes the same (componentColors.ts). */
+export const CONTENT_COMPONENT_COLORS: readonly (readonly [string, readonly [string, string]])[] = TOKENS;

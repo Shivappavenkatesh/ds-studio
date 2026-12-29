@@ -756,3 +756,6 @@ export function mediaFamilies(ctx: MediaCtx): { variables: RecipeVariable[]; pag
   ];
   return { variables, pages };
 }
+
+/** This file's Component variables: each name and the Color or System variable it aliases. The code export writes the same (componentColors.ts). */
+export const MEDIA_COMPONENT_COLORS: readonly (readonly [string, readonly [string, string]])[] = TOKENS;

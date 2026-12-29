@@ -822,3 +822,6 @@ function normalize(rows: Cell[][]): Cell[][] {
     return [r[0] as Cell, labels[0] ?? '', labels.slice(1).join(' · '), ...r.slice(r.length - 7)];
   });
 }
+
+/** This file's Component variables: each name and the Color or System variable it aliases. The code export writes the same (componentColors.ts). */
+export const FAMILY_COMPONENT_COLORS: readonly (readonly [string, readonly [string, string]])[] = TOKENS;
