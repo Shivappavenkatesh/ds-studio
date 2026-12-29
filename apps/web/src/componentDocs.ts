@@ -203,7 +203,8 @@ export function checklist(m: MvpState, d: Discovery, s: Spec, t = tokens(m, d)):
   // Tokens only: every value the spec uses is a component token that exists and points at a role token.
   const level = tokenChecks(t, m.brands.map((b) => b.id)).find((c) => c.id === 'levels');
   const broken = s.tokens.filter((x) => !tokenAt(t, tokenPath(s, x.name)) || resolve(t, tokenPath(s, x.name), { brand: brands[0]?.id, layout: 'desktop' }) === undefined || !x.role.startsWith('role.'));
-  const levelErrors = (level?.errors ?? []).filter((x) => x.includes(`component.${s.id}.`));
+  const paths = s.tokens.map((x) => tokenPath(s, x.name));
+  const levelErrors = (level?.errors ?? []).filter((x) => x.includes(`component.${s.id}.`) || paths.some((p) => x.startsWith(`${p} `)));
   const aria = e.standard.std.aria;
   const proofFailed = e.proof.failed;
   const run = m.checks?.stress?.[s.id] as StressRun | undefined;

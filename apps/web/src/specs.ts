@@ -12,6 +12,7 @@ import { pair, t, type Choice, type ChoiceOption, type Spec } from './specKit.ts
 import { CORE_SPECS } from './specsCore.ts';
 import { PHARMA_SPECS } from './specsPharma.ts';
 import { GUIDANCE, PARTS } from './specParts.ts';
+import { figmaNameOf, withFigmaValues } from './specFigma.ts';
 
 export * from './specKit.ts';
 
@@ -351,7 +352,7 @@ const all = [BUTTON, HERO, ISI, ...CORE_SPECS, ...PHARMA_SPECS];
 const ORDER = ['button', 'icon-button', 'link', 'text-field', 'select', 'checkbox', 'radio', 'search', 'hero', 'card', 'accordion', 'tabs', 'table', 'alert', 'dialog', 'header', 'footer', 'isi', 'boxed-warning', 'safety-callout', 'references', 'footnote', 'data-callout', 'hcp-gate', 'exit-notice'];
 export const SPECS: Spec[] = ORDER.map((id) => all.find((s) => s.id === id))
   .filter((s): s is Spec => !!s)
-  .map((s) => ({ ...s, parts: PARTS[s.id]?.parts ?? [], ...(PARTS[s.id]?.look ? { anatomyLook: PARTS[s.id]?.look } : {}), guidance: GUIDANCE[s.id] ?? [] }));
+  .map((s) => ({ ...s, tokens: withFigmaValues(s.id, s.tokens), parts: PARTS[s.id]?.parts ?? [], ...(PARTS[s.id]?.look ? { anatomyLook: PARTS[s.id]?.look } : {}), guidance: GUIDANCE[s.id] ?? [] }));
 /** Safety components: every one must reach Stable for the phase 4 gate. */
 export const SAFETY_IDS = ['isi', 'boxed-warning', 'safety-callout'];
 export const specById = (id: string): Spec | undefined => SPECS.find((s) => s.id === id);
@@ -367,4 +368,8 @@ export function optionFor(s: Spec, role: string): { choice: Choice; option: Choi
   return undefined;
 }
 /** The full component token path, as in tokens.json. */
-export const tokenPath = (s: Pick<Spec, 'id'>, name: string) => `component.${s.id}.${name}`;
+/** Where a spec token lives: its Figma twin's path when it has one (specFigma.ts), otherwise component.<spec>.<key>. */
+export const tokenPath = (s: Pick<Spec, 'id'>, name: string) => {
+  const figma = figmaNameOf(s.id, name);
+  return figma ? `component.${figma.replace(/\//g, '.')}` : `component.${s.id}.${name}`;
+};

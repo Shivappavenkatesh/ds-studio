@@ -665,8 +665,9 @@ test('proof components: one record for tokens, previews and docs; Stable only wh
   assert.equal(M.itemOf(M.components(m, d).find((c) => c.kind === 'isi')!), 'c-isi');
   // Tokens: every spec value is a component token pointing at a role token; the build still passes.
   assert.deepEqual(tokenErrors(tokenChecks(t, m.brands.map((b) => b.id))), []);
-  for (const s of M.systemSpecs(m, d)) for (const x of s.tokens) assert.match(JSON.stringify(D.chainOf(t, `component.${s.id}.${x.name}`, {})), /role\./, `${s.id}.${x.name}`);
-  assert.equal(t.component.button.primary.background.$value, '{role.color.action-primary}');
+  for (const s of M.systemSpecs(m, d)) for (const x of s.tokens) assert.match(JSON.stringify(D.chainOf(t, S.tokenPath(s, x.name), {})), /role\./, `${s.id}.${x.name}`);
+  assert.equal(t.component.button['on-light'].primary.bg.$value, '{role.color.action-primary}', 'the spec token is the Figma variable button/on-light/primary/bg');
+  assert.equal(S.tokenPath(specById('button')!, 'primary.background'), 'component.button.on-light.primary.bg');
   // Previews draw the resolved values, per brand and per width.
   const btn = specById('button')!;
   const [b1, b2] = m.brands;

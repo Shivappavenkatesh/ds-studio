@@ -11,7 +11,7 @@ import type { Discovery } from './discovery.ts';
 import { BRAND_STEPS, TYPE_ROLES, colorRoles, fieldRadius, statusSteps, type RoleValue } from './tokenRoles.ts';
 import { systemVariables } from './figmaRecipes.ts';
 import { componentColors } from './componentColors.ts';
-import { specFor, type Spec } from './specs.ts';
+import { specFor, tokenPath, type Spec } from './specs.ts';
 import {
   BORDER_WIDTHS,
   CONTAINERS,
@@ -215,7 +215,7 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
 
   // ---- component: each points at a role.
   // The proof components' tokens come from their spec: one record for tokens, previews and docs.
-  for (const sp of systemSpecs(m, d) as Spec[]) for (const x of sp.tokens) put(['component', sp.id, ...x.name.split('.')], x.type, ref(...x.role.split('.')), `${sp.name}: ${x.purpose}`, 'inferred');
+  for (const sp of systemSpecs(m, d) as Spec[]) for (const x of sp.tokens) put(tokenPath(sp, x.name).split('.'), x.type, ref(...x.role.split('.')), `${sp.name}: ${x.purpose}`, 'inferred');
   // The Figma library's Component collection: the same names and the same roles (componentColors.ts). A spec token at
   // the same path, or with the same CSS name, must hold the same value: they are one token.
   const cssTaken = new Map<string, string>();
