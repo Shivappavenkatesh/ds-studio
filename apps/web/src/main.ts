@@ -58,6 +58,8 @@ import {
 import { tokens } from './tokensExport.ts';
 import { checkRow, initials, profileUI, profileView, pwChecks, type Me } from './profile.ts';
 import { MAX_UPLOADS } from './manualScreens.ts';
+import { agents as agentsView } from './agentScreens.ts';
+import { agentOf, approveAgent, runAgent, runReady, type AgentId } from './agents.ts';
 import { acceptOpenGaps, addUpload, decideGap, hasManual, manualOf, removeUpload, retagUpload, setSiteScope, startManual, togglePreset, withManual, type GapDecision } from './mvp.ts';
 import { SPECS as LIBRARY } from './specs.ts';
 import { recordEvidence } from './evidence.ts';
@@ -67,7 +69,8 @@ import { UP_ROUTES, connectRemote, isMvp, isUplift, load, newProject, reset, sav
 type Route = 'projects' | 'new' | 'profile' | MvpRoute | UpRoute;
 let state: AppState = load();
 const blankDraft = (): S.MvpUI['draft'] => ({ client: '', industry: 'Pharma & life sciences', channels: ['web'], brands: [{ id: 'corporate', name: '', area: 'Corporate', hex: '#1F5FA8' }], reviewers: [{ id: 'r1', name: '', role: 'UX Director', scope: ['all'] }] });
-const ui: S.MvpUI & U.UpUI & { drawer: boolean } = {
+const ui: S.MvpUI & U.UpUI & { drawer: boolean; agent: AgentId | null } = {
+  agent: null,
   dashFilter: 'all',
   comp: null,
   approveFilter: 'all',
@@ -91,12 +94,14 @@ function parse(): { p: Project | null; route: Route } {
   if (!p) return { p: null, route: 'projects' };
   const r = parts[1] ?? '';
   if (parts[2] && r === 'component') ui.comp = decodeURIComponent(parts[2]);
+  if (r === 'agents') ui.agent = parts[2] !== undefined && /^\d+$/.test(parts[2]) && Number(parts[2]) <= 17 ? (Number(parts[2]) as AgentId) : null;
   return { p, route: isMvpRoute(r) || isUpRoute(r) ? r : 'overview' };
 }
 function hashFor(route: Route, p: Project | null): string {
   if (route === 'new') return '#/new';
   if (route === 'profile') return '#/profile';
   if (route === 'projects' || !p) return '#/projects';
+  if (route === 'agents' && ui.agent !== null) return `#/${p.id}/agents/${ui.agent}`;
   return route === 'component' && ui.comp ? `#/${p.id}/component/${encodeURIComponent(ui.comp)}` : `#/${p.id}/${route}`;
 }
 function go(route: Route, p: Project | null = parse().p): void {
@@ -172,7 +177,7 @@ function projectHeader(p: Project, route: Route): string {
   }).join('');
   const mat = maturity(m);
   return `<section class="ph"><div class="phr"><div class="pht"><span class="cl" style="background:${esc(p.colors.primary)}">${esc(p.client.slice(0, 1))}</span><div><h1>${esc(p.client)} — ${esc(p.project)}</h1><small>${esc(m.industry)} · ${m.brands.length} brand${m.brands.length === 1 ? "" : "s"} · updated ${esc(p.updated)}</small></div><button type="button" class="badge brand" style="border:0;cursor:pointer" data-route="overview" title="Maturity">${esc(mat.label)}${mat.next && !mat.label.includes('→') ? ` → ${mat.next}` : ''}</button></div>
-    <div class="btns">${btn('ghost', 'Activity', { 'data-action': 'activity' }, 'refresh')}${btn('sec', 'Share', { 'data-action': 'soon' }, 'share')}</div></div>
+    <div class="btns">${btn(route === 'agents' ? 'sec' : 'ghost', 'Agents', { 'data-action': 'agent-open', 'data-arg': '', ...(route === 'agents' ? { 'aria-current': 'page' } : {}) }, 'sparkles')}${btn('ghost', 'Activity', { 'data-action': 'activity' }, 'refresh')}${btn('sec', 'Share', { 'data-action': 'soon' }, 'share')}</div></div>
     <nav class="stepper" aria-label="Journey steps">${steps}</nav></section>`;
 }
 
@@ -189,6 +194,7 @@ function view(p: Project, route: Route): S.View {
   }
   if (!isMvp(p)) return { main: '' };
   switch (route) {
+    case 'agents': return agentsView(p, ui.agent);
     case 'intake': return S.intake(p);
     case 'discover': return S.discover(p, ui);
     case 'consolidate': return S.consolidate(p);
@@ -837,6 +843,26 @@ root.addEventListener('click', (e) => {
   }
   const arg = t.dataset.arg ?? '';
   switch (t.dataset.action) {
+    case 'agent-open':
+      ui.agent = arg === '' ? null : (Number(arg) as AgentId);
+      return go('agents', p);
+    case 'agent-run':
+    case 'agent-approve':
+    case 'agents-run-ready': {
+      if (!p || !isMvp(p)) return;
+      const m = p.mvp;
+      const by = actor();
+      if (t.dataset.action === 'agents-run-ready') {
+        const ran = runReady(m, by);
+        log(m, `${by} ran ${ran.length === 1 ? 'one agent' : `${ran.length} agents`}`);
+      } else if (t.dataset.action === 'agent-run') {
+        const r = runAgent(m, Number(arg) as AgentId, by);
+        if (!('blocked' in r)) ui.agent = Number(arg) as AgentId;
+      } else if (approveAgent(m, Number(arg) as AgentId, by)) log(m, `${by} approved the ${agentOf(Number(arg) as AgentId).name.toLowerCase()}’s output`);
+      p.updated = 'just now';
+      save(state);
+      return render();
+    }
     case 'home':
       ui.drawer = false;
       return go('projects', null);

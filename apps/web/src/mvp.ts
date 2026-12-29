@@ -19,10 +19,11 @@ export const STEPS: { id: Step; label: string }[] = [
   { id: 'pilot', label: 'Pilot' },
   { id: 'deliver', label: 'Deliver' },
 ];
-export type MvpRoute = 'overview' | 'intake' | 'discover' | 'consolidate' | 'system' | 'color' | 'type' | 'space' | 'layout' | 'shape' | 'elevation' | 'motion' | 'icons' | 'components' | 'component' | 'brands' | 'approve' | 'pilot' | 'deliver';
-export const MVP_ROUTES: MvpRoute[] = ['overview', 'intake', 'discover', 'consolidate', 'system', 'color', 'type', 'space', 'layout', 'shape', 'elevation', 'motion', 'icons', 'components', 'component', 'brands', 'approve', 'pilot', 'deliver'];
+export type MvpRoute = 'overview' | 'agents' | 'intake' | 'discover' | 'consolidate' | 'system' | 'color' | 'type' | 'space' | 'layout' | 'shape' | 'elevation' | 'motion' | 'icons' | 'components' | 'component' | 'brands' | 'approve' | 'pilot' | 'deliver';
+export const MVP_ROUTES: MvpRoute[] = ['overview', 'agents', 'intake', 'discover', 'consolidate', 'system', 'color', 'type', 'space', 'layout', 'shape', 'elevation', 'motion', 'icons', 'components', 'component', 'brands', 'approve', 'pilot', 'deliver'];
 export const ROUTE_STEP: Record<MvpRoute, Step | null> = {
   overview: null,
+  agents: null,
   intake: 'intake',
   discover: 'discover',
   consolidate: 'consolidate',
@@ -323,6 +324,8 @@ export interface MvpState {
   gapDecisions?: Record<string, GapDecision>;
   /** Who approved each review item, and when. */
   approvals?: Record<string, Signed>;
+  /** Agent runs, people's approvals of their output, and the agents' audit log. See agents.ts. */
+  agents?: import('./agents.ts').AgentsState;
   proofReviews?: ProofReviews;
   delivered: boolean;
   log: { at: string; text: string }[];
