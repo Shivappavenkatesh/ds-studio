@@ -100,14 +100,30 @@ function mockFigma(fontFamilies = ['Inter', 'Arial']) {
           name,
           modes: [{ modeId: id(), name: 'Mode 1' }],
           renameMode(mid: string, nm: string) { this.modes.find((m: Any) => m.modeId === mid).name = nm; },
-          addMode(nm: string) { const mid = id(); this.modes.push({ modeId: mid, name: nm }); return mid; },
+          // Like Figma: a new mode starts with the first mode's values; removing a mode drops its values.
+          addMode(nm: string) {
+            const mid = id();
+            const from = this.modes[0]?.modeId;
+            this.modes.push({ modeId: mid, name: nm });
+            for (const v of variables.filter((x: Any) => x.variableCollectionId === this.id)) v.valuesByMode[mid] = v.valuesByMode[from];
+            return mid;
+          },
+          removeMode(mid: string) {
+            if (this.modes.length < 2) throw new Error('A collection needs at least one mode');
+            this.modes = this.modes.filter((m: Any) => m.modeId !== mid);
+            for (const v of variables.filter((x: Any) => x.variableCollectionId === this.id)) delete v.valuesByMode[mid];
+          },
         };
         collections.push(c);
         return c;
       },
       createVariable(name: string, c: Any, type: string) {
+        // Like Figma: a new variable holds its type's default (white, 0 or empty) in every mode.
+        const blank = type === 'COLOR' ? { r: 1, g: 1, b: 1, a: 1 } : type === 'FLOAT' ? 0 : '';
         const v: Any = {
-          id: id(), name, description: '', scopes: [], variableCollectionId: c.id, resolvedType: type, valuesByMode: {},
+          id: id(), name, description: '', scopes: [], variableCollectionId: c.id, resolvedType: type, valuesByMode: Object.fromEntries(c.modes.map((m: Any) => [m.modeId, blank])),
+          codeSyntax: {} as Any,
+          setVariableCodeSyntax(platform: string, value: string) { this.codeSyntax[platform] = value; },
           setValueForMode(m: string, val: Any) { this.valuesByMode[m] = val; },
           remove() { variables.splice(variables.indexOf(this), 1); },
         };
@@ -160,7 +176,7 @@ function mockFigma(fontFamilies = ['Inter', 'Arial']) {
     showUI() {},
     getLocalTextStylesAsync: async () => [...styles],
     createTextStyle() {
-      const s: Any = { id: id(), name: '', description: '', fontName: null, fontSize: 0, lineHeight: { unit: 'AUTO' }, letterSpacing: { unit: 'PIXELS', value: 0 }, remove() { styles.splice(styles.indexOf(this), 1); } };
+      const s: Any = { id: id(), name: '', description: '', fontName: null, fontSize: 0, lineHeight: { unit: 'AUTO' }, letterSpacing: { unit: 'PIXELS', value: 0 }, boundVariables: {} as Any, setBoundVariable(field: string, v: Any) { if (v) this.boundVariables[field] = { type: 'VARIABLE_ALIAS', id: v.id }; else delete this.boundVariables[field]; }, remove() { styles.splice(styles.indexOf(this), 1); } };
       styles.push(s);
       return s;
     },
@@ -1402,4 +1418,63 @@ test('Overlays, wayfinding and video collections: modal and HCP gate families, t
     assert.ok(t.some((x: string) => /:1 · (AA|AAA)$/.test(x)), `${page}: contrast checked`);
     assert.ok(!t.some((x: string) => /fails AA/.test(x)), `${page}: no failing pairs: ${t.filter((x: string) => /fails/.test(x)).join(', ')}`);
   }
+});
+
+test('brand modes stay in step with the system: removed modes go, no variable is left at Figma’s white, every variable has its code name, web styles follow the brand font', async () => {
+  const code = await readFile(new URL('../code.js', import.meta.url), 'utf8');
+  const m = M.sampleState('acme');
+  const d = M.sampleDiscovery('acme')!;
+  m.discovery = d;
+  for (const g of M.groups(d).filter((x) => x.decide)) m.decisions[g.id] = 'merge';
+  m.consolidated = true;
+  const mock = mockFigma(['Inter', 'Arial']);
+  vm.runInNewContext(code, { figma: mock.figma, __html__: '', console, setTimeout });
+  const send = (type: string, p?: unknown) => mock.figma.ui.onmessage({ type, payload: p });
+  // First sync with an extra brand, the way a site typed in as a brand reached the Acme Health file.
+  const extra = structuredClone(m);
+  extra.brands.push({ id: 'placeholder-site', name: 'https://placeholder.example/', area: 'Placeholder', hex: '#3366AA' });
+  await send('load', JSON.parse(JSON.stringify(figmaLibrary('acme', extra, d, 1))));
+  await send('apply');
+  const color = mock.collections.find((c: Any) => c.name === 'Color');
+  assert.equal(color.modes.length, 5);
+  // The next sync no longer has it: the mode is removed and the file verifies clean.
+  mock.messages.length = 0;
+  await send('load', JSON.parse(JSON.stringify(figmaLibrary('acme', m, d, 2))));
+  await send('apply');
+  const result = mock.messages.find((x: Any) => x.type === 'result');
+  assert.equal(result.failed.length, 0, result.failed.map((f: Any) => f.error).join('; '));
+  for (const name of ['Color', 'Shape', 'Typography']) assert.deepEqual(mock.collections.find((c: Any) => c.name === name).modes.map((x: Any) => x.name), ['Acme Health', 'Zentavi', 'Orvessa', 'Calibrin'], name);
+  assert.ok(result.warnings.some((w: string) => /Removed mode "https:\/\/placeholder\.example\/" from Color/.test(w)), result.warnings.join('\n'));
+  const verify = mock.messages.find((x: Any) => x.type === 'verify');
+  assert.equal(verify.mismatches.length, 0, verify.mismatches.join('; '));
+  // No color that should point at a primitive is left as a raw white in any mode.
+  const white = (x: Any) => x && typeof x === 'object' && 'r' in x && x.r === 1 && x.g === 1 && x.b === 1;
+  const colorVars = mock.variables.filter((v: Any) => v.variableCollectionId === color.id);
+  const left = colorVars.filter((v: Any) => color.modes.some((md: Any) => white(v.valuesByMode[md.modeId])));
+  assert.deepEqual(left.map((v: Any) => v.name), []);
+  // Every variable carries its CSS name.
+  const noName = mock.variables.filter((v: Any) => !/^var\(--ds-[a-z0-9-]+\)$/.test(v.codeSyntax.WEB ?? ''));
+  assert.deepEqual(noName.map((v: Any) => v.name), []);
+  assert.equal(mock.variables.find((v: Any) => v.name === 'text/primary').codeSyntax.WEB, 'var(--ds-color-text-primary)');
+  assert.equal(mock.variables.find((v: Any) => v.name === 'space/2' && mock.collections.find((c: Any) => c.id === v.variableCollectionId).name === 'Scales').codeSyntax.WEB, 'var(--ds-space-2)');
+  // Web text styles follow the brand font; email styles stay Arial.
+  const fontVar = mock.variables.find((v: Any) => v.name === 'font/body');
+  assert.equal(mock.styles.find((s: Any) => s.name === 'Desktop/Heading 1').boundVariables.fontFamily.id, fontVar.id);
+  assert.equal(mock.styles.find((s: Any) => s.name === 'Email/Heading 1').boundVariables.fontFamily, undefined);
+});
+
+test('a variable added after a mode exists gets a value there, never Figma’s default', async () => {
+  const { mock, send } = await setup();
+  await send('load', { format: 'ds-studio/ops@1', projectId: 't', fromVersion: null, toVersion: 1, summary: { creates: 3, updates: 0, removes: 0, total: 3 }, inverse: [], batches: [{ id: 'b1', index: 0, ops: [
+    { op: 'ensureCollection', key: 'k1', name: 'P', modes: ['Value'] },
+    { op: 'ensureVariable', key: 'k2', collection: 'P', name: 'blue', type: 'COLOR', valuesByMode: { Value: { hex: '#2255AA' } }, scopes: [] },
+    { op: 'ensureCollection', key: 'k3', name: 'C', modes: ['One', 'Two'] },
+    { op: 'ensureVariable', key: 'k4', collection: 'C', name: 'link', type: 'COLOR', valuesByMode: { One: { alias: { collection: 'P', name: 'blue' } } }, scopes: [] },
+  ] }] });
+  await send('apply');
+  const link = mock.variables.find((v: Any) => v.name === 'link');
+  const blue = mock.variables.find((v: Any) => v.name === 'blue');
+  assert.deepEqual(Object.values(link.valuesByMode).map((x: Any) => x.id), [blue.id, blue.id]);
+  const result = mock.messages.find((x: Any) => x.type === 'result');
+  assert.ok(result.warnings.some((w: string) => /C\/link: no value for "Two"/.test(w)), result.warnings.join('\n'));
 });

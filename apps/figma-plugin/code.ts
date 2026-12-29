@@ -15,14 +15,14 @@
 type OpValue = { hex: string } | { number: number } | { string: string } | { alias: { collection: string; name: string } };
 type PluginOp =
   | { op: 'ensureCollection'; key: string; name: string; modes: string[] }
-  | { op: 'ensureVariable'; key: string; collection: string; name: string; type: 'COLOR' | 'FLOAT' | 'STRING'; valuesByMode: Record<string, OpValue>; scopes: string[]; description?: string }
+  | { op: 'ensureVariable'; key: string; collection: string; name: string; type: 'COLOR' | 'FLOAT' | 'STRING'; valuesByMode: Record<string, OpValue>; scopes: string[]; description?: string; codeSyntax?: { WEB?: string } }
   | { op: 'ensureIcons'; key: string; page: string; icons: IconSpec[]; color: ColorRef }
   | ({ op: 'ensureWorkbook'; key: string } & WorkbookSpec)
   | ({ op: 'ensureDocPage'; key: string } & DocPageSpec)
   | { op: 'removeDocPage'; key: string; page: string; prefix: string }
   | { op: 'removeIcons'; key: string; page: string }
   | { op: 'removeWorkbook'; key: string; page: string; name: string }
-  | { op: 'ensureTextStyle'; key: string; name: string; family: string; fallbackFamily: string; weight: number; size: number; lineHeight: number; tracking: number; description?: string }
+  | { op: 'ensureTextStyle'; key: string; name: string; family: string; fallbackFamily: string; weight: number; size: number; lineHeight: number; tracking: number; description?: string; fontVar?: { collection: string; name: string } }
   | { op: 'ensurePage'; key: string; name: string }
   | { op: 'ensureComponentSet'; key: string; page: string; name: string; description?: string; props: { name: string; values: string[] }[]; variants: PluginVariant[] }
   | { op: 'ensureFoundationsSheet'; key: string; page: string; sections: SheetSection[] }
@@ -1614,6 +1614,21 @@ class Writer {
           const first = c.modes[0];
           if (first && op.modes[0]) c.renameMode(first.modeId, op.modes[0]);
         }
+        // Modes the system no longer has (a brand or layout removed or renamed) are removed: left in place, they keep
+        // stale values and every variable added later starts there at Figma's default (white, 0 or empty). Before
+        // adding (to free plan slots) and after (so a lone stale mode goes once its replacement exists).
+        const prune = () => {
+          for (const x of [...c!.modes]) {
+            if (op.modes.includes(x.name) || c!.modes.length < 2) continue;
+            try {
+              c!.removeMode(x.modeId);
+              this.warnings.push(`Removed mode "${x.name}" from ${op.name}: the system no longer has it.`);
+            } catch (e) {
+              this.warnings.push(`Could not remove mode "${x.name}" from ${op.name}: ${String(e)}`);
+            }
+          }
+        };
+        prune();
         for (const m of op.modes) {
           if (!c.modes.some((x) => x.name === m)) {
             try {
@@ -1623,30 +1638,43 @@ class Writer {
             }
           }
         }
+        prune();
         return;
       }
       case 'ensureVariable': {
         const c = this.collections.get(op.collection);
         if (!c) throw new Error(`Collection "${op.collection}" not found`);
         let v = this.findVar(op.collection, op.name);
+        const created = !v;
         if (!v) {
           v = figma.variables.createVariable(op.name, c, op.type);
           this.variables.set(`${c.id}:${op.name}`, v);
         }
+        const valueOf = (val: OpValue): VariableValue => {
+          if ('hex' in val) return hexToRgba(val.hex);
+          if ('number' in val) return val.number;
+          if ('string' in val) return val.string;
+          const target = this.findVar(val.alias.collection, val.alias.name);
+          if (!target) throw new Error(`Alias target ${val.alias.collection}/${val.alias.name} not found`);
+          return figma.variables.createVariableAlias(target);
+        };
         for (const [mode, val] of Object.entries(op.valuesByMode)) {
           if (!c.modes.some((m) => m.name === mode)) continue; // mode unavailable (warned above)
-          const modeId = this.modeId(c, mode);
-          if ('hex' in val) v.setValueForMode(modeId, hexToRgba(val.hex));
-          else if ('number' in val) v.setValueForMode(modeId, val.number);
-          else if ('string' in val) v.setValueForMode(modeId, val.string);
-          else {
-            const target = this.findVar(val.alias.collection, val.alias.name);
-            if (!target) throw new Error(`Alias target ${val.alias.collection}/${val.alias.name} not found`);
-            v.setValueForMode(modeId, figma.variables.createVariableAlias(target));
-          }
+          v.setValueForMode(this.modeId(c, mode), valueOf(val));
+        }
+        // A new variable starts at Figma's default (white, 0 or empty) in every mode. A mode the batch gives no value
+        // for takes the first mode's, so nothing is left white by accident. (An existing variable's missing modes are
+        // left alone: those are values kept from someone's edit in Figma.)
+        const given = Object.keys(op.valuesByMode);
+        const fallback = op.valuesByMode[given[0] as string];
+        if (created && fallback) {
+          const missing = c.modes.filter((m) => !given.includes(m.name));
+          for (const m of missing) v.setValueForMode(m.modeId, valueOf(fallback));
+          if (missing.length) this.warnings.push(`${op.collection}/${op.name}: no value for ${missing.map((m) => `"${m.name}"`).join(', ')}, so it uses "${given[0]}"'s.`);
         }
         v.scopes = op.scopes;
         if (op.description !== undefined) v.description = op.description;
+        if (op.codeSyntax?.WEB && v.codeSyntax?.WEB !== op.codeSyntax.WEB) v.setVariableCodeSyntax('WEB', op.codeSyntax.WEB);
         return;
       }
       case 'ensureTextStyle': {
@@ -1663,6 +1691,20 @@ class Writer {
         s.fontSize = op.size;
         s.lineHeight = { unit: 'PIXELS', value: op.lineHeight };
         s.letterSpacing = { unit: 'PERCENT', value: op.tracking };
+        // The typeface follows the brand mode: bound to that brand's font variable, as component labels are (bindType).
+        // A brand font that isn't installed shows as missing in that mode, as it does on the components.
+        if (op.fontVar) {
+          const fv = this.findVar(op.fontVar.collection, op.fontVar.name);
+          if (!fv) this.warnings.push(`Typography variable ${op.fontVar.collection}/${op.fontVar.name} not found`);
+          else if (s.boundVariables?.fontFamily?.id !== fv.id) {
+            try {
+              s.setBoundVariable('fontFamily', fv);
+            } catch (e) {
+              if (!this.warnedFonts.has('style:fontFamily')) this.warnings.push(`Could not link text styles to ${op.fontVar.name}: ${String(e)}`);
+              this.warnedFonts.add('style:fontFamily');
+            }
+          }
+        }
         if (op.description !== undefined) s.description = op.description;
         return;
       }
@@ -2071,12 +2113,23 @@ async function verify(payload: PluginPayload): Promise<void> {
   const mismatches: string[] = [];
   let checked = 0;
   for (const op of payload.batches.flatMap((b) => b.ops)) {
+    if (op.op === 'ensureCollection') {
+      const c = w.collections.get(op.name);
+      checked++;
+      const extra = (c?.modes ?? []).filter((m) => !op.modes.includes(m.name)).map((m) => m.name);
+      if (extra.length) mismatches.push(`${op.name} has modes the system doesn’t: ${extra.join(', ')}`);
+      continue;
+    }
     if (op.op === 'ensureVariable') {
       const v = w.findVar(op.collection, op.name);
       const c = w.collections.get(op.collection);
       if (!v || !c) {
         mismatches.push(`missing variable ${op.collection}/${op.name}`);
         continue;
+      }
+      if (op.codeSyntax?.WEB) {
+        checked++;
+        if (v.codeSyntax?.WEB !== op.codeSyntax.WEB) mismatches.push(`${op.name}: code name ${v.codeSyntax?.WEB ?? 'not set'} ≠ ${op.codeSyntax.WEB}`);
       }
       for (const [mode, val] of Object.entries(op.valuesByMode)) {
         const m = c.modes.find((x) => x.name === mode);

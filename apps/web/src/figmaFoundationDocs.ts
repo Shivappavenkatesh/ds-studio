@@ -72,6 +72,14 @@ export const styled = (text: string, style: string, fill: ColorRef, w?: number):
 export const fr = (o: Omit<FrameSpec, 't'>): FrameSpec => ({ t: 'frame', ...o });
 export const dot = (fill: ColorRef, size = 24): NodeSpec => ({ t: 'rect', w: size, h: size, fill, radius: { collection: '', name: '', value: size / 2 }, stroke: { ...LINE, weight: 1 } });
 export const cssVar = (group: string, name: string) => `--ds-${group}-${name.replace(/\//g, '-')}`;
+/** Color collections whose names don't say "color": their CSS names do. */
+const COLOR_COLLECTIONS = new Set(['Primitives', 'Color', 'System']);
+/**
+ * The CSS custom property a Figma variable is in code: `--ds-` and its path, with `color-` in front of colors
+ * (Color / text/primary → --ds-color-text-primary, Scales / space/2 → --ds-space-2). Set as each variable's code
+ * syntax, and shown in the foundation docs.
+ */
+export const webName = (collection: string, name: string) => (COLOR_COLLECTIONS.has(collection) ? cssVar('color', name) : `--ds-${name.replace(/\//g, '-')}`);
 /** Rows of at most `per` items, `gap` apart. */
 export const grid = (items: NodeSpec[], per: number, gap = 16, name = 'Grid'): FrameSpec =>
   fr({ name, dir: 'V', gap, children: Array.from({ length: Math.ceil(items.length / per) }, (_, r) => fr({ dir: 'H', gap, cross: 'MIN', children: items.slice(r * per, r * per + per) })) });
@@ -324,7 +332,7 @@ function colorPage(x: FoundationCtx, c: (n: string) => ColorRef, semHex: (n: str
     title: 'System: states and status messages',
     aside: `${x.system.length} roles · one mode`,
     intro: 'Disabled, placeholder and status-message colors are the same in every brand, so a warning always looks like a warning. Status text takes the first step from 700 that reads at 4.5:1 on its tint.',
-    blocks: [{ k: 'table', columns: ['Role', 'Hex', 'Alias', 'CSS variable'], widths: [300, 200, 260, 360], rows: x.system.map((s) => [{ text: s.name, swatch: s.hex, bind: { collection: 'System', name: s.name } }, { text: s.hex, mono: true }, { text: s.alias, mono: true }, { text: cssVar('state', s.name), mono: true }]) }],
+    blocks: [{ k: 'table', columns: ['Role', 'Hex', 'Alias', 'CSS variable'], widths: [300, 200, 260, 360], rows: x.system.map((s) => [{ text: s.name, swatch: s.hex, bind: { collection: 'System', name: s.name } }, { text: s.hex, mono: true }, { text: s.alias, mono: true }, { text: webName('System', s.name), mono: true }]) }],
   });
   const semantic: DocFrame = {
     name: `${prefix}C03 Semantic roles`,

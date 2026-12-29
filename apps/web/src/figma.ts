@@ -28,13 +28,13 @@
 import { tokenBinder } from './figmaTokenBinding.ts';
 import { itemOf, BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, IMAGE_RATIOS, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, RESPONSIVE, containerWidth, cubicBezier, gridStyle, ratioCss, ratioLabel, RAMP_STEPS, SPACE_ROLES, boxShadow, colorPlan, components, coreTheme, elevationStyle, layoutsOf, motionPlan, ramp, spaceStepFor, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState, type ShadowLayer } from './mvp.ts';
 import { BUTTON_VARIANT, STATUS_LABEL, componentTree, fingerprint, type FrameSpec, type FrameVars, type NodeSpec, type SetProperty, type TreeSet, type TreeVariantList, type VarRef } from './figmaComponents.ts';
-import { ICON_NAMES, buttonFamily, contrast, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
+import { ICON_NAMES, TYPOGRAPHY_COLLECTION, buttonFamily, contrast, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
 import { FAMILY_SET_KIND, KIND_FAMILY_SET, componentFamilies } from './figmaFamilies.ts';
 import { NAV_ROLE_SET, NAV_SET_KIND, SOCIAL_COLORS, navigationFamilies } from './figmaNavigation.ts';
 import { CONTENT_SET_KIND, contentFamilies, contentSetFor } from './figmaContent.ts';
 import { mediaFamilies } from './figmaMedia.ts';
 import { PATTERN_SET_KIND, patternFamilies, patternSetFor } from './figmaPatterns.ts';
-import { foundationDocs, type DocPage } from './figmaFoundationDocs.ts';
+import { foundationDocs, webName, type DocPage } from './figmaFoundationDocs.ts';
 import { shapeDocs } from './figmaFoundationDocsShape.ts';
 import { layoutDocs } from './figmaFoundationDocsLayout.ts';
 import { contentDocs } from './figmaFoundationDocsContent.ts';
@@ -78,7 +78,7 @@ export interface KitLayout {
 }
 export type FigmaOp =
   | { op: 'ensureCollection'; key: string; name: string; modes: string[] }
-  | { op: 'ensureVariable'; key: string; collection: string; name: string; type: 'COLOR' | 'FLOAT' | 'STRING'; valuesByMode: Record<string, Val>; scopes: string[]; description?: string }
+  | { op: 'ensureVariable'; key: string; collection: string; name: string; type: 'COLOR' | 'FLOAT' | 'STRING'; valuesByMode: Record<string, Val>; scopes: string[]; description?: string; codeSyntax?: { WEB?: string } }
   | { op: 'ensureIcons'; key: string; page: string; icons: IconSpec[]; color: Ref }
   | ({ op: 'ensureWorkbook'; key: string } & Workbook)
   | ({ op: 'ensureDocPage'; key: string } & DocPage)
@@ -89,7 +89,7 @@ export type FigmaOp =
   | { op: 'removeEffectStyle'; key: string; name: string }
   | { op: 'ensureGridStyle'; key: string; name: string; description?: string; columns: number; gutter: number; margin: number }
   | { op: 'removeGridStyle'; key: string; name: string }
-  | { op: 'ensureTextStyle'; key: string; name: string; family: string; fallbackFamily: string; weight: number; size: number; lineHeight: number; tracking: number; description?: string }
+  | { op: 'ensureTextStyle'; key: string; name: string; family: string; fallbackFamily: string; weight: number; size: number; lineHeight: number; tracking: number; description?: string; fontVar?: { collection: string; name: string } }
   | { op: 'ensurePage'; key: string; name: string }
   | { op: 'ensureComponentSet'; key: string; page: string; name: string; description?: string; props: { name: string; values: string[] }[]; variants: VariantSpec[] }
   | { op: 'ensureFoundationsSheet'; key: string; page: string; sections: SheetSection[] }
@@ -274,28 +274,6 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   for (const l of layouts) ops.push({ op: 'ensureGridStyle', name: gridStyle(l), description: `${l.note}. Gutter ${l.gutter}, margin ${l.margin}, frame ${l.frame} wide.`, columns: l.columns, gutter: l.gutter, margin: l.margin });
   for (const e of ELEVATION) ops.push({ op: 'ensureEffectStyle', name: elevationStyle(e), description: `${e.use}. CSS: box-shadow: ${boxShadow(e)}`, shadows: e.layers ? [e.layers.key, e.layers.ambient] : [] });
 
-  // ---- text styles: one set per layout
-  for (const l of layouts) {
-    for (const t of TYPE_STEPS) {
-      const [size, lh] = t.by[l.id];
-      ops.push({ op: 'ensureTextStyle', name: `${l.label}/${styleName(t.token)}`, family: l.id === 'email' ? 'Arial' : font, fallbackFamily: l.id === 'email' ? 'Arial' : 'Inter', weight: t.weight === 'Semi Bold' ? 600 : 400, size, lineHeight: lh, tracking: 0, description: l.id === 'email' ? 'Email: web fonts fall back to Arial in Outlook and Gmail' : `${l.label} · ${l.note}` });
-    }
-  }
-
-  // ---- pages
-  for (const name of [PAGES.foundations, PAGES.components, PAGES.screens]) ops.push({ op: 'ensurePage', name });
-
-  // ---- foundations specimen
-  const sections: SheetSection[] = [
-    { kind: 'ramps', title: 'Color · core ramps', ramps: cp.ramps.map((r) => ({ name: r.name, swatches: r.steps.map((h, i) => ({ label: String(RAMP_STEPS[i]), hex: h, variable: { collection: COLL.primitives, name: `${r.id}/${RAMP_STEPS[i]}` }, pinned: h === r.base })) })) },
-    { kind: 'ramps', title: 'Color · brands', ramps: ts.map((t) => ({ name: t.brand.name, swatches: brandSteps.map((s) => ({ label: String(s), hex: hexOf[`P:brand/${t.brand.id}/${s}`] ?? '', variable: { collection: COLL.primitives, name: `brand/${t.brand.id}/${s}` }, pinned: s === 600 })) })) },
-    { kind: 'semantic', title: 'Color · semantic, by brand', collection: COLL.color, modes: brandModes, tokens: SEM.map((s) => ({ name: s.name, variable: { collection: COLL.color, name: s.name }, hex: Object.fromEntries(brandModes.map((b) => [b, resolve(s.values[b] as Val)])) })) },
-    ...layouts.map((l): SheetSection => ({ kind: 'type', title: `Type · ${l.label}`, styles: TYPE_STEPS.map((t) => ({ style: `${l.label}/${styleName(t.token)}`, sample: t.token === 'legal' ? 'Important Safety Information' : t.by[l.id][0] >= 24 ? 'Care, simplified' : 'Talk to your doctor about treatment', meta: `${l.label}/${styleName(t.token)} · ${t.by[l.id][0]}/${t.by[l.id][1]}${l.id === 'email' ? ' · Arial' : ''}` })) })),
-    { kind: 'scale', title: 'Spacing', shape: 'bar', items: SPACE_STEPS.map((px, i) => ({ label: `space/${i + 1} · ${px}`, value: px, variable: { collection: COLL.scales, name: `space/${i + 1}` } })) },
-    { kind: 'scale', title: 'Radius', shape: 'radius', items: [['radius/control', baseRadius], ['radius/card', 8], ['radius/safety', 0]].map(([n, v]) => ({ label: `${n} · ${v}`, value: v as number, variable: { collection: COLL.shape, name: n as string } })) },
-  ];
-  ops.push({ op: 'ensureFoundationsSheet', page: PAGES.foundations, sections });
-
   // ---- the Button family: tokens, icons, Button / Icon Button / Button Group and their workbook (figmaRecipes.ts)
   type V = ButtonType;
   // The project's button components decide which Type values exist (a merged-away button drops out).
@@ -327,6 +305,29 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   });
   for (const c of recipe.collections) ops.push({ op: 'ensureCollection', name: c.name, modes: c.modes });
   for (const v of recipe.variables) ops.push({ op: 'ensureVariable', ...v, valuesByMode: v.valuesByMode as Record<string, Val> });
+  // Text styles come after the Typography collection (above), so web styles can take the brand's font variable.
+  // ---- text styles: one set per layout
+  for (const l of layouts) {
+    for (const t of TYPE_STEPS) {
+      const [size, lh] = t.by[l.id];
+      // Web styles take the typeface from the brand mode (Typography / font/body); email stays Arial in every brand.
+      ops.push({ op: 'ensureTextStyle', name: `${l.label}/${styleName(t.token)}`, family: l.id === 'email' ? 'Arial' : font, fallbackFamily: l.id === 'email' ? 'Arial' : 'Inter', weight: t.weight === 'Semi Bold' ? 600 : 400, size, lineHeight: lh, tracking: 0, description: l.id === 'email' ? 'Email: web fonts fall back to Arial in Outlook and Gmail' : `${l.label} · ${l.note}`, ...(l.id === 'email' ? {} : { fontVar: { collection: TYPOGRAPHY_COLLECTION, name: 'font/body' } }) });
+    }
+  }
+
+  // ---- pages
+  for (const name of [PAGES.foundations, PAGES.components, PAGES.screens]) ops.push({ op: 'ensurePage', name });
+
+  // ---- foundations specimen
+  const sections: SheetSection[] = [
+    { kind: 'ramps', title: 'Color · core ramps', ramps: cp.ramps.map((r) => ({ name: r.name, swatches: r.steps.map((h, i) => ({ label: String(RAMP_STEPS[i]), hex: h, variable: { collection: COLL.primitives, name: `${r.id}/${RAMP_STEPS[i]}` }, pinned: h === r.base })) })) },
+    { kind: 'ramps', title: 'Color · brands', ramps: ts.map((t) => ({ name: t.brand.name, swatches: brandSteps.map((s) => ({ label: String(s), hex: hexOf[`P:brand/${t.brand.id}/${s}`] ?? '', variable: { collection: COLL.primitives, name: `brand/${t.brand.id}/${s}` }, pinned: s === 600 })) })) },
+    { kind: 'semantic', title: 'Color · semantic, by brand', collection: COLL.color, modes: brandModes, tokens: SEM.map((s) => ({ name: s.name, variable: { collection: COLL.color, name: s.name }, hex: Object.fromEntries(brandModes.map((b) => [b, resolve(s.values[b] as Val)])) })) },
+    ...layouts.map((l): SheetSection => ({ kind: 'type', title: `Type · ${l.label}`, styles: TYPE_STEPS.map((t) => ({ style: `${l.label}/${styleName(t.token)}`, sample: t.token === 'legal' ? 'Important Safety Information' : t.by[l.id][0] >= 24 ? 'Care, simplified' : 'Talk to your doctor about treatment', meta: `${l.label}/${styleName(t.token)} · ${t.by[l.id][0]}/${t.by[l.id][1]}${l.id === 'email' ? ' · Arial' : ''}` })) })),
+    { kind: 'scale', title: 'Spacing', shape: 'bar', items: SPACE_STEPS.map((px, i) => ({ label: `space/${i + 1} · ${px}`, value: px, variable: { collection: COLL.scales, name: `space/${i + 1}` } })) },
+    { kind: 'scale', title: 'Radius', shape: 'radius', items: [['radius/control', baseRadius], ['radius/card', 8], ['radius/safety', 0]].map(([n, v]) => ({ label: `${n} · ${v}`, value: v as number, variable: { collection: COLL.shape, name: n as string } })) },
+  ];
+  ops.push({ op: 'ensureFoundationsSheet', page: PAGES.foundations, sections });
   ops.push({ op: 'ensurePage', name: PAGES.icons });
   ops.push({ op: 'ensureIcons', page: PAGES.icons, icons: recipe.icons.icons, color: ref('text/primary') });
   ops.push({ op: 'ensurePage', name: PAGES.button });
@@ -569,6 +570,9 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
     const o = ops[i] as NoKey<FigmaOp>;
     if ((o.op === 'ensureComponentTree' || o.op === 'ensureComponentSet') && owned.has(o.name)) ops.splice(i, 1);
   }
+
+  // ---- code names: every variable carries the CSS custom property it is in code (Dev Mode and inspect show it)
+  for (const o of ops) if (o.op === 'ensureVariable') o.codeSyntax = { WEB: `var(${webName(o.collection, o.name)})` };
 
   // ---- keys, batches, inverse
   const withKeys = ops.map((o, i) => ({ ...o, key: `${projectId}:v${version}:fwd:${i}` }) as FigmaOp);

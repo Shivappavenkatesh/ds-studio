@@ -15,6 +15,7 @@ interface VariableCollection {
   readonly modes: { modeId: string; name: string }[];
   renameMode(modeId: string, name: string): void;
   addMode(name: string): string;
+  removeMode(modeId: string): void;
 }
 
 interface Variable {
@@ -26,6 +27,8 @@ interface Variable {
   readonly resolvedType: VariableResolvedDataType;
   readonly valuesByMode: Record<string, VariableValue>;
   setValueForMode(modeId: string, value: VariableValue): void;
+  readonly codeSyntax: { WEB?: string; ANDROID?: string; iOS?: string };
+  setVariableCodeSyntax(platform: 'WEB' | 'ANDROID' | 'iOS', value: string): void;
   remove(): void;
 }
 
@@ -39,6 +42,8 @@ interface TextStyle {
   fontSize: number;
   lineHeight: { unit: 'PIXELS' | 'PERCENT'; value: number } | { unit: 'AUTO' };
   letterSpacing: { unit: 'PIXELS' | 'PERCENT'; value: number };
+  readonly boundVariables?: { fontFamily?: VariableAlias };
+  setBoundVariable(field: 'fontSize' | 'lineHeight' | 'fontFamily' | 'fontWeight', variable: Variable | null): void;
   remove(): void;
 }
 
