@@ -26,9 +26,10 @@
  */
 
 import { tokenBinder } from './figmaTokenBinding.ts';
+import { BRAND_STEPS, colorRoles, fieldRadius, statusSteps } from './tokenRoles.ts';
 import { itemOf, BORDER_WIDTHS, CONTAINERS, EASING, ELEVATION, ICON_GROUPS, ICON_SIZES, IMAGE_RATIOS, LAYOUT_RECIPES, MOTION_MAP, MOTION_PRESETS, RESPONSIVE, containerWidth, cubicBezier, gridStyle, ratioCss, ratioLabel, RAMP_STEPS, SPACE_ROLES, boxShadow, colorPlan, components, coreTheme, elevationStyle, layoutsOf, motionPlan, ramp, spaceStepFor, spaceSteps, statusOf, themes, typeSteps, type Edits, type Layout, type MvpState, type ShadowLayer } from './mvp.ts';
 import { BUTTON_VARIANT, STATUS_LABEL, componentTree, fingerprint, type FrameSpec, type FrameVars, type NodeSpec, type SetProperty, type TreeSet, type TreeVariantList, type VarRef } from './figmaComponents.ts';
-import { ICON_NAMES, TYPOGRAPHY_COLLECTION, buttonFamily, contrast, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
+import { ICON_NAMES, TYPOGRAPHY_COLLECTION, buttonFamily, systemVariables, type ButtonType, type IconSpec, type Workbook } from './figmaRecipes.ts';
 import { FAMILY_SET_KIND, KIND_FAMILY_SET, componentFamilies } from './figmaFamilies.ts';
 import { NAV_ROLE_SET, NAV_SET_KIND, SOCIAL_COLORS, navigationFamilies } from './figmaNavigation.ts';
 import { CONTENT_SET_KIND, contentFamilies, contentSetFor } from './figmaContent.ts';
@@ -132,8 +133,6 @@ export const PAGES = { foundations: 'Foundations', foundationsColor: 'Foundation
 const styleName = (token: string) => token.split('.').map((w) => w[0]?.toUpperCase() + w.slice(1)).join(' '); // heading.1 → Heading 1
 const varSlug = (token: string) => token.replace(/\./g, '-'); // body.large → body-large
 const p = (collection: string, name: string) => ({ alias: { collection, name } });
-/** Fields follow the brand's control radius, but never rounder than 8 (a pill-shaped text area reads badly). */
-const fieldRadius = (control: number) => Math.min(control, 8);
 
 /** What the library will contain, for the Deliver screen. */
 export interface LibrarySummary {
@@ -174,66 +173,20 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   };
   prim('base/white', '#FFFFFF', 'White');
   for (const r of cp.ramps) r.steps.forEach((h, i) => prim(`${r.id}/${RAMP_STEPS[i]}`, h, h === r.base ? 'Brand color (pinned)' : 'Generated'));
-  const brandSteps = [50, 100, 600, 700, 800, 900];
+  const brandSteps: number[] = [...BRAND_STEPS];
   for (const t of ts) {
     const steps = ramp(t.primary);
     for (const s of brandSteps) prim(`brand/${t.brand.id}/${s}`, steps[RAMP_STEPS.indexOf(s)] as string, s === 600 ? `${t.brand.name} primary` : `${t.brand.name}`);
   }
 
   // ---- semantic colors, one mode per brand
-  const corp = ts[0]?.brand.id;
-  const brandAlias = (step: number, coreName: string) => Object.fromEntries(ts.map((t) => [t.brand.name, t.brand.id === corp ? p(COLL.primitives, `${coreName}`) : p(COLL.primitives, `brand/${t.brand.id}/${step}`)]));
-  const same = (name: string) => Object.fromEntries(brandModes.map((b) => [b, p(COLL.primitives, name)]));
-  const SEM: { name: string; values: Record<string, Val>; scopes: string[]; description?: string }[] = [
-    { name: 'action/primary', values: brandAlias(600, 'primary/600'), scopes: ['FRAME_FILL', 'SHAPE_FILL', 'STROKE_COLOR', 'TEXT_FILL'] },
-    { name: 'action/primary-hover', values: brandAlias(700, 'primary/700'), scopes: ['FRAME_FILL', 'SHAPE_FILL', 'STROKE_COLOR', 'TEXT_FILL'] },
-    { name: 'action/on-primary', values: same('base/white'), scopes: ['TEXT_FILL'] },
-    { name: 'action/secondary', values: same('secondary/600'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
-    { name: 'action/danger', values: same('danger/600'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
-    { name: 'action/danger-hover', values: same('danger/700'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
-    { name: 'text/primary', values: same('neutral/900'), scopes: ['TEXT_FILL'] },
-    { name: 'text/muted', values: same('neutral/600'), scopes: ['TEXT_FILL'] },
-    { name: 'text/inverse', values: same('base/white'), scopes: ['TEXT_FILL'] },
-    { name: 'text/disabled', values: same('neutral/400'), scopes: ['TEXT_FILL'] },
-    { name: 'surface/page', values: same('base/white'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
-    { name: 'surface/subtle', values: same('neutral/50'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
-    { name: 'surface/inverse', values: same('neutral/900'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
-    { name: 'fill/accent', values: brandAlias(50, 'primary/50'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
-    { name: 'control/disabled', values: same('neutral/100'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
-    { name: 'border/default', values: same('neutral/200'), scopes: ['STROKE_COLOR'] },
-    { name: 'border/safety', values: same('neutral/900'), scopes: ['STROKE_COLOR', 'FRAME_FILL', 'SHAPE_FILL'], description: 'ISI and boxed warnings. Locked: the same in every brand.' },
-    { name: 'status/warning', values: same('warning/600'), scopes: ['FRAME_FILL', 'SHAPE_FILL', 'TEXT_FILL'] },
-    { name: 'status/success', values: same('success/600'), scopes: ['FRAME_FILL', 'SHAPE_FILL', 'TEXT_FILL'] },
-    // Interactive and on-dark roles the component tokens alias (modelled on BDS's brand semantic layer).
-    { name: 'text/link', values: brandAlias(600, 'primary/600'), scopes: ['TEXT_FILL'] },
-    { name: 'text/link-hover', values: brandAlias(700, 'primary/700'), scopes: ['TEXT_FILL'] },
-    { name: 'border/action', values: brandAlias(600, 'primary/600'), scopes: ['STROKE_COLOR'] },
-    { name: 'border/focus', values: brandAlias(600, 'primary/600'), scopes: ['STROKE_COLOR'], description: 'Keyboard focus rings.' },
-    { name: 'surface/neutral-hover', values: same('neutral/100'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
-    { name: 'surface/brand-dark', values: brandAlias(900, 'primary/900'), scopes: ['FRAME_FILL', 'SHAPE_FILL'], description: 'Dark brand surfaces: heroes, banners, footers. On-dark tokens sit on it.' },
-    { name: 'action/primary-on-dark', values: same('base/white'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
-    { name: 'action/primary-hover-on-dark', values: brandAlias(100, 'primary/100'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
-    { name: 'text/on-action-on-dark', values: brandAlias(600, 'primary/600'), scopes: ['TEXT_FILL'] },
-    { name: 'text/on-action-hover-on-dark', values: brandAlias(900, 'primary/900'), scopes: ['TEXT_FILL'] },
-    { name: 'text/link-on-dark', values: same('base/white'), scopes: ['TEXT_FILL'] },
-    { name: 'border/action-on-dark', values: same('base/white'), scopes: ['STROKE_COLOR'] },
-    { name: 'border/focus-on-dark', values: same('base/white'), scopes: ['STROKE_COLOR'] },
-    { name: 'surface/hover-on-dark', values: brandAlias(800, 'primary/800'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
-    // Controls, icons and on-dark lines the form, link, accordion and tabs tokens alias.
-    { name: 'border/control', values: same('neutral/500'), scopes: ['STROKE_COLOR'], description: 'Field, checkbox and radio borders: 3:1 against the page (WCAG 1.4.11).' },
-    { name: 'surface/control', values: same('neutral/500'), scopes: ['FRAME_FILL', 'SHAPE_FILL'], description: 'Toggle track when off.' },
-    { name: 'surface/control-hover', values: same('neutral/600'), scopes: ['FRAME_FILL', 'SHAPE_FILL'] },
-    { name: 'icon/default', values: same('neutral/700'), scopes: ['STROKE_COLOR', 'SHAPE_FILL'] },
-    { name: 'icon/default-on-dark', values: same('base/white'), scopes: ['STROKE_COLOR', 'SHAPE_FILL'] },
-    { name: 'icon/action', values: brandAlias(600, 'primary/600'), scopes: ['STROKE_COLOR', 'SHAPE_FILL'] },
-    { name: 'icon/action-hover', values: brandAlias(700, 'primary/700'), scopes: ['STROKE_COLOR', 'SHAPE_FILL'] },
-    { name: 'icon/action-on-dark', values: same('base/white'), scopes: ['STROKE_COLOR', 'SHAPE_FILL'] },
-    { name: 'icon/action-hover-on-dark', values: brandAlias(100, 'primary/100'), scopes: ['STROKE_COLOR', 'SHAPE_FILL'] },
-    { name: 'text/link-hover-on-dark', values: brandAlias(100, 'primary/100'), scopes: ['TEXT_FILL'] },
-    { name: 'border/subtle-on-dark', values: brandAlias(700, 'primary/700'), scopes: ['STROKE_COLOR'] },
-    // The networks' own colors for the footer's social icons: the same in every brand.
-    ...SOCIAL_COLORS.map(([name, hex]) => ({ name, values: Object.fromEntries(brandModes.map((b) => [b, { hex }])) as Record<string, Val>, scopes: ['FRAME_FILL', 'SHAPE_FILL'], description: 'Network brand color, the same in every brand.' })),
-  ];
+  // Color roles are defined once (tokenRoles.ts): the code tokens are built from the same list.
+  const SEM: { name: string; values: Record<string, Val>; scopes: string[]; description?: string }[] = colorRoles(ts).map((x) => ({
+    name: x.name,
+    values: Object.fromEntries(Object.entries(x.values).map(([b, v]) => [b, 'prim' in v ? p(COLL.primitives, v.prim) : { hex: v.hex }])),
+    scopes: x.scopes,
+    ...(x.description ? { description: x.description } : {}),
+  }));
   const resolve = (v: Val): string => ('hex' in v ? v.hex : 'alias' in v ? (hexOf[`P:${v.alias.name}`] ?? '#FF00FF') : '#FF00FF');
   for (const s of SEM) {
     ops.push({ op: 'ensureVariable', collection: COLL.color, name: s.name, type: 'COLOR', valuesByMode: s.values, scopes: s.scopes, ...(s.description ? { description: s.description } : {}) });
@@ -246,6 +199,8 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   ops.push({ op: 'ensureVariable', collection: COLL.shape, name: 'radius/field', type: 'FLOAT', valuesByMode: Object.fromEntries(ts.map((t) => [t.brand.name, { number: fieldRadius(t.radius) }])), scopes: ['CORNER_RADIUS'], description: 'Fields, checkboxes, options, accordion items: the control radius, at most 8.' });
   ops.push({ op: 'ensureVariable', collection: COLL.shape, name: 'radius/card', type: 'FLOAT', valuesByMode: Object.fromEntries(ts.map((t) => [t.brand.name, { number: 8 }])), scopes: ['CORNER_RADIUS'] });
   ops.push({ op: 'ensureVariable', collection: COLL.shape, name: 'radius/safety', type: 'FLOAT', valuesByMode: Object.fromEntries(ts.map((t) => [t.brand.name, { number: 0 }])), scopes: ['CORNER_RADIUS'], description: 'Locked: ISI and safety blocks stay square in every brand.' });
+  ops.push({ op: 'ensureVariable', collection: COLL.shape, name: 'radius/small', type: 'FLOAT', valuesByMode: Object.fromEntries(ts.map((t) => [t.brand.name, { number: 4 }])), scopes: ['CORNER_RADIUS'], description: 'Small corners: checkboxes, alerts.' });
+  ops.push({ op: 'ensureVariable', collection: COLL.shape, name: 'radius/full', type: 'FLOAT', valuesByMode: Object.fromEntries(ts.map((t) => [t.brand.name, { number: 999 }])), scopes: ['CORNER_RADIUS'], description: 'Fully round: radios, pills, search.' });
   SPACE_STEPS.forEach((px, i) => ops.push({ op: 'ensureVariable', collection: COLL.scales, name: `space/${i + 1}`, type: 'FLOAT', valuesByMode: { Value: { number: px } }, scopes: ['GAP', 'WIDTH_HEIGHT'] }));
   for (const b of BORDER_WIDTHS) ops.push({ op: 'ensureVariable', collection: COLL.scales, name: `border-width/${b.name}`, type: 'FLOAT', valuesByMode: { Value: { number: b.px } }, scopes: ['STROKE_FLOAT'], description: b.use });
   for (const x of MOTION_PLAN) ops.push({ op: 'ensureVariable', collection: COLL.scales, name: x.token.replace('.', '/'), type: 'FLOAT', valuesByMode: { Value: { number: x.ms } }, scopes: [], description: x.use });
@@ -280,22 +235,15 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
   const comps = components(m, d);
   const found = new Set(comps.filter((c) => c.kind === 'button').map((c) => BUTTON_VARIANT[c.role]).filter((v): v is V => !!v));
   const buttonValues = (['Primary', 'Secondary', 'Tertiary', 'Danger'] as V[]).filter((v) => !found.size || found.has(v));
-  // System tokens alias the core ramps; their first-mode hex comes from the primitives. Status text takes the first
-  // step from 700 that reads at AA on its tint (green and amber ramps often need 800).
-  const statusText = Object.fromEntries(
-    (['danger', 'warning', 'success'] as const).map((s) => {
-      const steps = cp.ramps.find((r) => r.id === s)?.steps ?? [];
-      const step = [700, 800, 900].find((n) => contrast(steps[RAMP_STEPS.indexOf(n)] ?? '#000000', steps[0] ?? '#FFFFFF') >= 4.5) ?? 900;
-      return [s, `${s}/${step}`];
-    }),
-  );
-  for (const v of systemVariables(statusText)) {
+  // System tokens alias the core ramps; their first-mode hex comes from the primitives (tokenRoles.ts).
+  const status = statusSteps(cp);
+  for (const v of systemVariables(status)) {
     const val = v.valuesByMode.Value;
     if (val && 'alias' in val) hexOf[`S:${v.name}`] = hexOf[`P:${val.alias.name}`] ?? '#FF00FF';
   }
   const recipe = buttonFamily({
     brandModes,
-    statusText,
+    statusSteps: status,
     fonts: Object.fromEntries(ts.map((t) => [t.brand.name, t.heading])),
     radius: baseRadius,
     radii: Object.fromEntries(ts.map((t) => [t.brand.name, t.radius])),
@@ -501,7 +449,7 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
     brandSteps,
     prim: Object.fromEntries(Object.entries(hexOf).filter(([k]) => k.startsWith('P:')).map(([k, v]) => [k.slice(2), v])),
     semantic: SEM.map((s) => ({ name: s.name, ...(s.description ? { description: s.description } : {}), values: Object.fromEntries(brandModes.map((b) => { const v = s.values[b] as Val; return [b, { ...('alias' in v ? { alias: v.alias.name } : {}), hex: resolve(v) }]; })) })),
-    system: systemVariables(statusText).map((v) => { const val = v.valuesByMode.Value; return { name: v.name, alias: val && 'alias' in val ? val.alias.name : '', hex: hexOf[`S:${v.name}`] ?? '#FF00FF' }; }),
+    system: systemVariables(status).map((v) => { const val = v.valuesByMode.Value; return { name: v.name, alias: val && 'alias' in val ? val.alias.name : '', hex: hexOf[`S:${v.name}`] ?? '#FF00FF' }; }),
     buttonToken: buttonValues.includes('Primary') && recipe.sets.some((x) => x.name === 'Button') ? 'button/on-light/primary/bg' : null,
     type: TYPE_STEPS.map((t) => ({ token: t.token, style: styleName(t.token), weight: t.weight === 'Semi Bold' ? 600 : 400, by: Object.fromEntries(layouts.map((l) => [l.label, t.by[l.id]])) })),
     layouts: layouts.map((l) => ({ id: l.id, label: l.label, min: l.min, frame: l.frame })),

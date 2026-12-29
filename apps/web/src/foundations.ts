@@ -29,7 +29,7 @@ export const FOUNDATIONS: Foundation[] = [
     route: 'color',
     includes: 'Brand and neutral ramps, roles, status colors',
     mustPass: 'Text pairs reach 4.5:1, or 3:1 for large text; controls and focus rings reach 3:1; brand and status colors are easy to tell apart',
-    tokens: ['base/color', 'role/text', 'role/surface', 'role/border', 'role/status', 'role/brand'],
+    tokens: ['base/color', 'role/color'],
     rules: ['Use role tokens, never ramp steps, in components.', 'Status colors mean status only: never decoration.', 'Never rely on color alone: pair it with text or an icon.'],
   },
   {
@@ -39,7 +39,7 @@ export const FOUNDATIONS: Foundation[] = [
     route: 'type',
     includes: 'Families, scale, weights, fallback fonts',
     mustPass: 'One scale only; every text style follows the brand font',
-    tokens: ['base/font', 'role/font'],
+    tokens: ['base/font', 'role/font', 'role/line-height', 'role/button', 'role/body'],
     rules: ['Pick a step by its role, not its size.', 'Brand themes change the heading font, never the scale.', 'Legal text never goes below 11/16 (12/16 on mobile).'],
   },
   {
@@ -59,7 +59,7 @@ export const FOUNDATIONS: Foundation[] = [
     route: 'layout',
     includes: 'Breakpoints, grid, container widths',
     mustPass: 'Every component works from 320px wide',
-    tokens: ['role/layout', 'base/aspect-ratio'],
+    tokens: ['role/layout', 'base/ratio'],
     rules: ['Content sits on the grid; full-width bands hold a wide container inside.', 'Long reading uses the text container: about 75 characters a line.', 'Nothing scrolls sideways at 320px.'],
   },
   {
@@ -243,7 +243,7 @@ export function foundationCheck(m: MvpState, d: Discovery, id: FoundationId, t: 
       const fam = under('role/font/family');
       const follows = fam.filter((x) => x.token.$value === '{base.font.family.base}');
       rows.push({ label: 'Every text style follows the brand font', ok: fam.length > 0 && follows.length === fam.length, detail: `${follows.length} of ${fam.length} text families point at the brand font${layoutsOf(m).some((l) => l.id === 'email') ? '; email falls back to Arial, which every client has' : ''}` });
-      const brandFont = under('role/brand/font-heading')[0];
+      const brandFont = under('role/font/body')[0];
       const missing = themes(m, d).filter((th) => !(brandFont?.token.$extensions['com.ds-studio'].modes?.brand ?? {})[th.brand.id]);
       rows.push({ label: 'Every brand sets its heading font', ok: !!brandFont && !missing.length, detail: missing.length ? `missing for ${missing.map((x) => x.brand.name).join(', ')}` : themes(m, d).map((th) => `${th.brand.name}: ${th.heading}`).join(' · ') });
       return result(rows);

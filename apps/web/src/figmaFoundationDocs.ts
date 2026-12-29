@@ -9,6 +9,7 @@
  * Typography (T00 overview and typefaces, T01 type scale, T02 weight, leading, tracking and measure).
  */
 
+import { colorRoles } from './tokenRoles.ts';
 import type { ColorRef, FrameSpec, NodeSpec } from './figmaComponents.ts';
 import { contrast, type Cell } from './figmaRecipes.ts';
 
@@ -76,63 +77,19 @@ export const cssVar = (group: string, name: string) => `--ds-${group}-${name.rep
 const COLOR_COLLECTIONS = new Set(['Primitives', 'Color', 'System']);
 /**
  * The CSS custom property a Figma variable is in code: `--ds-` and its path, with `color-` in front of colors
- * (Color / text/primary → --ds-color-text-primary, Scales / space/2 → --ds-space-2). Set as each variable's code
+ * (Color / text/primary → --ds-color-text-primary, Primitives / base/white → --ds-color-white, Scales / space/2 →
+ * --ds-space-2), the same names the code tokens have (tokensExport.ts). Set as each variable's code
  * syntax, and shown in the foundation docs.
  */
-export const webName = (collection: string, name: string) => (COLOR_COLLECTIONS.has(collection) ? cssVar('color', name) : `--ds-${name.replace(/\//g, '-')}`);
+export const webName = (collection: string, name: string) => (COLOR_COLLECTIONS.has(collection) ? cssVar('color', name.replace(/^base\//, '')) : `--ds-${name.replace(/\//g, '-')}`);
 /** Rows of at most `per` items, `gap` apart. */
 export const grid = (items: NodeSpec[], per: number, gap = 16, name = 'Grid'): FrameSpec =>
   fr({ name, dir: 'V', gap, children: Array.from({ length: Math.ceil(items.length / per) }, (_, r) => fr({ dir: 'H', gap, cross: 'MIN', children: items.slice(r * per, r * per + per) })) });
 export const widthFor = (per: number, gap = 16) => Math.floor((W - gap * (per - 1)) / per);
 export const verdict = (ratio: number, need: number): Cell => ({ text: `${ratio.toFixed(1)}:1 · ${ratio >= 7 && need === 4.5 ? 'AAA' : ratio >= need ? (need === 3 ? 'AA (3:1)' : 'AA') : 'fails'}`, tone: ratio >= need ? 'ok' : 'bad' });
 
-// What each role is for: the "Use" column of the semantic tables.
-const USE: Record<string, string> = {
-  'action/primary': 'Primary buttons, selected tabs and toggles',
-  'action/primary-hover': 'Primary buttons on hover and press',
-  'action/on-primary': 'Label and icon on a primary button',
-  'action/secondary': 'Secondary emphasis fills',
-  'action/danger': 'Destructive actions',
-  'action/danger-hover': 'Destructive actions on hover',
-  'text/primary': 'Body copy, headings, form values',
-  'text/muted': 'Supporting text, captions, metadata',
-  'text/inverse': 'Text on dark surfaces',
-  'text/disabled': 'Disabled labels (exempt from contrast)',
-  'text/link': 'Inline links and text buttons',
-  'text/link-hover': 'Links on hover',
-  'surface/page': 'Page background, cards, fields',
-  'surface/subtle': 'Alternate sections, table stripes',
-  'surface/inverse': 'Dark neutral sections, tooltips',
-  'fill/accent': 'Tinted panels: support, callouts',
-  'control/disabled': 'Disabled control fills',
-  'border/default': 'Dividers, card outlines',
-  'border/safety': 'ISI and boxed warnings: locked',
-  'status/warning': 'Warning emphasis',
-  'status/success': 'Success emphasis',
-  'border/action': 'Secondary button outline',
-  'border/focus': 'Keyboard focus ring',
-  'surface/neutral-hover': 'Hover on neutral rows and menus',
-  'surface/brand-dark': 'Heroes, banners, footers',
-  'action/primary-on-dark': 'Primary button on a dark surface',
-  'action/primary-hover-on-dark': 'Primary button on dark, hover',
-  'text/on-action-on-dark': 'Label on the on-dark primary button',
-  'text/on-action-hover-on-dark': 'Label on the on-dark button, hover',
-  'text/link-on-dark': 'Links on dark surfaces',
-  'border/action-on-dark': 'Secondary button outline on dark',
-  'border/focus-on-dark': 'Focus ring on dark surfaces',
-  'surface/hover-on-dark': 'Hover on dark rows and menus',
-  'border/control': 'Field, checkbox and radio borders',
-  'surface/control': 'Toggle track when off',
-  'surface/control-hover': 'Toggle track on hover',
-  'icon/default': 'Icons beside text',
-  'icon/default-on-dark': 'Icons on dark surfaces',
-  'icon/action': 'Interactive icons, chevrons',
-  'icon/action-hover': 'Interactive icons on hover',
-  'icon/action-on-dark': 'Interactive icons on dark',
-  'icon/action-hover-on-dark': 'Interactive icons on dark, hover',
-  'text/link-hover-on-dark': 'Links on dark, hover',
-  'border/subtle-on-dark': 'Dividers on dark surfaces',
-};
+// What each role is for: the "Use" column of the semantic tables (defined with the roles, tokenRoles.ts).
+const USE: Record<string, string> = Object.fromEntries(colorRoles([]).map((r) => [r.name, r.use]));
 const GROUPS: { title: string; intro: string; match: (n: string) => boolean }[] = [
   { title: 'Action', intro: 'Buttons and other controls that act. Each brand maps these to its own primary.', match: (n) => n.startsWith('action/') && !n.includes('on-dark') },
   { title: 'Text', intro: 'Every text color sits on surface/page at 4.5:1 or better (text/disabled is exempt).', match: (n) => n.startsWith('text/') && !n.includes('on-dark') },

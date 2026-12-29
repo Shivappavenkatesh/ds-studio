@@ -8,6 +8,8 @@
  */
 
 import type { Discovery } from './discovery.ts';
+import { BRAND_STEPS, TYPE_ROLES, colorRoles, fieldRadius, statusSteps, type RoleValue } from './tokenRoles.ts';
+import { systemVariables } from './figmaRecipes.ts';
 import { specFor, type Spec } from './specs.ts';
 import {
   BORDER_WIDTHS,
@@ -19,6 +21,7 @@ import {
   MOTION_PRESETS,
   PALETTE_STEPS,
   RAMP_STEPS,
+  ramp,
   SPACE_ROLES,
   channelsOf,
   colorPlan,
@@ -113,6 +116,11 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
     });
   }
   put(['base', 'color', 'white'], 'color', colorValue('#FFFFFF'), 'White: page and surface background', 'default');
+  // Each brand's own short ramp, which its brand mode points at (Figma: Primitives / brand/<id>/<step>).
+  for (const t of ts) {
+    const steps = ramp(t.primary);
+    for (const step of BRAND_STEPS) put(['base', 'color', 'brand', t.brand.id, step], 'color', colorValue(steps[RAMP_STEPS.indexOf(step)] as string), `${t.brand.name} ramp, step ${step}${step === 600 ? ': the brand’s primary' : ''}`, t.origin.primary === 'found' ? 'found' : 'inferred');
+  }
   put(['base', 'font', 'family', 'base'], 'fontFamily', tp.heading, 'The brand typeface for headings and text', tp.headingOrigin);
   space.forEach((v, i) => put(['base', 'space', i + 1], 'dimension', px(v), `Space scale step ${i + 1} (4px base)`, 'default'));
   for (const x of motionPlan(m.edits)) put(['base', 'duration', x.token.split('.')[1] as string], 'duration', ms(x.ms), x.use, 'default');
@@ -124,42 +132,35 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
   for (const e of EASING) put(['base', 'easing', e.name], 'cubicBezier', e.curve, e.use, 'default');
   for (const p of MOTION_PRESETS) put(['base', 'transition', p.name], 'transition', { duration: ref('base', 'duration', p.duration), delay: ms(0), timingFunction: ref('base', 'easing', p.easing) }, `${p.use}. Moves: ${p.moves}. Reduced motion: ${p.reduced}`, 'default', undefined, { reducedMotion: p.reduced });
   for (const x of ICON_SIZES) put(['base', 'icon-size', x.name], 'dimension', px(x.px), x.use, 'default');
-  for (const r of IMAGE_RATIOS) put(['base', 'aspect-ratio', r.name], 'number', Math.round((r.w / r.h) * 10000) / 10000, `${ratioLabel(r)} (CSS aspect-ratio: ${ratioCss(r)}). ${r.use}`, 'default');
+  for (const r of IMAGE_RATIOS) put(['base', 'ratio', r.name], 'number', Math.round((r.w / r.h) * 10000) / 10000, `${ratioLabel(r)} (CSS aspect-ratio: ${ratioCss(r)}). ${r.use}`, 'default');
 
-  // ---- role: what a value is for. Colors point at the ramps; responsive values change per layout mode.
-  const roleColor = (path: string[], [ramp, step]: [string, number], purpose: string) => put(['role', ...path], 'color', ref('base', 'color', ramp, step), purpose, 'inferred');
-  roleColor(['action', 'primary'], ['primary', 600], 'Primary actions: filled buttons, links, selected states');
-  roleColor(['action', 'secondary'], ['secondary', 600], 'Secondary emphasis');
-  roleColor(['action', 'danger'], ['danger', 600], 'Destructive actions and reporting an adverse event');
-  roleColor(['text', 'default'], PALETTE_STEPS.text, 'Body text and headings');
-  roleColor(['text', 'muted'], PALETTE_STEPS.muted, 'Supporting text, captions, references');
-  roleColor(['text', 'inverse'], PALETTE_STEPS.inverse, 'Text on dark or brand surfaces');
-  put(['role', 'text', 'on-brand'], 'color', ref('base', 'color', 'white'), 'Labels on brand and status colors: the pair the Color foundation checks', 'default');
-  put(['role', 'surface', 'default'], 'color', ref('base', 'color', 'white'), 'Page and card background', 'default');
-  roleColor(['surface', 'subtle'], PALETTE_STEPS.subtle, 'Quiet sections and table stripes');
-  roleColor(['border', 'default'], PALETTE_STEPS.border, 'Dividers and card outlines');
-  roleColor(['border', 'control'], PALETTE_STEPS.control, 'Field and control outlines: 3:1 against the surface');
-  put(['role', 'border', 'safety'], 'color', ref('base', 'color', 'neutral', 900), 'Boxed warning and ISI rules: locked in every brand', 'inferred');
-  roleColor(['status', 'danger'], PALETTE_STEPS.danger, 'Errors');
-  roleColor(['status', 'warning'], PALETTE_STEPS.warning, 'Warnings and safety callouts');
-  roleColor(['status', 'success'], PALETTE_STEPS.success, 'Success messages');
-  // Brand modes: each brand theme overrides these, and only these.
-  put(['role', 'brand', 'primary'], 'color', colorValue(ct.primary), 'The brand color of the active theme', ts.every((t) => t.origin.primary === 'found') ? 'found' : 'inferred', perBrand((t) => colorValue(t.primary)));
-  put(['role', 'brand', 'font-heading'], 'fontFamily', ct.heading, 'Heading typeface of the active theme', ts.every((t) => t.origin.heading === 'found') ? 'found' : 'default', perBrand((t) => t.heading));
+  // ---- role: what a value is for. Responsive values change per layout mode.
+  // Colors: the same roles, values and CSS names as the Figma Color and System collections (tokenRoles.ts). Keys are
+  // flat (role.color["status-warning-bg"]) because Figma has both status/warning and status/warning/bg.
+  const primRef = (prim: string) => (prim.startsWith('base/') ? ref('base', 'color', prim.slice(5)) : ref('base', 'color', ...prim.split('/')));
+  const colorOf = (v: RoleValue) => ('prim' in v ? primRef(v.prim) : colorValue(v.hex));
+  const colorKey = (name: string) => name.replace(/\//g, '-');
+  for (const r of colorRoles(ts)) {
+    const vals = ts.map((t) => colorOf(r.values[t.brand.name] as RoleValue));
+    const differ = vals.some((v) => JSON.stringify(v) !== JSON.stringify(vals[0]));
+    put(['role', 'color', colorKey(r.name)], 'color', vals[0], r.use, 'inferred', differ ? perBrand((t) => colorOf(r.values[t.brand.name] as RoleValue)) : undefined);
+  }
+  for (const v of systemVariables(statusSteps(cp))) {
+    const val = v.valuesByMode.Value;
+    if (val && 'alias' in val) put(['role', 'color', colorKey(v.name)], 'color', primRef(val.alias.name), (v.description ?? v.name).replace(/\.$/, ''), 'inferred');
+  }
+  put(['role', 'color', 'overlay-scrim'], 'color', colorValue('#000000', 0.5), 'Covers the page behind dialogs and gates', 'default');
+  // Shape: the Figma Shape collection.
   put(['role', 'radius', 'control'], 'dimension', px(ct.radius), 'Corner radius of buttons and fields, set per brand', ts.every((t) => t.origin.radius === 'found') ? 'found' : 'default', perBrand((t) => px(t.radius)));
-  put(['role', 'radius', 'surface'], 'dimension', px(8), 'Corner radius of cards, dialogs and panels', 'default');
-  put(['role', 'radius', 'none'], 'dimension', px(0), 'Square corners: regulated components (ISI, boxed warning)', 'default');
-  // States and interaction: brand shades for hover and pressed, a tint and a dark surface, all derived from each brand color.
-  const shade = (name: string, f: (hex: string) => string, purpose: string) => put(['role', 'brand', name], 'color', colorValue(f(ct.primary)), purpose, 'inferred', perBrand((t) => colorValue(f(t.primary))));
-  shade('primary-hover', (h) => mix(h, 0.15, 0), 'Brand color on hover: 15% darker');
-  shade('primary-pressed', (h) => mix(h, 0.3, 0), 'Brand color when pressed: 30% darker');
-  shade('tint', (h) => mix(h, 0.9, 255), 'A light tint of the brand color: hover backgrounds of quiet controls');
-  shade('dark', (h) => mix(h, 0.55, 0), 'The brand’s dark color: dark hero and banner surfaces');
-  roleColor(['action', 'danger-hover'], ['danger', 700], 'Danger actions on hover');
-  roleColor(['action', 'danger-pressed'], ['danger', 800], 'Danger actions when pressed');
-  roleColor(['disabled', 'surface'], ['neutral', 100], 'Background of disabled controls');
-  roleColor(['disabled', 'text'], ['neutral', 500], 'Label of disabled controls: exempt from contrast minimums');
-  put(['role', 'focus', 'ring'], 'color', ref('role', 'brand', 'primary'), 'Focus ring: the brand color, 3:1 against the surface', 'inferred');
+  put(['role', 'radius', 'field'], 'dimension', px(fieldRadius(ct.radius)), 'Fields, checkboxes, options, accordion items: the control radius, at most 8', 'default', perBrand((t) => px(fieldRadius(t.radius))));
+  put(['role', 'radius', 'card'], 'dimension', px(8), 'Corner radius of cards, dialogs and panels', 'default');
+  put(['role', 'radius', 'safety'], 'dimension', px(0), 'Square corners: regulated components (ISI, boxed warning), locked in every brand', 'default');
+  // Typography the components use: the Figma Typography collection.
+  put(['role', 'font', 'body'], 'fontFamily', ts[0]?.heading ?? ct.heading, 'Labels and body text: the brand’s font', ts.every((t) => t.origin.heading === 'found') ? 'found' : 'default', perBrand((t) => t.heading));
+  for (const [name, value, , use] of TYPE_ROLES) {
+    const path = name.startsWith('font-weight/') ? ['font', 'weight', name.slice(12)] : name.split('/');
+    put(['role', ...path], name.startsWith('font-weight/') ? 'fontWeight' : 'dimension', name.startsWith('font-weight/') ? value : px(value), use, 'default');
+  }
   put(['role', 'focus', 'width'], 'dimension', ref('base', 'border-width', 'md'), 'Focus ring width', 'default');
   put(['role', 'focus', 'offset'], 'dimension', ref('base', 'border-width', 'md'), 'Gap between a control and its focus ring', 'default');
   put(['role', 'border-width', 'default'], 'dimension', ref('base', 'border-width', 'sm'), 'Dividers, card and field outlines', 'default');
@@ -167,19 +168,14 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
   put(['role', 'border-width', 'safety'], 'dimension', ref('base', 'border-width', 'lg'), 'The rule above the ISI and around boxed warnings', 'default');
   const CONTROL: Record<string, [number, number]> = { sm: [32, 40], md: [40, 48], lg: [48, 56] };
   for (const [k, [desk, mob]] of Object.entries(CONTROL)) put(['role', 'size', 'control', k], 'dimension', px(desk), `Height of ${k === 'sm' ? 'small' : k === 'md' ? 'medium' : 'large'} controls; taller on mobile for touch`, 'default', perLayout((l) => px(l.id === 'mobile' ? mob : desk)));
-  put(['role', 'font', 'weight', 'regular'], 'fontWeight', 400, 'Body text', 'default');
   put(['role', 'font', 'weight', 'strong'], 'fontWeight', 600, 'Headings, labels and buttons', 'default');
   put(['role', 'icon', 'sm'], 'dimension', ref('base', 'icon-size', 'sm'), 'Icons beside small text', 'default');
   put(['role', 'icon', 'md'], 'dimension', ref('base', 'icon-size', 'md'), 'Icons beside body text and in buttons', 'default');
   for (const e of ELEVATION) if (e.layers) put(['role', 'elevation', e.name.toLowerCase()], 'shadow', ref('base', 'shadow', e.level), e.use, 'default');
   put(['role', 'motion', 'micro'], 'transition', ref('base', 'transition', 'micro'), 'Hover and pressed changes', 'default');
   put(['role', 'motion', 'expand'], 'transition', ref('base', 'transition', 'expand'), 'Opening and closing in place: accordions, the ISI tray', 'default');
-  put(['role', 'media', 'hero'], 'number', ref('base', 'aspect-ratio', '4-3'), 'Shape of hero media', 'default');
-  // Feedback, overlays and small controls (the phase 4 components).
-  roleColor(['status', 'info'], ['primary', 600], 'Information messages');
-  for (const [k, ramp] of [['info', 'primary'], ['success', 'success'], ['warning', 'warning'], ['danger', 'danger']] as const) { roleColor(['status', `${k}-surface`], [ramp, 50], `Background of ${k} messages`); roleColor(['status', `${k}-strong`], [ramp, 800], `Bar and icon of ${k} messages: 3:1 on their background`); }
-  roleColor(['surface', 'inverse'], ['neutral', 900], 'Dark surface: the footer');
-  put(['role', 'overlay', 'scrim'], 'color', colorValue('#000000', 0.5), 'Covers the page behind dialogs and gates', 'default');
+  put(['role', 'media', 'hero'], 'number', ref('base', 'ratio', '4-3'), 'Shape of hero media', 'default');
+  // Small controls (the phase 4 components).
   put(['role', 'radius', 'small'], 'dimension', px(4), 'Small corners: checkboxes, alerts', 'default');
   put(['role', 'radius', 'full'], 'dimension', px(999), 'Fully round: radios, pills, search', 'default');
   put(['role', 'size', 'indicator'], 'dimension', px(20), 'Checkbox and radio box', 'default');
@@ -195,7 +191,7 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
     const at = (a: Audience) => (a === 'patient' && up ? up : t);
     const forAudience = (i: 0 | 1) => (up ? perAudience((a) => perLayout((l) => px(at(a).by[l.id][i]))) : {});
     put(['role', 'font', 'size', typeSlug(t.token)], 'dimension', px(desk[0]), `Font size of ${t.token} text${up ? `; for patients, the ${up.token} size` : ''}`, 'default', { ...perLayout((l) => px(t.by[l.id][0])), ...forAudience(0) });
-    put(['role', 'font', 'line-height', typeSlug(t.token)], 'dimension', px(desk[1]), `Line height of ${t.token} text${up ? `; for patients, the ${up.token} line height` : ''}`, 'default', { ...perLayout((l) => px(t.by[l.id][1])), ...forAudience(1) });
+    put(['role', 'line-height', typeSlug(t.token)], 'dimension', px(desk[1]), `Line height of ${t.token} text${up ? `; for patients, the ${up.token} line height` : ''}`, 'default', { ...perLayout((l) => px(t.by[l.id][1])), ...forAudience(1) });
   }
   put(['role', 'font', 'family', 'text'], 'fontFamily', ref('base', 'font', 'family', 'base'), 'Typeface for text: email falls back to Arial, which every client has', tp.headingOrigin, perLayout((l) => (l.id === 'email' ? ['Arial', 'Helvetica', 'sans-serif'] : ref('base', 'font', 'family', 'base'))));
   for (const r of SPACE_ROLES) {
@@ -221,7 +217,7 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
   for (const sp of systemSpecs(m, d) as Spec[]) for (const x of sp.tokens) put(['component', sp.id, ...x.name.split('.')], x.type, ref(...x.role.split('.')), `${sp.name}: ${x.purpose}`, 'inferred');
   for (const c of components(m, d)) {
     if (specFor(c)) continue;
-    const radius = c.kind === 'button' || c.kind === 'input' || c.kind === 'dropdown' ? 'control' : c.kind === 'isi' || c.kind === 'safety' ? 'none' : 'surface';
+    const radius = c.kind === 'button' || c.kind === 'input' || c.kind === 'dropdown' ? 'control' : c.kind === 'isi' || c.kind === 'safety' ? 'safety' : 'card';
     put(['component', c.kind, c.addedOn || c.splitFrom ? c.id : c.role, 'radius'], 'dimension', ref('role', 'radius', radius), `Corner radius of the ${c.name}`, 'inferred');
   }
 

@@ -155,7 +155,7 @@ export const t = (name: string, role: string, type: SpecToken['type'], purpose: 
 export const pair = (label: string, fg: string, bg: string, need: 4.5 | 3, when: string): SpecPair => ({ label, fg, bg, need, when });
 
 /** Focus ring tokens every interactive component shares. */
-export const focusTokens = (ring = 'role.focus.ring'): SpecToken[] => [
+export const focusTokens = (ring = 'role.color.border-focus'): SpecToken[] => [
   t('focus.ring', ring, 'color', 'Focus ring'),
   t('focus.width', 'role.focus.width', 'dimension', 'Focus ring width'),
   t('focus.offset', 'role.focus.offset', 'dimension', 'Gap between the component and its focus ring'),
@@ -163,7 +163,7 @@ export const focusTokens = (ring = 'role.focus.ring'): SpecToken[] => [
 /** A text style as two tokens: `<name>-size` and `<name>-line-height`. */
 export const textTokens = (name: string, role: string, purpose: string): SpecToken[] => [
   t(`${name}-size`, `role.font.size.${role}`, 'dimension', `${purpose}: size`),
-  t(`${name}-line-height`, `role.font.line-height.${role}`, 'dimension', `${purpose}: line height`),
+  t(`${name}-line-height`, `role.line-height.${role}`, 'dimension', `${purpose}: line height`),
 ];
 /** A state that applies, with the tokens that change. */
 export const on = (id: StateId, change: string, tokens: string[]): StateSpec => ({ id, applies: true, change, tokens });

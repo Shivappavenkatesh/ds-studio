@@ -17,6 +17,7 @@
 import type { ColorRef, FrameSpec, NodeSpec, RadiusRef, SetProperty, TreeSet, VarRef } from './figmaComponents.ts';
 import { COMPONENT_COLLECTION, TYPOGRAPHY_COLLECTION, buttonVariantName, contrast, iconName, type Cell, type RecipeVariable } from './figmaRecipes.ts';
 import { familyTypeVariables, familyWorkbook, type FamilyPage } from './figmaFamilies.ts';
+import { SOCIAL_COLORS } from './tokenRoles.ts';
 
 type Coll = 'Color' | 'System';
 type Target = [Coll, string];
@@ -130,13 +131,8 @@ const scopesOf = (name: string) => {
   if (/icon/.test(leaf)) return ['STROKE_COLOR', 'SHAPE_FILL'];
   return ['FRAME_FILL', 'SHAPE_FILL'];
 };
-/** Network colors the footer's social icons use: the same in every brand. */
-export const SOCIAL_COLORS: [string, string][] = [
-  ['social/facebook', '#1877F2'],
-  ['social/x', '#000000'],
-  ['social/youtube', '#FF0000'],
-  ['social/instagram', '#E4405F'],
-];
+// Network colors are a color role (tokenRoles.ts), shared with the code tokens.
+export { SOCIAL_COLORS };
 
 export function navigationFamilies(ctx: NavCtx): { variables: RecipeVariable[]; pages: FamilyPage[] } {
   const hexOf = (token: string) => {

@@ -16,6 +16,7 @@
  */
 
 import type { ColorRef, FrameSpec, NodeSpec, RadiusRef, SetProperty, TreeSet, VarRef } from './figmaComponents.ts';
+import { TYPE_ROLES } from './tokenRoles.ts';
 import { COMPONENT_COLLECTION, ICON_NAMES, TYPOGRAPHY_COLLECTION, contrast, iconName, type Cell, type RecipeVariable, type Workbook } from './figmaRecipes.ts';
 
 type Coll = 'Color' | 'System';
@@ -159,13 +160,7 @@ const scopesOf = (name: string) => {
 };
 
 const STRONG = 'font-weight/cta';
-const TYPE_VARS: [string, number, string][] = [
-  ['body/default/size', 16, 'FONT_SIZE'],
-  ['body/default/line-height', 24, 'LINE_HEIGHT'],
-  ['body/small/size', 14, 'FONT_SIZE'],
-  ['body/small/line-height', 22, 'LINE_HEIGHT'],
-  ['font-weight/regular', 400, 'FONT_WEIGHT'],
-];
+const TYPE_VARS: [string, number, string][] = TYPE_ROLES.filter(([n]) => n.startsWith('body/') || n === 'font-weight/regular').map(([n, v, scope]) => [n, v, scope]);
 
 /** The body typography variables the families add, for workbooks that document them without adding them again. */
 export const familyTypeVariables = (brandModes: string[]): RecipeVariable[] => TYPE_VARS.map(([name, n, scope]): RecipeVariable => ({ collection: TYPOGRAPHY_COLLECTION, name, type: 'FLOAT', valuesByMode: Object.fromEntries(brandModes.map((m) => [m, { number: n }])), scopes: [scope] }));

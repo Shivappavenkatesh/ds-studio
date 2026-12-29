@@ -190,7 +190,8 @@ test('pilot: candidates cover different page types; mapping gives coverage; deli
   assert.equal(M.inventoryCsv(d).split('\n').length, d.variants.length + 1);
   assert.match(M.rationalizationReport('Acme Health', m, d), /variants →/);
   const t = tokens(m, d) as Any;
-  assert.equal(t.role.brand.primary.$extensions['com.ds-studio'].modes.brand.zentavi.hex, '#6B2C91');
+  assert.equal(t.role.color['action-primary'].$extensions['com.ds-studio'].modes.brand.zentavi, '{base.color.brand.zentavi.600}', 'each brand points at its own ramp');
+  assert.equal(t.base.color.brand.zentavi['600'].$value.hex, '#6B2C91', '…whose 600 is the brand color');
   assert.ok(countTokens(t) > 100);
   assert.match(M.architectureReport('Acme Health', m, d), /Zentavi/);
   assert.match(M.pilotReport('Acme Health', m, d), /100%/);
@@ -502,14 +503,16 @@ test('tokens: DTCG 2025.10, three levels, modes never in names, and checks that 
   assert.deepEqual(Object.keys(t).filter((k) => !k.startsWith('$')), ['base', 'role', 'component']);
   for (const { path, token } of all) {
     assert.ok(token.$type && token.$description && token.$extensions['com.ds-studio'].cssName && token.$extensions['com.ds-studio'].origin, `${path.join('.')} records type, purpose, CSS name and origin`);
-    assert.ok(!path.some((k) => ['desktop', 'tablet', 'mobile', 'email', ...m.brands.map((b) => b.id)].includes(k)), `${path.join('.')}: no mode in the name`);
+    // Base brand ramps are named palettes (like 'blue'), the same as Figma's Primitives brand/<id>/<step>; the brand mode picks one at role level.
+    const palette = path[0] === 'base' && path[1] === 'color' && path[2] === 'brand';
+    assert.ok(!path.some((k, i) => ['desktop', 'tablet', 'mobile', 'email', ...m.brands.map((b) => b.id)].includes(k) && !(palette && i === 3)), `${path.join('.')}: no mode in the name`);
   }
   assert.deepEqual(t.base.color.primary['600'].$value, { colorSpace: 'srgb', components: [0.1216, 0.3725, 0.6588], hex: '#1F5FA8' });
   assert.equal(t.base.color.primary['600'].$extensions['com.ds-studio'].origin, 'found');
   assert.equal(t.base.color.primary['500'].$extensions['com.ds-studio'].origin, 'inferred');
   assert.equal(t.base.space['1'].$extensions['com.ds-studio'].origin, 'default');
   assert.equal(t.component.button.radius.$value, '{role.radius.control}', 'Button’s tokens come from its spec');
-  assert.equal(t.component.card.radius.$value, '{role.radius.surface}', 'Card’s tokens come from its spec too');
+  assert.equal(t.component.card.radius.$value, '{role.radius.card}', 'Card’s tokens come from its spec too');
   const checks = tokenChecks(t, m.brands.map((b) => b.id));
   assert.deepEqual(tokenErrors(checks), [], 'the generated tokens pass');
   const fail = (mutate: (x: Any) => void, id: string) => {
@@ -518,11 +521,11 @@ test('tokens: DTCG 2025.10, three levels, modes never in names, and checks that 
     const c = tokenChecks(x, m.brands.map((b) => b.id)).find((y) => y.id === id)!;
     assert.ok(c.errors.length > 0, `${id} catches it`);
   };
-  fail((x) => delete x.role.brand.primary.$extensions['com.ds-studio'].modes.brand.orvessa, 'modes');
-  fail((x) => (x.role.brand.primary.$extensions['com.ds-studio'].modes.brand.retired = x.role.brand.primary.$value), 'brands');
-  fail((x) => (x.role.text.muted.$extensions['com.ds-studio'].cssName = '--ds-text-default'), 'unique');
+  fail((x) => delete x.role.color['action-primary'].$extensions['com.ds-studio'].modes.brand.orvessa, 'modes');
+  fail((x) => (x.role.color['action-primary'].$extensions['com.ds-studio'].modes.brand.retired = x.role.color['action-primary'].$value), 'brands');
+  fail((x) => (x.role.color['text-muted'].$extensions['com.ds-studio'].cssName = '--ds-color-text-primary'), 'unique');
   fail((x) => (x.component.button.radius.$value = '{base.space.1}'), 'levels');
-  fail((x) => (x.role.text.muted.$value = '{base.color.nope.600}'), 'aliases');
+  fail((x) => (x.role.color['text-muted'].$value = '{base.color.nope.600}'), 'aliases');
   fail((x) => (x.base.space['a.b'] = x.base.space['1']), 'names');
   assert.ok(tokenErrors(tokenChecks(t, m.brands.filter((b) => b.id !== 'calibrin').map((b) => b.id))).some((e) => /removed brand calibrin/.test(e)), 'a removed brand’s values fail the build');
 });
@@ -663,7 +666,7 @@ test('proof components: one record for tokens, previews and docs; Stable only wh
   // Tokens: every spec value is a component token pointing at a role token; the build still passes.
   assert.deepEqual(tokenErrors(tokenChecks(t, m.brands.map((b) => b.id))), []);
   for (const s of M.systemSpecs(m, d)) for (const x of s.tokens) assert.match(JSON.stringify(D.chainOf(t, `component.${s.id}.${x.name}`, {})), /role\./, `${s.id}.${x.name}`);
-  assert.equal(t.component.button.primary.background.$value, '{role.brand.primary}');
+  assert.equal(t.component.button.primary.background.$value, '{role.color.action-primary}');
   // Previews draw the resolved values, per brand and per width.
   const btn = specById('button')!;
   const [b1, b2] = m.brands;

@@ -14,6 +14,7 @@
  */
 
 import type { ColorRef, FrameSpec, NodeSpec, TreeSet, VarRef } from './figmaComponents.ts';
+import { TYPE_ROLES, type StatusSteps } from './tokenRoles.ts';
 
 // ---------------------------------------------------------------- icons
 /** 24px line icons: absolute M/L/C/Z paths, drawn with a 2px round stroke. */
@@ -130,22 +131,26 @@ export interface RecipeVariable {
 }
 
 /**
- * Shared state and status colors, one mode: they alias the core ramps (Primitives). statusText names the step each
- * status text uses (default 700): the library picks the first one that reads at AA on the status tint.
+ * Shared state and status colors, one mode: they alias the core ramps (Primitives). statusSteps names the step each
+ * status text (default 700) and icon (default 600) uses: the library picks the first that passes on the status tint.
  */
-export function systemVariables(statusText: Partial<Record<'danger' | 'warning' | 'success', string>> = {}): RecipeVariable[] {
+export function systemVariables(statusSteps: StatusSteps = {}): RecipeVariable[] {
   const v = (name: string, prim: string, description?: string): RecipeVariable => ({ collection: SYSTEM_COLLECTION, name, type: 'COLOR', valuesByMode: { Value: { alias: { collection: 'Primitives', name: prim } } }, scopes: [], ...(description ? { description } : {}) });
   return [
     v('state/disabled/bg', 'neutral/100', 'Disabled controls: not focusable, no hover.'),
-    v('state/disabled/border', 'neutral/300'),
-    v('state/disabled/text', 'neutral/500'),
-    v('state/disabled/icon', 'neutral/500'),
-    v('state/disabled/bg-on-dark', 'neutral/700'),
-    v('state/disabled/border-on-dark', 'neutral/500'),
-    v('state/disabled/text-on-dark', 'neutral/400'),
-    v('state/disabled/icon-on-dark', 'neutral/400'),
+    v('state/disabled/border', 'neutral/300', 'Outline of disabled controls.'),
+    v('state/disabled/text', 'neutral/500', 'Label of disabled controls: exempt from contrast minimums.'),
+    v('state/disabled/icon', 'neutral/500', 'Icon of disabled controls.'),
+    v('state/disabled/bg-on-dark', 'neutral/700', 'Disabled controls on dark surfaces.'),
+    v('state/disabled/border-on-dark', 'neutral/500', 'Outline of disabled controls on dark surfaces.'),
+    v('state/disabled/text-on-dark', 'neutral/400', 'Label of disabled controls on dark surfaces.'),
+    v('state/disabled/icon-on-dark', 'neutral/400', 'Icon of disabled controls on dark surfaces.'),
     v('state/placeholder/text', 'neutral/600', 'Placeholder text in fields: an example, never the label. 4.5:1 on white, like body text.'),
-    ...(['danger', 'warning', 'success'] as const).flatMap((s) => [v(`status/${s}/bg`, `${s}/50`), v(`status/${s}/border`, `${s}/600`), v(`status/${s}/icon`, `${s}/600`), v(`status/${s}/text`, statusText[s] ?? `${s}/700`, 'Status text and headings: the first step from 700 that reads at AA (4.5:1) on the status background.')]),
+    // Info uses the primary ramp; the other tones have their own.
+    ...(['info', 'danger', 'warning', 'success'] as const).flatMap((s) => {
+      const ramp = s === 'info' ? 'primary' : s;
+      return [v(`status/${s}/bg`, `${ramp}/50`, `Background of ${s} messages.`), v(`status/${s}/border`, `${ramp}/600`, `Outline of ${s} messages and fields.`), v(`status/${s}/icon`, statusSteps[`${s}/icon`] ?? `${ramp}/600`, `Bar and icon of ${s} messages: the first step from 600 that reaches 3:1 on their background.`), v(`status/${s}/text`, statusSteps[`${s}/text`] ?? `${ramp}/700`, 'Status text and headings: the first step from 700 that reads at AA (4.5:1) on the status background.')];
+    }),
   ];
 }
 
@@ -160,7 +165,7 @@ export interface RecipeCtx {
   radii: Record<string, number>;
   types: ButtonType[];
   /** The primitive each status text aliases (see systemVariables). */
-  statusText?: Partial<Record<'danger' | 'warning' | 'success', string>>;
+  statusSteps?: StatusSteps;
   /** First-mode hex of a Color or System token, for the workbook and contrast checks. */
   hex: (collection: 'Color' | 'System', name: string) => string;
   pages: { button: string; icons: string };
@@ -211,7 +216,7 @@ export function buttonFamily(ctx: RecipeCtx): Recipe {
   const resolve = (t: Target) => ctx.hex(t[0], t[1]);
 
   // ---- system and component tokens
-  const variables: RecipeVariable[] = [...systemVariables(ctx.statusText)];
+  const variables: RecipeVariable[] = [...systemVariables(ctx.statusSteps)];
   for (const s of surfaces) {
     for (const type of ctx.types) {
       for (const [slot, target] of Object.entries(tables[s][type]) as [Slot, Target][]) {
@@ -237,11 +242,8 @@ export function buttonFamily(ctx: RecipeCtx): Recipe {
   const typo = (name: string, type: 'FLOAT' | 'STRING', values: (mode: string) => VarValue, scopes: string[], description?: string): RecipeVariable => ({ collection: TYPOGRAPHY_COLLECTION, name, type, valuesByMode: Object.fromEntries(ctx.brandModes.map((m) => [m, values(m)])), scopes, ...(description ? { description } : {}) });
   variables.push(
     typo('font/body', 'STRING', (m) => ({ string: ctx.fonts[m] ?? 'Inter' }), ['FONT_FAMILY'], 'Labels and body text: the brand’s font.'),
-    typo('font-weight/cta', 'FLOAT', () => ({ number: 700 }), ['FONT_WEIGHT'], 'Calls to action: buttons and links.'),
-    typo('button/default/size', 'FLOAT', () => ({ number: 16 }), ['FONT_SIZE']),
-    typo('button/default/line-height', 'FLOAT', () => ({ number: 24 }), ['LINE_HEIGHT']),
-    typo('button/large/size', 'FLOAT', () => ({ number: 18 }), ['FONT_SIZE']),
-    typo('button/large/line-height', 'FLOAT', () => ({ number: 24 }), ['LINE_HEIGHT']),
+    // Weight and label sizes come from the shared list (tokenRoles.ts), so code has the same values.
+    ...TYPE_ROLES.filter(([n]) => n === 'font-weight/cta' || n.startsWith('button/')).map(([n, v, scope]) => typo(n, 'FLOAT', () => ({ number: v }), [scope], n === 'font-weight/cta' ? 'Calls to action: buttons and links.' : undefined)),
   );
   const tv = (name: string): VarRef => ({ collection: TYPOGRAPHY_COLLECTION, name });
   const label = (size: 'Regular' | 'Large') => {

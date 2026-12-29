@@ -1229,8 +1229,8 @@ test('Foundations documentation: Content and Imagery, with ratio tokens, specime
   // Ratio tokens: CSS aspect-ratio strings in Scales, numbers in the code export.
   assert.deepEqual(flat.filter((o) => o.op === 'ensureVariable' && o.name.startsWith('ratio/')).map((o) => [o.name, o.valuesByMode.Value.string]), [['ratio/16-9', '16 / 9'], ['ratio/3-2', '3 / 2'], ['ratio/4-3', '4 / 3'], ['ratio/1-1', '1 / 1'], ['ratio/4-5', '4 / 5']]);
   const t = codeTokens(m, d) as Any;
-  assert.equal(t.base['aspect-ratio']['16-9'].$value, 1.7778);
-  assert.equal(t.base['aspect-ratio']['4-5'].$value, 0.8);
+  assert.equal(t.base.ratio['16-9'].$value, 1.7778);
+  assert.equal(t.base.ratio['4-5'].$value, 0.8);
   const docs = flat.filter((o) => o.op === 'ensureDocPage');
   assert.ok(!JSON.stringify(docs).includes('#FF00FF'), 'every documented color resolves');
 
