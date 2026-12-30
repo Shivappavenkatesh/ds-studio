@@ -15,6 +15,7 @@ import { acceptEdit, mergeIncoming, openEdits, rejectEdit, type Incoming } from 
 import { syncState } from './figmaSync.ts';
 import { figmaLibrary } from './figma.ts';
 import { changelog, release } from './releases.ts';
+import { applyGuest, guestLabel, linkState, type GuestState } from './guest.ts';
 import {
   MVP_ROUTES,
   ROUTE_STEP,
@@ -68,7 +69,7 @@ import { acceptOpenGaps, addUpload, decideGap, hasManual, manualOf, removeUpload
 import { SPECS as LIBRARY } from './specs.ts';
 import { recordEvidence } from './evidence.ts';
 import { KINDS, type Kind } from './discovery.ts';
-import { UP_ROUTES, canCreateHere, connectRemote, denied, fetchRemote, onSaveRefused, isMvp, isUplift, load, newProject, reset, save, type AppState, type MP, type Project, type UpRoute } from './state.ts';
+import { UP_ROUTES, canCreateHere, connectRemote, denied, fetchRemote, flushRemote, onSaveRefused, isMvp, isUplift, load, newProject, reset, save, type AppState, type MP, type Project, type UpRoute } from './state.ts';
 
 type Route = 'projects' | 'new' | 'profile' | 'people' | MvpRoute | UpRoute;
 let state: AppState = load();
@@ -585,6 +586,61 @@ function pollFigma(id: string): void {
   );
 }
 
+// ---------------------------------------------------------------- guest review: decisions made through review links
+const guestTimers = new Map<string, number>();
+const hasLiveLink = (p: MP) => (p.mvp.guest?.links ?? []).some((l) => linkState(l) === 'live');
+/** Takes the server's guest record and applies its decisions, saying who decided what. True when anything changed. */
+function takeGuest(p: MP, g: GuestState | null): boolean {
+  if (JSON.stringify(g ?? null) === JSON.stringify(p.mvp.guest ?? null)) return false;
+  if (g) p.mvp.guest = g;
+  else delete p.mvp.guest;
+  for (const id of applyGuest(p.mvp)) {
+    const d = g?.decisions.find((x) => x.id === id);
+    const it = d && items(p.mvp).find((i) => i.id === d.item);
+    if (!d || !it) continue;
+    log(p.mvp, `${d.by} ${d.ok ? 'approved' : 'requested changes to'} ${guestLabel(it)} (guest link)`);
+    toast(`${p.client}: ${d.by} ${d.ok ? 'approved' : 'asked for changes to'} ${guestLabel(it)}`);
+  }
+  p.updated = 'just now';
+  return true;
+}
+function pollGuest(id: string): void {
+  clearTimeout(guestTimers.get(id));
+  const p = state.projects.find((x): x is MP => x.id === id && isMvp(x));
+  if (!p || !hasLiveLink(p)) return;
+  guestTimers.set(
+    id,
+    window.setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/guest/state?project=${encodeURIComponent(id)}`);
+        if (res.ok && takeGuest(p, ((await res.json()) as { guest: GuestState | null }).guest)) (parse().p?.id === p.id ? render() : save(state));
+      } catch {
+        /* server not reachable right now: try again */
+      }
+      pollGuest(id);
+    }, 15000),
+  );
+}
+async function guestCall(p: MP, path: string, body: unknown): Promise<{ url?: string; guest?: GuestState; error?: string } | null> {
+  // The server makes the link from the saved project: save first, so items just sent for review are included.
+  if (!(await flushRemote(state))) {
+    toast('Review links need DS Studio running on its server (npm run web:serve)');
+    return null;
+  }
+  try {
+    const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const d = (await res.json()) as { url?: string; guest?: GuestState; error?: string };
+    if (!res.ok) {
+      toast(d.error ?? 'That didn’t work');
+      return null;
+    }
+    return d;
+  } catch {
+    toast('DS Studio’s server isn’t reachable right now');
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------- new project form
 /** Reads the setup form back into the draft so a re-render keeps what was typed. */
 function readDraft(): void {
@@ -659,7 +715,7 @@ function me(): Person {
 const levelLabel = (p: Project) => LEVELS.find((l) => l.id === levelFor(me(), p.id))?.label ?? '';
 const viewOnly = (p: Project) => `You have ${levelLabel(p)} access to ${p.client}: you can’t change it.`;
 /** Actions that only look, copy or move around: open to anyone who can see the project. */
-const READ_ONLY = new Set(['agent-open', 'home', 'open', 'soon', 'profile', 'sign-out-others', 'pw-show', 'activity', 'activity-close', 'open-uplift', 'resume', 'scope-open', 'scope-close', 'discover-tab', 'copy', 'copy-capture', 'download', 'download-all', 'open-comp', 'doc-tab', 'cr-split-open', 'cr-split-cancel', 'people-open', 'people-hide', 'people-copy', 'people-add', 'people-reset', 'people-remove']);
+const READ_ONLY = new Set(['agent-open', 'home', 'open', 'soon', 'profile', 'sign-out-others', 'pw-show', 'activity', 'activity-close', 'open-uplift', 'resume', 'scope-open', 'scope-close', 'discover-tab', 'copy', 'copy-capture', 'download', 'download-all', 'open-comp', 'doc-tab', 'cr-split-open', 'cr-split-cancel', 'people-open', 'people-hide', 'people-copy', 'guest-copy', 'people-add', 'people-reset', 'people-remove']);
 const itemApproval = (id: string): Approval => (id.startsWith('c-') ? 'gate3' : 'gate1');
 /** The approvals an action records. */
 function approvalsOf(action: string, arg: string): Approval[] {
@@ -1488,6 +1544,32 @@ root.addEventListener('click', (e) => {
       touched();
       return render();
     }
+    case 'guest-link': {
+      const r = m.reviewers.find((x) => x.id === arg);
+      void guestCall(p, '/api/guest/links', { project: p.id, reviewer: arg }).then((d) => {
+        if (!d?.url) return;
+        takeGuest(p, d.guest ?? null);
+        S.guestShow.v = { project: p.id, reviewer: arg, url: d.url };
+        log(m, `Sent ${r?.name ?? 'a reviewer'} a review link`);
+        toast(`Link for ${r?.name ?? 'the reviewer'} ready: copy it now`);
+        pollGuest(p.id);
+        render();
+      });
+      return;
+    }
+    case 'guest-revoke':
+      void guestCall(p, '/api/guest/revoke', { project: p.id, link: arg }).then((d) => {
+        if (!d) return;
+        takeGuest(p, d.guest ?? null);
+        if (S.guestShow.v?.project === p.id) S.guestShow.v = null;
+        log(m, 'Ended a review link');
+        toast('Link ended: it no longer opens the review');
+        render();
+      });
+      return;
+    case 'guest-copy':
+      if (S.guestShow.v) void copy(S.guestShow.v.url, 'Link');
+      return;
     case 'approve-all':
       if (!m.sample) return toast('Record each reviewer’s decision: bulk approval is only for sample data');
       for (const it of items(m)) if (statusOf(m, it.id) === 'review') decide(m, it.id, true, it.reviewer?.name ?? 'Reviewer');
@@ -1748,8 +1830,10 @@ void connectRemote(state).then((remote) => {
     if (canCreateHere() && !state.projects.some((q) => q.mode === 'uplift')) state.projects.push(...load().projects.filter((q) => q.mode === 'uplift' && !denied.has(q.id)));
   }
   if (denied.size) state.projects = state.projects.filter((q) => !denied.has(q.id));
+  for (const q of state.projects) if (isMvp(q)) pollGuest(q.id); // links made from another browser
   render();
 });
 if (served) void loadMe();
 for (const q of state.projects) if (isMvp(q) && q.mvp.figma) pollFigma(q.id);
+for (const q of state.projects) if (isMvp(q)) pollGuest(q.id);
 for (const q of state.projects) if (isMvp(q) && q.mvp.capture?.state === 'running') pollCapture(q.id);

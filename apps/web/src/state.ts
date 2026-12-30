@@ -148,6 +148,20 @@ function pushRemote(s: AppState): void {
       });
   }, 600);
 }
+/** Saves to the server now, and waits: for a server action that reads the saved project (a guest review link). */
+export async function flushRemote(s: AppState): Promise<boolean> {
+  if (remote !== 'on') return false;
+  clearTimeout(remoteTimer);
+  try {
+    const projects = s.projects.filter((p) => !denied.has(p.id));
+    const r = await fetch('/api/projects', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: { ...s, projects } }) });
+    const d = r.ok ? ((await r.json()) as { refused?: Refused }) : null;
+    if (d?.refused?.length) refusedHandler(d.refused);
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
 /** The server's copy of some projects, to put back after a refused save. */
 export async function fetchRemote(): Promise<AppState | null> {
   try {

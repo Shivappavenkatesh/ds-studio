@@ -14,6 +14,8 @@ import { openEdits, pendingReverts } from './figmaEdits.ts';
 import { syncState } from './figmaSync.ts';
 import { parityCheck, projectTokenChecks } from './parity.ts';
 import { currentVersion, deprecatedNames, draftRelease, unreleased } from './releases.ts';
+import { linkState, sendable, type GuestLink } from './guest.ts';
+import { when } from './guestPage.ts';
 import type { FigmaEdit, Origin } from './mvp.ts';
 import { tokens, countTokens, tokenChecks, tokenErrors } from './tokensExport.ts';
 import { preview } from './preview.ts';
@@ -1085,7 +1087,7 @@ export function approve(p: MP, ui: MvpUI): View {
     const s = statusOf(m, i.id);
     const cm = m.comments.filter((x) => x.item === i.id);
     const acts = s === 'review' ? `<span class="btns" style="flex-wrap:nowrap"><input type="text" id="cm-${esc(i.id)}" placeholder="Comment" aria-label="Comment on ${esc(i.name)}" style="height:30px;width:120px;border:1px solid var(--line2);border-radius:6px;padding:0 8px;background:var(--surface)">${btn('sec', 'Approve', { 'data-action': 'decide', 'data-arg': `${i.id}|ok` })}${btn('ghost', 'Changes', { 'data-action': 'decide', 'data-arg': `${i.id}|no`, title: 'Request changes (add a comment)' })}</span>` : s === 'rejected' ? btn('sec', 'Revise and resend', { 'data-action': 'revise', 'data-arg': i.id }) : s === 'draft' ? btn('sec', 'Send', { 'data-action': 'send', 'data-arg': i.id }) : '';
-    return `<tr><td><button type="button" class="btn ghost" style="padding:0;height:auto;color:var(--ink);font-weight:500" ${link(i)}>${esc(i.name)}</button><br><span class="faint" style="font-size:12px">${esc(i.area === 'components' ? (i.layer === 'pharma' ? 'Pharma component' : 'Core component') : i.area === 'brands' ? 'Brand theme' : 'Foundation')}</span>${cm.map((x) => `<br><span class="faint" style="font-size:12px">${esc(x.who)}: ${esc(x.text)}</span>`).join('')}</td><td title="${esc(i.reviewer?.role ?? '')}">${esc(i.reviewer?.name ?? '—')}</td><td>${statusBadge(s)}</td><td style="text-align:right">${acts}</td></tr>`;
+    return `<tr><td><button type="button" class="btn ghost" style="padding:0;height:auto;color:var(--ink);font-weight:500" ${link(i)}>${esc(i.name)}</button><br><span class="faint" style="font-size:12px">${esc(i.area === 'components' ? (i.layer === 'pharma' ? 'Pharma component' : 'Core component') : i.area === 'brands' ? 'Brand theme' : 'Foundation')}</span>${cm.map((x) => `<br><span class="faint" style="font-size:12px">${esc(x.who)}: ${esc(x.text)}</span>`).join('')}${m.approvals?.[i.id]?.via === 'guest' && s === 'approved' ? `<br><span class="faint" style="font-size:12px">${icon('check', 12)} Approved by ${esc(m.approvals[i.id]!.by)} through their review link, ${esc(when(m.approvals[i.id]!.at))}</span>` : ''}</td><td title="${esc(i.reviewer?.role ?? '')}">${esc(i.reviewer?.name ?? '—')}</td><td>${statusBadge(s)}</td><td style="text-align:right">${acts}</td></tr>`;
   };
   const chips = (['all', 'foundations', 'components', 'brands'] as const).map((f) => `<button type="button" class="chip" data-seg="approveFilter" data-v="${f}" aria-pressed="${ui.approveFilter === f}">${{ all: 'All', foundations: 'Foundations', components: 'Components', brands: 'Brands' }[f]} · ${f === 'all' ? c.total : counts(m, f).total}</button>`).join('');
   const banner = allApproved(m) ? stageBanner('approved', 'Everything approved: M3 Defined', 'The system is approved. Prove it on a live page next.', btn('pri', 'Start the pilot', { 'data-route': 'pilot' }, 'arrow-right')) : c.rejected ? stageBanner('blocked', `${n(c.rejected, 'item')} came back with changes`, 'Revise them and send them back.') : c.draft ? stageBanner('ready', `${n(c.draft, 'item')} not sent yet`, 'Send everything in one review.', btn('pri', 'Send all for review', { 'data-action': 'send', 'data-arg': all.filter((i) => statusOf(m, i.id) === 'draft').map((i) => i.id).join(',') })) : stageBanner('working', `${n(c.review, 'item')} with stakeholders`, 'Record each reviewer’s decision as it comes in.', '', (c.approved / Math.max(1, c.total)) * 100);
@@ -1094,15 +1096,45 @@ export function approve(p: MP, ui: MvpUI): View {
     <div class="g4">${stat('Draft', String(c.draft))}${stat('Under review', String(c.review))}${stat('Approved', String(c.approved), 'ok')}${stat('Changes requested', String(c.rejected), c.rejected ? 'bad' : '')}</div>
     <div class="chips" role="group" aria-label="Filter items">${chips}</div>
     <div class="card pad0"><div class="scroll"><table><thead><tr><th>Item</th><th>Reviewer</th><th>Status</th><th></th></tr></thead><tbody>${shown.map(row).join('')}</tbody></table></div></div>`,
-    panel: `${title('Reviewers')}${m.reviewers.map((r) => {
+    panel: `${title('Reviewers')}<p class="faint" style="margin:0;font-size:12px">Send each reviewer a secure link: they review their components and Brand DNA on desktop or phone, with no account. Foundations are approved here.</p>${m.reviewers.map((r) => {
       const mine = all.filter((i) => i.reviewer?.id === r.id);
       const done = mine.filter((i) => statusOf(m, i.id) === 'approved').length;
-      return `<div style="display:grid;gap:4px"><span class="hrow"><span><b style="font-weight:500">${esc(r.name)}</b><br><span class="faint" style="font-size:12px">${esc(r.role)}</span></span><span class="faint">${done}/${mine.length}</span></span>${bar(mine.length ? (done / mine.length) * 100 : 0, 'var(--ok)')}</div>`;
+      return `<div style="display:grid;gap:6px"><span class="hrow"><span><b style="font-weight:500">${esc(r.name)}</b><br><span class="faint" style="font-size:12px">${esc(r.role)}</span></span><span class="faint">${done}/${mine.length}</span></span>${bar(mine.length ? (done / mine.length) * 100 : 0, 'var(--ok)')}${guestBlock(p, r.id)}</div>`;
     }).join('')}
       <div class="grow"></div>
       ${c.review && m.sample ? btn('sec', 'Approve all pending (sample data only)', { 'data-action': 'approve-all' }) : ''}
       <div class="btns">${btn('pri', 'Start the pilot', { 'data-route': 'pilot', disabled: !allApproved(m) }, 'arrow-right')}</div>`,
   };
+}
+
+/** A link made just now: shown once, in this browser only (the server keeps only its fingerprint). */
+export const guestShow: { v: { project: string; reviewer: string; url: string } | null } = { v: null };
+function linkLine(l: GuestLink): string {
+  const st = linkState(l);
+  const seen = l.opened ? `opened ${l.opened}×, last ${when(l.lastSeen ?? '')}` : 'not opened yet';
+  const what = st === 'live' ? `works until ${when(l.expires)} · ${seen}` : st === 'delegated' ? `passed to ${l.delegated?.to} ${when(l.delegated?.at ?? '')}` : st === 'revoked' ? 'ended' : 'expired';
+  return `<span class="faint" style="font-size:12px">${l.from ? `${esc(l.name)}’s link (passed on) · ` : `Link sent ${esc(when(l.at))} by ${esc(l.by)} · `}${esc(what)}</span>`;
+}
+/** Under each reviewer: their review link, and sending, copying or ending it. */
+function guestBlock(p: MP, reviewer: string): string {
+  const m = p.mvp;
+  const links = (m.guest?.links ?? []).filter((l) => l.reviewer === reviewer);
+  // Their latest link, and any colleague's link it was passed on to.
+  const shownLinks = links.filter((l) => linkState(l) === 'live' || l === links.filter((x) => !x.from).at(-1));
+  const open = sendable(m, reviewer).length;
+  const live = links.filter((l) => linkState(l) === 'live');
+  const just = guestShow.v && guestShow.v.project === p.id && guestShow.v.reviewer === reviewer ? guestShow.v.url : '';
+  const r = m.reviewers.find((x) => x.id === reviewer);
+  const mail = just && r ? `mailto:?subject=${encodeURIComponent(`Design system review for ${p.client}`)}&body=${encodeURIComponent(`Hi ${r.name},
+
+Please review your items in the ${p.client} design system. Open this link on your computer or phone: no account needed.
+
+${just}
+
+The link is for you only and works for 14 days.`)}` : '';
+  const shown = just ? `<div style="display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:8px"><span class="faint" style="font-size:12px">Copy it now: DS Studio keeps only a fingerprint, so it can’t show the link again.</span><input type="text" readonly value="${esc(just)}" aria-label="Review link for ${esc(r?.name ?? '')}" style="height:30px;border:1px solid var(--line2);border-radius:6px;padding:0 8px;background:var(--surface);font-size:12px"><span class="btns">${btn('sec', 'Copy link', { 'data-action': 'guest-copy' }, 'copy')}<a class="btn ghost" href="${esc(mail)}">${icon('mail', 16)}Email it</a></span></div>` : '';
+  const acts = [served() && open ? btn('sec', live.length ? `Send a new link (${open})` : `Send review link (${open})`, { 'data-action': 'guest-link', 'data-arg': reviewer, title: live.length ? 'Their current link stops working' : '' }, 'share') : '', ...live.map((l) => btn('ghost', live.length > 1 ? `End ${l.name}’s link` : 'End link', { 'data-action': 'guest-revoke', 'data-arg': l.id }))].filter(Boolean).join('');
+  return `${shownLinks.map(linkLine).join('')}${shown}${acts ? `<span class="btns">${acts}</span>` : ''}`;
 }
 
 // ---------------------------------------------------------------- pilot (4.1 choose · 4.2 before/after · 4.3 adoption)

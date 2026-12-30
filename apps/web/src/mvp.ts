@@ -227,6 +227,10 @@ export interface Permission {
 export interface Signed {
   by: string;
   at: string;
+  /** Approved by a client reviewer through their secure link (guest.ts), and the preview version they saw. */
+  via?: 'guest';
+  link?: string;
+  fp?: string;
 }
 /** What people write and sign on a proof component. The app fills in every fact; people write the judgment. */
 export interface SpecDocs {
@@ -365,6 +369,10 @@ export interface MvpState {
   gapDecisions?: Record<string, GapDecision>;
   /** Who approved each review item, and when. */
   approvals?: Record<string, Signed>;
+  /** When each item was last sent for review: a guest decision counts only for the round it was made in. */
+  sent?: Record<string, string>;
+  /** Client reviewers' secure links and their decisions. Owned by the server: see guest.ts. */
+  guest?: import('./guest.ts').GuestState;
   /** Agent runs, people's approvals of their output, and the agents' audit log. See agents.ts. */
   agents?: import('./agents.ts').AgentsState;
   proofReviews?: ProofReviews;
@@ -1137,6 +1145,7 @@ export function sendForReview(m: MvpState, ids: string[]): number {
   for (const id of ids) {
     if (statusOf(m, id) === 'draft') {
       m.status[id] = 'review';
+      (m.sent ??= {})[id] = new Date().toISOString();
       n++;
     }
   }

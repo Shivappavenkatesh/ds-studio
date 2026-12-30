@@ -25,18 +25,30 @@
 // Roles (src/roles.ts): with accounts, /api/projects returns only the projects a person may see, and a save keeps
 // the stored version of any project they may not change, or whose approvals their role may not make.
 //
+// Guest review (src/guest.ts): a client reviewer approves their assigned items through a secure link, with no account.
+//   GET/POST /review/<token>        the review page and its decisions (plain forms, no script); unknown tokens are
+//                                   throttled like passwords. Only the token's SHA-256 is stored.
+//   POST /api/guest/links           signed in: { project, reviewer } → { url, guest }: the link is shown once
+//   POST /api/guest/revoke          signed in: { project, link } → { guest }
+//   GET  /api/guest/state?project=  signed in: { guest }: links and decisions, for the Approve screen
+// Every save puts the server's guest record back over the browser's, so a stale tab can't undo a decision.
+//
 // /account (the old address) goes to the Profile page. With no accounts, any request that did not come
 // straight from this machine is refused.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MIN_PASSWORD, findUser, logPeople, passwordProblem, randomPassword, readPeopleLog, readUsers, removeUser, setPassword, updateUser, validName, verify } from './accounts.mjs';
-import { DEFAULT_ROLE, ROLES, LEVELS, canSee, isRole, mergeSave, peopleProblem, roleOf } from './src/roles.ts';
+import { DEFAULT_ROLE, ROLES, LEVELS, canEdit, canSee, isRole, mergeSave, peopleProblem, roleOf } from './src/roles.ts';
+import { decisionProblem, delegate, findLink, guestLabel, linkItems, linkState, makeLink, overlayGuest, recordDecision, revokeLink } from './src/guest.ts';
+import { guestPage, notice, previewOf } from './src/guestPage.ts';
+import { approvalBlock } from './src/componentDocs.ts';
+import { log as logMvp } from './src/mvp.ts';
 
 const port = Number(process.env.PORT) || 5173;
 const page = new URL('dist/index.html', import.meta.url);
@@ -332,6 +344,129 @@ const json = (res, status, data) => {
   res.end(JSON.stringify(data));
 };
 
+// ---------------------------------------------------------------- guest review (src/guest.ts)
+const sha = (t) => createHash('sha256').update(t).digest('hex');
+const newToken = () => randomBytes(32).toString('base64url');
+/** The project and link a token opens, read fresh from the store. */
+const byToken = (token) => {
+  const data = readProjects();
+  const hash = sha(token);
+  for (const p of data.state?.projects ?? []) {
+    const l = p?.mvp ? findLink(p.mvp, hash) : null;
+    if (l) return { data, p, m: p.mvp, l };
+  }
+  return null;
+};
+/** The address a link is opened at: the page that asked for it (the shared https address, or localhost). */
+const originOf = (req) => {
+  const o = req.headers.origin;
+  if (o && o !== 'null') return o;
+  return `${remote(req) ? 'https' : 'http'}://${req.headers['x-forwarded-host'] ?? req.headers.host}`;
+};
+// The token is in the address: never send it on as a referrer, never index the page, run no script.
+const GUEST_HEADERS = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex, nofollow', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data: https:; font-src data: https:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" };
+const guestHtml = (res, status, page, extra = {}) => {
+  res.writeHead(status, { ...GUEST_HEADERS, ...extra });
+  res.end(page);
+};
+const GUEST_DONE = { ok: { tone: 'ok', text: 'Approved. It’s recorded with your name, the time and the version you saw.' }, no: { tone: 'note', text: 'Sent to the designer. The item comes back here, marked “Changed”, once it’s revised.' } };
+async function guestRoute(req, res, url) {
+  const ip = clientIp(req);
+  if (!accountsOn() && remote(req)) return guestHtml(res, 403, notice('Not shared', 'This DS Studio is not shared yet.'));
+  if (blocked(`guest:${ip}`)) return guestHtml(res, 429, notice('Too many attempts', 'Try again in 15 minutes.'));
+  const token = /^\/review\/([A-Za-z0-9_-]{40,64})$/.exec(url.pathname)?.[1];
+  // Read the form before the store: nothing may wait between reading the store and writing it back, or a save
+  // that lands in between would be lost.
+  const form = req.method === 'POST' && token ? new URLSearchParams(await body(req, 16 * 1024)) : null;
+  const found = token ? byToken(token) : null;
+  if (!found) {
+    fail(`guest:${ip}`);
+    return guestHtml(res, 404, notice('Link not found', 'This review link isn’t valid. Check you copied all of it, or ask whoever sent it for a new one.'));
+  }
+  const { data, p, m, l } = found;
+  const action = `/review/${token}`;
+  const show = (status, o = {}) => guestHtml(res, status, guestPage(p.client, m, l, action, o));
+  if (req.method === 'GET') {
+    if (linkState(l) === 'live') {
+      l.opened = (l.opened ?? 0) + 1;
+      l.lastSeen = new Date().toISOString();
+      writeProjects(data.state);
+    }
+    const r = url.searchParams.get('r');
+    return show(200, r && GUEST_DONE[r] ? { msg: GUEST_DONE[r] } : {});
+  }
+  if (req.method !== 'POST') return guestHtml(res, 405, notice('Not allowed', 'Use the review page.'));
+  if (!sameOrigin(req)) return show(403, { msg: { tone: 'err', text: 'Send your decision from this page.' } });
+  const f = form ?? new URLSearchParams();
+  const at = new Date().toISOString();
+  if (f.get('op') === 'delegate') {
+    const t2 = newToken();
+    const next = delegate(m, l, f.get('name') ?? '', sha(t2), { id: randomUUID(), at });
+    if (typeof next === 'string') return show(400, { msg: { tone: 'err', text: next } });
+    logMvp(m, `${l.name} passed their review to ${next.name} (guest link)`);
+    writeProjects(data.state);
+    return show(200, { msg: { tone: 'ok', text: `Your review is passed to ${next.name}.` }, passed: { name: next.name, url: `${originOf(req)}/review/${t2}` } });
+  }
+  const item = f.get('item') ?? '';
+  const ok = f.get('decision') === 'ok';
+  const note = f.get('note') ?? '';
+  const why = decisionProblem(m, l, item, ok, note);
+  if (why) return show(400, { msg: { tone: 'err', text: why } });
+  const d = m.discovery;
+  const pv = d ? previewOf(m, d, l, item) : null;
+  if (!pv) return show(400, { msg: { tone: 'err', text: 'That item can’t be shown right now. Try again later.' } });
+  // The record says which version was approved: if it changed while the page was open, look again first.
+  if (f.get('fp') !== pv.fp) return show(409, { msg: { tone: 'err', text: 'This item changed while you had the page open. Look at the new version, then decide.' } });
+  const block = ok ? approvalBlock(m, d, item, l.name) : null;
+  if (block) return show(400, { msg: { tone: 'err', text: `It can’t be approved yet: ${block}. Ask ${l.by}.` } });
+  const ua = String(req.headers['user-agent'] ?? '');
+  recordDecision(m, { id: randomUUID(), link: l.id, item, ok, note, by: l.name, at, fp: pv.fp, device: /Mobi|Android|iPhone|iPad/i.test(ua) ? 'phone' : 'desktop' });
+  const label = guestLabel(linkItems(m, l).find((x) => x.item.id === item)?.item ?? { id: item, area: 'components', name: item });
+  logMvp(m, `${l.name} ${ok ? 'approved' : 'requested changes to'} ${label} (guest link)`);
+  writeProjects(data.state);
+  res.writeHead(303, { location: `${action}?r=${ok ? 'ok' : 'no'}#i-${encodeURIComponent(item)}`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
+  res.end();
+}
+/** The designer's side: make, revoke and read links. Signed in (the gate has checked), from DS Studio itself. */
+async function guestApi(req, res, url) {
+  if (!sameOrigin(req) || (!accountsOn() && !LOOPBACK.includes(hostOf(req)))) return plain(res, 403, { error: 'Only DS Studio itself can manage review links' });
+  const me = accountsOn() ? personOf(whoIs(req)) : null;
+  let data = readProjects();
+  const find = (id) => (data.state?.projects ?? []).find((x) => x?.id === id && x.mvp);
+  if (url.pathname === '/api/guest/state' && req.method === 'GET') {
+    const p = find(url.searchParams.get('project'));
+    if (!p || (me && !canSee(me, p.id))) return plain(res, 404, { error: 'No such project' });
+    return plain(res, 200, { guest: p.mvp.guest ?? null });
+  }
+  if (req.method !== 'POST') return plain(res, 405, { error: 'Use POST' });
+  let r;
+  try {
+    r = JSON.parse(await body(req, 4096));
+  } catch {
+    return plain(res, 400, { error: 'Send JSON.' });
+  }
+  data = readProjects(); // fresh, so nothing waits between reading the store and writing it back
+  const p = find(String(r?.project ?? ''));
+  if (!p || (me && !canSee(me, p.id))) return plain(res, 404, { error: 'No such project' });
+  if (me && !canEdit(me, p.id)) return plain(res, 403, { error: 'You need edit access to send or end review links.' });
+  const by = me?.name ?? 'Designer';
+  if (url.pathname === '/api/guest/links') {
+    const token = newToken();
+    const link = makeLink(p.mvp, String(r.reviewer ?? ''), sha(token), by, { id: randomUUID() });
+    if (!link) return plain(res, 400, { error: 'Nothing of theirs is waiting for review: send their items for review first.' });
+    logMvp(p.mvp, `${by} sent ${link.name} a review link for ${link.items.length} item${link.items.length === 1 ? '' : 's'}`);
+    writeProjects(data.state);
+    return plain(res, 200, { url: `${originOf(req)}/review/${token}`, link: link.id, guest: p.mvp.guest });
+  }
+  if (url.pathname === '/api/guest/revoke') {
+    if (!revokeLink(p.mvp, String(r.link ?? ''), by)) return plain(res, 400, { error: 'That link has already ended.' });
+    logMvp(p.mvp, `${by} ended a review link`);
+    writeProjects(data.state);
+    return plain(res, 200, { guest: p.mvp.guest });
+  }
+  return plain(res, 404, { error: 'Not found' });
+}
+
 // ---------------------------------------------------------------- capture jobs
 //   POST /api/capture/start         { sites:[{url,type,brand}], emails:[{src,brand}], max, sitemap, robots, hcpGate } → { job }
 //   GET  /api/capture/status?job=   { state, pages, last, perSite, error, log }
@@ -466,6 +601,8 @@ const handler = async (req, res) => {
   const now = Date.now();
   for (const [k, s] of sessions) if (now - s.at > TTL) sessions.delete(k);
   try {
+    // A guest reviewer has no account: the link is the key.
+    if (url.pathname.startsWith('/review/')) return await guestRoute(req, res, url);
     if (await gate(req, res, url)) return;
     if (req.method === 'OPTIONS') {
       res.writeHead(204, cors);
@@ -532,14 +669,16 @@ const handler = async (req, res) => {
       if (req.method === 'PUT') {
         const data = JSON.parse(await body(req, 200 * 1024 * 1024));
         if (!data?.state || !Array.isArray(data.state.projects)) return plain(res, 400, { error: 'Not a DS Studio workspace' });
-        if (!me) return plain(res, 200, { savedAt: writeProjects(data.state) });
         const stored = readProjects().state;
+        overlayGuest(stored?.projects ?? [], data.state.projects); // the server's guest record wins
+        if (!me) return plain(res, 200, { savedAt: writeProjects(data.state) });
         const merged = mergeSave(me, stored?.projects ?? [], data.state.projects);
         const savedAt = writeProjects({ ...(stored ?? {}), ...data.state, projects: merged.projects });
         return plain(res, 200, { savedAt, refused: merged.refused });
       }
     }
     if (url.pathname.startsWith('/api/capture/')) return await captureApi(req, res, url);
+    if (url.pathname.startsWith('/api/guest/')) return await guestApi(req, res, url);
     if (url.pathname === '/' || url.pathname === '/index.html') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       return res.end(await readFile(page));
