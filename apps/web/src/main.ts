@@ -61,14 +61,16 @@ import { tokens } from './tokensExport.ts';
 import { checkRow, initials, profileUI, profileView, pwChecks, type Me } from './profile.ts';
 import { MAX_UPLOADS } from './manualScreens.ts';
 import { agents as agentsView } from './agentScreens.ts';
+import { peopleUI, peopleView, type PeopleData } from './peopleScreens.ts';
+import { LEVELS, approvalOf, canApprove, canEdit, levelFor, roleOf, type Approval, type Person } from './roles.ts';
 import { agentOf, approveAgent, runAgent, runReady, type AgentId } from './agents.ts';
 import { acceptOpenGaps, addUpload, decideGap, hasManual, manualOf, removeUpload, retagUpload, setSiteScope, startManual, togglePreset, withManual, type GapDecision } from './mvp.ts';
 import { SPECS as LIBRARY } from './specs.ts';
 import { recordEvidence } from './evidence.ts';
 import { KINDS, type Kind } from './discovery.ts';
-import { UP_ROUTES, connectRemote, isMvp, isUplift, load, newProject, reset, save, type AppState, type MP, type Project, type UpRoute } from './state.ts';
+import { UP_ROUTES, canCreateHere, connectRemote, denied, fetchRemote, onSaveRefused, isMvp, isUplift, load, newProject, reset, save, type AppState, type MP, type Project, type UpRoute } from './state.ts';
 
-type Route = 'projects' | 'new' | 'profile' | MvpRoute | UpRoute;
+type Route = 'projects' | 'new' | 'profile' | 'people' | MvpRoute | UpRoute;
 let state: AppState = load();
 const blankDraft = (): S.MvpUI['draft'] => ({ client: '', industry: 'Pharma & life sciences', channels: ['web'], brands: [{ id: 'corporate', name: '', area: 'Corporate', hex: '#1F5FA8' }], reviewers: [{ id: 'r1', name: '', role: 'UX Director', scope: ['all'] }] });
 const ui: S.MvpUI & U.UpUI & { drawer: boolean; agent: AgentId | null } = {
@@ -92,6 +94,7 @@ function parse(): { p: Project | null; route: Route } {
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   if (parts[0] === 'new') return { p: null, route: 'new' };
   if (parts[0] === 'profile') return { p: null, route: 'profile' };
+  if (parts[0] === 'people') return { p: null, route: 'people' };
   const p = state.projects.find((x) => x.id === parts[0]) ?? null;
   if (!p) return { p: null, route: 'projects' };
   const r = parts[1] ?? '';
@@ -102,6 +105,7 @@ function parse(): { p: Project | null; route: Route } {
 function hashFor(route: Route, p: Project | null): string {
   if (route === 'new') return '#/new';
   if (route === 'profile') return '#/profile';
+  if (route === 'people') return '#/people';
   if (route === 'projects' || !p) return '#/projects';
   if (route === 'agents' && ui.agent !== null) return `#/${p.id}/agents/${ui.agent}`;
   return route === 'component' && ui.comp ? `#/${p.id}/component/${encodeURIComponent(ui.comp)}` : `#/${p.id}/${route}`;
@@ -119,8 +123,8 @@ const resumeRoute = (p: Project): Route => (isUplift(p) ? upliftResume(p.uplift)
 let account: Me | null = null;
 const served = location.protocol.startsWith('http');
 const pui = profileUI();
-function sidebar(onProjects: boolean, onProfile = false): string {
-  const me = account?.name ?? null;
+function sidebar(onProjects: boolean, onProfile = false, onPeople = false): string {
+  const myName = account?.name ?? null;
   const items: [string, string, string][] = [
     ['grid', 'Dashboard', 'home'],
     ['users', 'Clients', 'home'],
@@ -131,10 +135,11 @@ function sidebar(onProjects: boolean, onProfile = false): string {
     <div class="logo"><i>◆</i>DS Studio</div>
     <button type="button" class="ws" data-action="soon" aria-label="Switch workspace"><b>SN</b><span style="flex:1;text-align:left">Studio Nord</span>${icon('chevron-down', 16)}</button>
     <span class="ov">WORKSPACE</span>
-    ${items.map(([ic, l, a], i) => `<button type="button" class="nav ${!onProfile && ((i === 0 && onProjects) || (i === 1 && !onProjects)) ? 'on' : ''}" data-action="${a}">${icon(ic, 18)}<span>${l}</span></button>`).join('')}
+    ${items.map(([ic, l, a], i) => `<button type="button" class="nav ${!onProfile && !onPeople && ((i === 0 && onProjects) || (i === 1 && !onProjects)) ? 'on' : ''}" data-action="${a}">${icon(ic, 18)}<span>${l}</span></button>`).join('')}
+    ${roleOf(me().role).people ? `<button type="button" class="nav ${onPeople ? 'on' : ''}" data-route="people" ${onPeople ? 'aria-current="page"' : ''}>${icon('users', 18)}<span>People</span></button>` : ''}
     <div class="grow"></div>
     <button type="button" class="nav ${onProfile ? 'on' : ''}" data-action="profile" ${onProfile ? 'aria-current="page"' : ''}>${icon('sliders', 18)}<span>Settings</span></button>
-    ${me ? `<button type="button" class="user" data-action="profile" aria-label="Your profile: ${esc(me)}"><span class="av">${esc(initials(me))}</span><span style="flex:1;min-width:0"><b style="font-weight:500;overflow-wrap:anywhere">${esc(me)}</b><small>Profile &amp; password</small></span>${icon('chevron-right', 16)}</button>` : '<div class="user"><span class="av">AS</span><span><b style="font-weight:500">Ananya Shah</b><small>Design lead · Owner</small></span></div>'}
+    ${myName ? `<button type="button" class="user" data-action="profile" aria-label="Your profile: ${esc(myName)}"><span class="av">${esc(initials(myName))}</span><span style="flex:1;min-width:0"><b style="font-weight:500;overflow-wrap:anywhere">${esc(myName)}</b><small>${esc(roleOf(me().role).label)} · Profile &amp; password</small></span>${icon('chevron-right', 16)}</button>` : '<div class="user"><span class="av">AS</span><span><b style="font-weight:500">Ananya Shah</b><small>Design lead · Owner</small></span></div>'}
   </nav>`;
 }
 function hereLabel(p: Project, route: Route): string {
@@ -167,6 +172,16 @@ function upliftHeader(p: Project & { uplift: NonNullable<Project['uplift']> }, r
     <div class="btns">${btn('ghost', 'Back to clients', { 'data-action': 'home' })}</div></div>
     <nav class="stepper" aria-label="Uplift steps">${steps}</nav></section>`;
 }
+/** Your access on this project, when it is less than full: shown above the project. */
+function accessNote(p: Project): string {
+  if (!account?.accounts) return '';
+  const who = me();
+  const edit = canEdit(who, p.id);
+  const gates = (['gate1', 'gate2', 'gate3', 'deliver'] as Approval[]).filter((a) => canApprove(who, p.id, a));
+  if (edit && gates.length === 4) return '';
+  const text = !edit ? `You have ${levelLabel(p)} access to this project as ${roleOf(who.role).label}: you can look, but not change it.` : `You can edit this project as ${roleOf(who.role).label}${gates.length ? `, and approve ${gates.map((a) => approvalOf(a).label.split(' · ')[0]?.split(':')[0]).join(', ')}` : ', but not approve its gates'}.`;
+  return `<p class="faint" role="note" style="margin:0;padding:8px 24px;border-bottom:1px solid var(--line)">${esc(text)}</p>`;
+}
 function projectHeader(p: Project, route: Route): string {
   if (isUplift(p)) return upliftHeader(p, route);
   if (!isMvp(p)) return '';
@@ -178,7 +193,8 @@ function projectHeader(p: Project, route: Route): string {
     return `${i ? `<span class="sline ${done ? 'done' : ''}"></span>` : ''}<button type="button" class="step ${cls}" data-route="${STEP_ROUTE[s.id]}" ${canOpen(m, s.id) ? '' : 'disabled title="Finish the earlier steps first"'}><span class="c">${done ? icon('check', 12, 'stroke-width="3"') : i + 1}</span>${s.label}</button>`;
   }).join('');
   const mat = maturity(m);
-  return `<section class="ph"><div class="phr"><div class="pht"><span class="cl" style="background:${esc(p.colors.primary)}">${esc(p.client.slice(0, 1))}</span><div><h1>${esc(p.client)} — ${esc(p.project)}</h1><small>${esc(m.industry)} · ${m.brands.length} brand${m.brands.length === 1 ? "" : "s"} · updated ${esc(p.updated)}</small></div><button type="button" class="badge brand" style="border:0;cursor:pointer" data-route="overview" title="Maturity">${esc(mat.label)}${mat.next && !mat.label.includes('→') ? ` → ${mat.next}` : ''}</button></div>
+  const access = accessNote(p);
+  return `${access}<section class="ph"><div class="phr"><div class="pht"><span class="cl" style="background:${esc(p.colors.primary)}">${esc(p.client.slice(0, 1))}</span><div><h1>${esc(p.client)} — ${esc(p.project)}</h1><small>${esc(m.industry)} · ${m.brands.length} brand${m.brands.length === 1 ? "" : "s"} · updated ${esc(p.updated)}</small></div><button type="button" class="badge brand" style="border:0;cursor:pointer" data-route="overview" title="Maturity">${esc(mat.label)}${mat.next && !mat.label.includes('→') ? ` → ${mat.next}` : ''}</button></div>
     <div class="btns">${btn(route === 'agents' ? 'sec' : 'ghost', 'Agents', { 'data-action': 'agent-open', 'data-arg': '', ...(route === 'agents' ? { 'aria-current': 'page' } : {}) }, 'sparkles')}${btn('ghost', 'Activity', { 'data-action': 'activity' }, 'refresh')}${btn('sec', 'Share', { 'data-action': 'soon' }, 'share')}</div></div>
     <nav class="stepper" aria-label="Journey steps">${steps}</nav></section>`;
 }
@@ -233,10 +249,12 @@ function render(): void {
     }
   }
   state.currentId = p?.id ?? null;
-  const v = p ? view(p, route) : route === 'new' ? S.setup(ui) : route === 'profile' ? profileView(account, pui, served) : S.dashboard(state, ui.dashFilter);
+  if (route === 'people' && !ppl.data && !ppl.error && !pplLoading) void loadPeople();
+  const v = p ? view(p, route) : route === 'new' ? S.setup(ui) : route === 'profile' ? profileView(account, pui, served) : route === 'people' ? peopleView(ppl, served) : S.dashboard(state, ui.dashFilter);
   const body = `<div class="body ${v.sub ? 'sub' : ''} ${v.panel ? '' : 'wide'}">${v.sub ? `<nav class="subnav" aria-label="Section">${v.sub}</nav>` : ''}<main class="canvas">${v.main}</main>${v.panel ? `<aside class="panel">${v.panel}</aside>` : ''}</div>`;
-  root.innerHTML = `<div class="app">${sidebar(!p, route === 'profile')}<div class="mainc">${topbar(p, route)}${mobilenav(p, route)}${p ? projectHeader(p, route) : ''}${body}</div></div>${ui.drawer && p ? (isUplift(p) ? U.activity(p) : S.activity(p)) : ''}${ui.scopeSite != null && p && isMvp(p) && route === 'intake' ? S.scopeDrawer(p, ui) : ''}`;
+  root.innerHTML = `<div class="app">${sidebar(!p && route !== 'people', route === 'profile', route === 'people')}<div class="mainc">${topbar(p, route)}${mobilenav(p, route)}${p ? projectHeader(p, route) : ''}${body}</div></div>${ui.drawer && p ? (isUplift(p) ? U.activity(p) : S.activity(p)) : ''}${ui.scopeSite != null && p && isMvp(p) && route === 'intake' ? S.scopeDrawer(p, ui) : ''}`;
   save(state);
+  applyRights(p);
   if (p && isMvp(p) && route === 'layout') check320(p.mvp);
   if (p && isMvp(p) && route === 'component' && ui.docTab === 'accessibility' && ui.comp && specById(ui.comp)) checkStress(p.mvp, ui.comp);
 
@@ -631,6 +649,106 @@ const splitLast = (arg: string): [string, string] => {
 };
 /** Who is adding something by hand: the signed-in account, else a generic name. */
 const actor = () => account?.name ?? 'Designer';
+
+// ---------------------------------------------------------------- roles and access (roles.ts)
+/** The signed-in person. Without accounts (DS Studio on this machine only) whoever is here owns everything. */
+function me(): Person {
+  if (!account?.accounts || !account.name) return { name: actor(), role: 'owner' };
+  return { name: account.name, role: account.role ?? 'designer', access: account.access ?? {} };
+}
+const levelLabel = (p: Project) => LEVELS.find((l) => l.id === levelFor(me(), p.id))?.label ?? '';
+const viewOnly = (p: Project) => `You have ${levelLabel(p)} access to ${p.client}: you can’t change it.`;
+/** Actions that only look, copy or move around: open to anyone who can see the project. */
+const READ_ONLY = new Set(['agent-open', 'home', 'open', 'soon', 'profile', 'sign-out-others', 'pw-show', 'activity', 'activity-close', 'open-uplift', 'resume', 'scope-open', 'scope-close', 'discover-tab', 'copy', 'copy-capture', 'download', 'download-all', 'open-comp', 'doc-tab', 'cr-split-open', 'cr-split-cancel', 'people-open', 'people-hide', 'people-copy', 'people-add', 'people-reset', 'people-remove']);
+const itemApproval = (id: string): Approval => (id.startsWith('c-') ? 'gate3' : 'gate1');
+/** The approvals an action records. */
+function approvalsOf(action: string, arg: string): Approval[] {
+  switch (action) {
+    case 'agent-approve': case 'cr-lock': case 'confirm-consolidation': case 'approve-plan': return ['review'];
+    case 'decide': return [itemApproval(arg)];
+    case 'approve-all': return ['gate1', 'gate3'];
+    case 'doc-sign': return ['gate3'];
+    case 'pilot-sign': case 'deliver': case 'release': case 'up-publish': return ['deliver'];
+    default: return [];
+  }
+}
+/** Why the signed-in person may not do this here, or null. */
+function blockedReason(action: string, arg: string, p: Project | null): string | null {
+  if (READ_ONLY.has(action)) return null;
+  const who = me();
+  if (!p) return (action === 'create' || action === 'reset-samples') && !roleOf(who.role).create ? `Your role (${roleOf(who.role).label}) can’t start projects.` : null;
+  if (!canEdit(who, p.id)) return viewOnly(p);
+  const missing = approvalsOf(action, arg).filter((a) => !canApprove(who, p.id, a));
+  return missing.length ? `You can’t approve ${approvalOf(missing[0] as Approval).label.split(':')[0]} on ${p.client}. Ask someone who can, or an owner to raise your access.` : null;
+}
+/** Greys out what the person can't do, with the reason as its tooltip. The server refuses it anyway. */
+function applyRights(p: Project | null): void {
+  for (const b of root.querySelectorAll<HTMLButtonElement>('button[data-action]')) {
+    const why = blockedReason(b.dataset.action ?? '', b.dataset.arg ?? '', p);
+    if (why) {
+      b.disabled = true;
+      b.title = why;
+    }
+  }
+  if (!roleOf(me().role).create)
+    for (const b of root.querySelectorAll<HTMLButtonElement>('button[data-route="new"]')) {
+      b.disabled = true;
+      b.title = `Your role (${roleOf(me().role).label}) can’t start projects.`;
+    }
+  if (p && !canEdit(me(), p.id)) for (const el of root.querySelectorAll<HTMLInputElement>('.canvas input, .canvas textarea, .canvas select, .panel input, .panel textarea, .panel select')) el.disabled = true;
+}
+
+// ---------------------------------------------------------------- people (owners and admins)
+const ppl = peopleUI();
+let pplLoading = false;
+async function loadPeople(): Promise<void> {
+  pplLoading = true;
+  try {
+    const r = await fetch('/api/people', { cache: 'no-store' });
+    const d = (await r.json()) as PeopleData & { error?: string };
+    if (r.ok) {
+      ppl.data = d;
+      ppl.error = null;
+    } else ppl.error = d.error ?? 'Couldn’t load people.';
+  } catch {
+    ppl.error = 'Couldn’t reach the DS Studio server.';
+  }
+  pplLoading = false;
+  if (parse().route === 'people') render();
+}
+async function peopleChange(op: Record<string, unknown>, done: string): Promise<void> {
+  try {
+    const r = await fetch('/api/people', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(op) });
+    const d = (await r.json()) as { ok?: boolean; password?: string; error?: string };
+    if (!r.ok || !d.ok) {
+      toast(d.error ?? 'That change wasn’t saved.');
+    } else {
+      if (d.password) ppl.shown = { name: String(op.name), password: d.password, added: op.op === 'add' };
+      toast(done);
+    }
+  } catch {
+    toast('Couldn’t reach the DS Studio server.');
+  }
+  await loadPeople();
+  if (op.op !== 'access' && op.name === account?.name) void loadMe();
+}
+// A save the server refused: say why, and put back the server's copy of those projects.
+onSaveRefused((refused) => {
+  const first = refused[0];
+  const proj = state.projects.find((q) => q.id === first?.id);
+  toast(`Not saved${proj ? ` (${proj.client})` : ''}: ${first?.reason ?? ''}`);
+  void fetchRemote().then((srv) => {
+    if (!srv) return;
+    for (const x of refused) {
+      const i = state.projects.findIndex((q) => q.id === x.id);
+      const theirs = srv.projects.find((q) => q.id === x.id);
+      if (i >= 0 && theirs) state.projects[i] = theirs;
+      else if (i >= 0 && !theirs) state.projects.splice(i, 1);
+    }
+    for (const q of srv.projects) if (!state.projects.some((x) => x.id === q.id)) state.projects.push(q);
+    render();
+  });
+});
 /**
  * Shrinks a screenshot to at most 960px wide (JPEG) so projects stay small, and reads its main colors: the most
  * common shades, skipping the near-white and near-black of backgrounds and text.
@@ -708,6 +826,12 @@ async function addShots(p: MP, files: File[]): Promise<void> {
 root.addEventListener('change', (e) => {
   const el = e.target as HTMLInputElement;
   const p = parse().p;
+  if (el.dataset.peopleRole) return void peopleChange({ op: 'role', name: el.dataset.peopleRole, role: el.value }, `${el.dataset.peopleRole} is now ${roleOf(el.value).label}`);
+  if (el.dataset.peopleAccess) {
+    const [name, project] = el.dataset.peopleAccess.split('|');
+    return void peopleChange({ op: 'access', name, project, level: el.value || null }, 'Access changed');
+  }
+  if (p && !canEdit(me(), p.id)) return void (toast(viewOnly(p)), render());
   if (p && isMvp(p) && el.dataset.retag) {
     if (retagUpload(p.mvp, el.dataset.retag, el.value)) {
       p.updated = 'just now';
@@ -850,7 +974,29 @@ root.addEventListener('click', (e) => {
     return;
   }
   const arg = t.dataset.arg ?? '';
+  const why = t.dataset.action ? blockedReason(t.dataset.action, arg, p) : null;
+  if (why) return toast(why);
   switch (t.dataset.action) {
+    case 'people-open':
+      ppl.open = ppl.open === arg ? null : arg;
+      return render();
+    case 'people-hide':
+      ppl.shown = null;
+      return render();
+    case 'people-copy':
+      return void copy(ppl.shown?.password ?? '', 'Password');
+    case 'people-add': {
+      const name = (document.getElementById('pp-name') as HTMLInputElement | null)?.value.trim().toLowerCase() ?? '';
+      const role = (document.getElementById('pp-role') as HTMLSelectElement | null)?.value ?? 'designer';
+      if (!name) return toast('Enter a username');
+      return void peopleChange({ op: 'add', name, role }, `Added ${name}`);
+    }
+    case 'people-reset':
+      if (!confirm(`Give ${arg} a new password? They’ll be signed out everywhere.`)) return;
+      return void peopleChange({ op: 'reset', name: arg }, `New password for ${arg}`);
+    case 'people-remove':
+      if (!confirm(`Remove ${arg}’s account? They’ll be signed out and can’t sign in again.`)) return;
+      return void peopleChange({ op: 'remove', name: arg }, `Removed ${arg}`);
     case 'agent-open':
       ui.agent = arg === '' ? null : (Number(arg) as AgentId);
       return go('agents', p);
@@ -1574,6 +1720,8 @@ root.addEventListener('keydown', (e) => {
   const p = parse().p;
   if (e.key === 'Enter' && t.dataset.enter) {
     e.preventDefault();
+    const why = blockedReason(t.dataset.enter === 'create' ? 'create' : t.dataset.enter, '', t.dataset.enter === 'create' ? null : p);
+    if (why) return toast(why);
     if (t.dataset.enter === 'create') return create();
     if (p && isMvp(p) && t.dataset.enter === 'add-site') return addSite(p);
     if (p && isMvp(p) && t.dataset.enter === 'add-opt') return addOpt(p);
@@ -1597,8 +1745,9 @@ tickApply();
 void connectRemote(state).then((remote) => {
   if (remote) {
     state = remote;
-    if (!state.projects.some((q) => q.mode === 'uplift')) state.projects.push(...load().projects.filter((q) => q.mode === 'uplift'));
+    if (canCreateHere() && !state.projects.some((q) => q.mode === 'uplift')) state.projects.push(...load().projects.filter((q) => q.mode === 'uplift' && !denied.has(q.id)));
   }
+  if (denied.size) state.projects = state.projects.filter((q) => !denied.has(q.id));
   render();
 });
 if (served) void loadMe();

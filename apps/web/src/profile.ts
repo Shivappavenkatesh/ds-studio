@@ -12,6 +12,9 @@ export interface Me {
   changed?: number | null;
   devices?: number;
   minPassword?: number;
+  /** Workspace role and per-project access (src/roles.ts). */
+  role?: import('./roles.ts').Role;
+  access?: Record<string, import('./roles.ts').Level>;
 }
 export interface ProfileUI {
   busy: boolean;

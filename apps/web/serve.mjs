@@ -20,6 +20,10 @@
 //   POST /api/account/password          { current, next, again } → { ok, changed }, or { error, field }; ends the
 //                                       account's other sign-ins and gives this device a fresh one
 //   POST /api/account/sign-out-others   → { ended }: signs the account out everywhere but this device
+//   GET/POST /api/people                owners and admins manage people, roles and project access (see peopleApi)
+//
+// Roles (src/roles.ts): with accounts, /api/projects returns only the projects a person may see, and a save keeps
+// the stored version of any project they may not change, or whose approvals their role may not make.
 //
 // /account (the old address) goes to the Profile page. With no accounts, any request that did not come
 // straight from this machine is refused.
@@ -31,7 +35,8 @@ import { spawn } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MIN_PASSWORD, findUser, passwordProblem, readUsers, setPassword, verify } from './accounts.mjs';
+import { MIN_PASSWORD, findUser, logPeople, passwordProblem, randomPassword, readPeopleLog, readUsers, removeUser, setPassword, updateUser, validName, verify } from './accounts.mjs';
+import { DEFAULT_ROLE, ROLES, LEVELS, canSee, isRole, mergeSave, peopleProblem, roleOf } from './src/roles.ts';
 
 const port = Number(process.env.PORT) || 5173;
 const page = new URL('dist/index.html', import.meta.url);
@@ -149,13 +154,14 @@ async function gate(req, res, url) {
   }
   if (url.pathname === '/api/me') {
     const u = findUser(name);
-    return plain(res, 200, { name, accounts: true, created: u?.created ?? null, changed: u?.changed ?? null, devices: devices(name), minPassword: MIN_PASSWORD }), true;
+    return plain(res, 200, { name, accounts: true, created: u?.created ?? null, changed: u?.changed ?? null, devices: devices(name), minPassword: MIN_PASSWORD, role: roleOf(u?.role).id, access: u?.access ?? {} }), true;
   }
   if (url.pathname === '/account') {
     res.writeHead(303, { location: '/#/profile', 'cache-control': 'no-store' });
     res.end();
     return true;
   }
+  if (url.pathname === '/api/people') return await peopleApi(req, res, name), true;
   if (url.pathname.startsWith('/api/account/')) {
     if (req.method !== 'POST') return plain(res, 405, { error: 'Use POST' }), true;
     if (!sameOrigin(req)) return plain(res, 403, { error: 'Change your sign-in from DS Studio’s own Profile page.' }), true;
@@ -185,6 +191,73 @@ async function gate(req, res, url) {
     return true;
   }
   return false;
+}
+// ---------------------------------------------------------------- people, roles and access (src/roles.ts)
+const personOf = (name) => {
+  const u = name ? findUser(name) : null;
+  return u ? { name: u.name, role: isRole(u.role) ? u.role : DEFAULT_ROLE, access: u.access ?? {} } : { name: String(name ?? ''), role: 'viewer', access: {} };
+};
+const people = () => readUsers().map((u) => personOf(u.name));
+const roleLabel = (r) => roleOf(r).label;
+const levelLabel = (l) => LEVELS.find((x) => x.id === l)?.label ?? l;
+/**
+ *   GET  /api/people   owners and admins: { people, projects, roles, levels, log }
+ *   POST /api/people   { op: add | role | access | reset | remove, name, role?, project?, level? }
+ *                      → { ok, password? } (a new or reset password is shown once), or { error }
+ */
+async function peopleApi(req, res, name) {
+  const me = personOf(name);
+  if (!roleOf(me.role).people) return plain(res, 403, { error: 'Only owners and admins manage people.' });
+  if (!sameOrigin(req)) return plain(res, 403, { error: 'Manage people from DS Studio itself.' });
+  const projectName = (id) => {
+    const p = (readProjects().state?.projects ?? []).find((x) => x.id === id);
+    return p ? `${p.client} — ${p.project}` : id;
+  };
+  if (req.method === 'GET') {
+    const projects = (readProjects().state?.projects ?? []).filter((p) => !p.hidden).map((p) => ({ id: p.id, client: p.client, project: p.project }));
+    const list = readUsers().map((u) => ({ ...personOf(u.name), created: u.created ?? null, changed: u.changed ?? null, devices: devices(u.name) }));
+    return plain(res, 200, { me: me.name, people: list, projects, roles: ROLES, levels: LEVELS, log: readPeopleLog().slice(-100).reverse() });
+  }
+  if (req.method !== 'POST') return plain(res, 405, { error: 'Use GET or POST' });
+  let op;
+  try {
+    op = JSON.parse(await body(req, 4096));
+  } catch {
+    return plain(res, 400, { error: 'Send the change as JSON.' });
+  }
+  op = { ...op, name: String(op?.name ?? '').trim().toLowerCase() };
+  if (op.op === 'add' && !validName(op.name)) return plain(res, 400, { error: 'Usernames are 2–32 characters: lowercase letters, digits, dot, dash or underscore.' });
+  if (!['add', 'role', 'access', 'reset', 'remove'].includes(op.op)) return plain(res, 400, { error: 'Unknown change.' });
+  const why = peopleProblem(me, people(), op);
+  if (why) return plain(res, 400, { error: why });
+  if (op.op === 'add') {
+    const password = randomPassword();
+    setPassword(op.name, password);
+    updateUser(op.name, { role: op.role });
+    logPeople(me.name, `Added ${op.name} as ${roleLabel(op.role)}`);
+    return plain(res, 200, { ok: true, password });
+  }
+  if (op.op === 'role') {
+    const before = personOf(op.name).role;
+    updateUser(op.name, { role: op.role });
+    logPeople(me.name, `Changed ${op.name} from ${roleLabel(before)} to ${roleLabel(op.role)}`);
+    return plain(res, 200, { ok: true });
+  }
+  if (op.op === 'access') {
+    updateUser(op.name, { access: { [op.project]: op.level } });
+    logPeople(me.name, op.level === null ? `Set ${op.name}’s access to ${projectName(op.project)} back to their role’s default` : `Gave ${op.name} ${levelLabel(op.level)} access to ${projectName(op.project)}`);
+    return plain(res, 200, { ok: true });
+  }
+  if (op.op === 'reset') {
+    const password = randomPassword();
+    setPassword(op.name, password); // ends that person's sign-ins
+    logPeople(me.name, `Reset ${op.name}’s password`);
+    return plain(res, 200, { ok: true, password });
+  }
+  removeUser(op.name);
+  for (const [t, s] of logins) if (s.name === op.name) logins.delete(t);
+  logPeople(me.name, `Removed ${op.name}`);
+  return plain(res, 200, { ok: true });
 }
 const sessions = new Map(); // code → { project, payload, at, pulled, report, rev }
 // Pairings survive a server restart, so a Figma file paired yesterday still receives updates. They live in the data
@@ -448,11 +521,22 @@ const handler = async (req, res) => {
       // Client work: no CORS headers, and only DS Studio itself may read or write it: reached by a loopback name,
       // or, when shared, by a signed-in designer (the gate above has already checked the sign-in).
       if (!sameOrigin(req) || (!accountsOn() && !LOOPBACK.includes(hostOf(req)))) return plain(res, 403, { error: 'Projects can only be read from DS Studio itself' });
-      if (req.method === 'GET') return plain(res, 200, readProjects());
+      // With accounts, each person reads only the projects they may see, and a save changes only what they may change.
+      const me = accountsOn() ? personOf(whoIs(req)) : null;
+      if (req.method === 'GET') {
+        const data = readProjects();
+        if (!me || !data.state) return plain(res, 200, data);
+        const all = data.state.projects ?? [];
+        return plain(res, 200, { ...data, state: { ...data.state, projects: all.filter((x) => canSee(me, x.id)) }, deny: all.filter((x) => !canSee(me, x.id)).map((x) => x.id), create: roleOf(me.role).create });
+      }
       if (req.method === 'PUT') {
         const data = JSON.parse(await body(req, 200 * 1024 * 1024));
         if (!data?.state || !Array.isArray(data.state.projects)) return plain(res, 400, { error: 'Not a DS Studio workspace' });
-        return plain(res, 200, { savedAt: writeProjects(data.state) });
+        if (!me) return plain(res, 200, { savedAt: writeProjects(data.state) });
+        const stored = readProjects().state;
+        const merged = mergeSave(me, stored?.projects ?? [], data.state.projects);
+        const savedAt = writeProjects({ ...(stored ?? {}), ...data.state, projects: merged.projects });
+        return plain(res, 200, { savedAt, refused: merged.refused });
       }
     }
     if (url.pathname.startsWith('/api/capture/')) return await captureApi(req, res, url);

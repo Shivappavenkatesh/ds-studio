@@ -125,13 +125,38 @@ let remoteTimer: ReturnType<typeof setTimeout> | undefined;
 export const remoteState = () => remote;
 // Read through globalThis so this file also typechecks (and runs) in Node, where tests render screens.
 const servedHere = () => !!(globalThis as { location?: { protocol: string } }).location?.protocol.startsWith('http');
+/** Projects the server kept as they were, because the signed-in person may not make those changes (src/roles.ts). */
+export type Refused = { id: string; reason: string }[];
+let refusedHandler: (r: Refused) => void = () => {};
+export const onSaveRefused = (fn: (r: Refused) => void) => void (refusedHandler = fn);
+/** Projects that exist on the server but the signed-in person may not see: dropped from this browser's copy too. */
+export const denied = new Set<string>();
+let mayCreate = true;
+/** False when the server says the signed-in person's role can't start projects. */
+export const canCreateHere = () => mayCreate;
 function pushRemote(s: AppState): void {
   clearTimeout(remoteTimer);
   remoteTimer = setTimeout(() => {
-    void fetch('/api/projects', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: s }) }).catch(() => {
-      /* offline: the browser copy still has it, and the next save retries */
-    });
+    const projects = s.projects.filter((p) => !denied.has(p.id));
+    void fetch('/api/projects', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: { ...s, projects } }) })
+      .then((r) => (r.ok ? (r.json() as Promise<{ refused?: Refused }>) : null))
+      .then((d) => {
+        if (d?.refused?.length) refusedHandler(d.refused);
+      })
+      .catch(() => {
+        /* offline: the browser copy still has it, and the next save retries */
+      });
   }, 600);
+}
+/** The server's copy of some projects, to put back after a refused save. */
+export async function fetchRemote(): Promise<AppState | null> {
+  try {
+    const res = await fetch('/api/projects');
+    if (!res.ok) return null;
+    return ((await res.json()) as { state: AppState | null }).state;
+  } catch {
+    return null;
+  }
 }
 /**
  * Reads the projects saved on the server and merges this browser's in: the server's copy of a project wins, and
@@ -143,15 +168,20 @@ export async function connectRemote(local: AppState): Promise<AppState | null> {
   try {
     const res = await fetch('/api/projects');
     if (!res.ok) throw new Error(String(res.status));
-    const data = (await res.json()) as { state: AppState | null };
+    const data = (await res.json()) as { state: AppState | null; deny?: string[]; create?: boolean };
     remote = 'on';
+    for (const id of data.deny ?? []) denied.add(id);
+    mayCreate = data.create !== false;
     if (data.state && Array.isArray(data.state.projects) && data.state.projects.length) {
       // The server's copy of a project wins; projects only this browser has are kept and sent up.
+      // Someone whose role can't start projects keeps only the server's: this browser's own (its samples) would be refused.
       const ids = new Set(data.state.projects.map((p) => p.id));
-      const merged: AppState = { ...data.state, projects: [...data.state.projects, ...local.projects.filter((p) => !ids.has(p.id))] };
+      const mine = !mayCreate ? [] : local.projects.filter((p) => !ids.has(p.id) && !denied.has(p.id));
+      const merged: AppState = { ...data.state, projects: [...data.state.projects, ...mine] };
       pushRemote(merged);
       return merged;
     }
+    if (!mayCreate) return { ...local, projects: [] }; // nothing on the server they may see, and nothing of theirs to send
     pushRemote(local);
     return null;
   } catch {

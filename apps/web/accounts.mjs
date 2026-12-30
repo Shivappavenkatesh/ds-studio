@@ -1,4 +1,4 @@
-// DS Studio accounts: usernames and scrypt-hashed passwords in <data folder>/users.json.
+// DS Studio accounts: usernames, scrypt-hashed passwords, roles and project access in <data folder>/users.json.
 // Shared by the server (serve.mjs) and the command line (users.mjs). Passwords are never stored or logged.
 import { randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -68,7 +68,8 @@ export function setPassword(name, password) {
   const users = readUsers().filter((u) => u.name !== n);
   const prev = findUser(n);
   const now = Date.now();
-  users.push({ name: n, salt: salt.toString('base64'), hash: hash(password, salt).toString('base64'), created: prev?.created ?? new Date(now).toISOString(), changed: now });
+  // Role and project access stay as they were: a new password changes only the sign-in.
+  users.push({ ...(prev ?? {}), name: n, salt: salt.toString('base64'), hash: hash(password, salt).toString('base64'), created: prev?.created ?? new Date(now).toISOString(), changed: now });
   users.sort((a, b) => a.name.localeCompare(b.name));
   writeUsers(users);
   return now;
@@ -86,4 +87,41 @@ export function removeUser(name) {
 export function randomPassword() {
   const ALPHA = 'abcdefghjkmnpqrstuvwxyz23456789';
   return Array.from({ length: 4 }, () => Array.from({ length: 5 }, () => ALPHA[randomInt(ALPHA.length)]).join('')).join('-');
+}
+
+/** Changes one account's role and project access (see src/roles.ts). Returns the updated account, or null. */
+export function updateUser(name, patch) {
+  const n = String(name).toLowerCase();
+  const users = readUsers().map((u) => ({ ...u }));
+  const u = users.find((x) => x.name === n);
+  if (!u) return null;
+  if (patch.role !== undefined) u.role = patch.role;
+  if (patch.access !== undefined) {
+    u.access = { ...(u.access ?? {}) };
+    for (const [project, level] of Object.entries(patch.access)) {
+      if (level === null) delete u.access[project];
+      else u.access[project] = level;
+    }
+    if (!Object.keys(u.access).length) delete u.access;
+  }
+  writeUsers(users);
+  return u;
+}
+
+// Every change to people, roles and access, newest last: who did it, when, and what changed.
+export const peopleLogFile = join(dataDir, 'people-log.json');
+export function readPeopleLog() {
+  try {
+    const xs = JSON.parse(readFileSync(peopleLogFile, 'utf8'));
+    return Array.isArray(xs) ? xs : [];
+  } catch {
+    return [];
+  }
+}
+export function logPeople(by, text, at = new Date().toISOString()) {
+  const xs = [...readPeopleLog(), { at, by, text }].slice(-500);
+  mkdirSync(dataDir, { recursive: true });
+  const tmp = `${peopleLogFile}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(xs, null, 2));
+  renameSync(tmp, peopleLogFile);
 }
