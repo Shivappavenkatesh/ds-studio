@@ -12,6 +12,7 @@ import { figmaLibrary, summarize as librarySummary } from './figma.ts';
 import { BUTTON_VARIANT } from './figmaComponents.ts';
 import { openEdits, pendingReverts } from './figmaEdits.ts';
 import { syncState } from './figmaSync.ts';
+import { parityCheck, projectTokenChecks } from './parity.ts';
 import type { FigmaEdit, Origin } from './mvp.ts';
 import { tokens, countTokens, tokenChecks, tokenErrors } from './tokensExport.ts';
 import { preview } from './preview.ts';
@@ -767,7 +768,7 @@ export function system(p: MP): View {
   const tp = typePlan(d, m.edits);
   const sp = spacePlan(d, m.edits);
   const t = tokens(m, d);
-  const checks = tokenChecks(t, m.brands.map((b) => b.id));
+  const checks = projectTokenChecks(m, d, t);
   const errs = tokenErrors(checks);
   const lvl = (k: string) => countTokens((t as Record<string, unknown>)[k]);
   const tile = (route: MvpRoute, item: string, ic: string, name: string, from: string, to: string) => `<button type="button" class="card opt" data-route="${route}" style="flex-direction:column;gap:8px"><span class="hrow" style="width:100%">${iconBox(ic, 32)}${statusBadge(statusOf(m, item))}</span><b>${esc(name)}</b><span class="muted">${esc(from)} → ${esc(to)}</span></button>`;
@@ -1156,6 +1157,11 @@ export function figmaCard(p: MP): string {
   const vars = Object.values(sum.variables).reduce((a, b) => a + b, 0);
   const sync = syncState(f);
   const state = badge(sync.tone, sync.label);
+  // Parity: the library goes out only when its variables and the code tokens are one system.
+  const par = parityCheck(m, d).errors;
+  const parNote = par.length
+    ? `<div class="note bad">${icon('alert', 16)}<span><b>Figma and code don’t match: ${n(par.length, 'difference')}.</b> Sending and downloading wait until they do, so designers and developers never get two systems.<ul style="margin:6px 0 0;padding-left:18px">${par.slice(0, 5).map((x) => `<li><code>${esc(x)}</code></li>`).join('')}</ul>${par.length > 5 ? `<span class="faint" style="font-size:12px">${par.length - 5} more in the build verifier’s findings.</span>` : ''}</span></div>`
+    : '';
   const what = `<div class="g3">
       <div style="display:grid;gap:2px"><span class="faint" style="font-size:12px">Variables</span><b style="font-weight:500">${vars}</b><span class="faint" style="font-size:12px">Color: ${n(sum.modes.Color?.length ?? 0, "brand mode")} · Responsive: ${esc((sum.modes.Responsive ?? []).join(', '))}</span></div>
       <div style="display:grid;gap:2px"><span class="faint" style="font-size:12px">Text styles</span><b style="font-weight:500">${sum.textStyles}</b><span class="faint" style="font-size:12px">${TYPE_COUNT} steps × ${sum.modes.Responsive?.length ?? 0} layouts</span></div>
@@ -1167,8 +1173,8 @@ export function figmaCard(p: MP): string {
   const list = shown.length ? `<details style="margin-top:6px"><summary style="cursor:pointer">What doesn’t match (${sync.issues.length}${sync.issues.length === 50 ? '+' : ''})</summary><ul style="margin:6px 0 0;padding-left:18px">${shown.map((x) => `<li><code>${esc(x)}</code></li>`).join('')}</ul>${sync.issues.length > shown.length ? `<span class="faint" style="font-size:12px">${sync.issues.length - shown.length} more in the plugin log.</span>` : ''}</details>` : '';
   const done = f?.report ? `<div class="note ${sync.tone === 'ok' ? 'ok' : sync.tone === 'warn' ? 'warn' : 'info'}">${icon(sync.tone === 'ok' ? 'check' : 'alert', 16)}<span>${esc(sync.detail)}${list}</span></div>` : '';
   return `<div class="card" style="display:grid;gap:12px"><div class="hrow"><span class="pcl">${iconBox('layers', 32)}<span><b>Figma library</b><br><span class="faint">The approved system, built in Figma by the DS Studio plugin: brand and layout modes, text styles, responsive components.</span></span></span>${state}</div>
-    ${what}${steps}${done}
-    <div class="btns">${isServed ? btn('pri', f?.file ? 'Send update' : f ? 'Send again' : 'Send to Figma', { 'data-action': 'figma-send' }, 'share') : ''}${btn(isServed ? 'sec' : 'pri', 'Download for the plugin (.json)', { 'data-action': 'download', 'data-arg': 'figma' }, 'file')}</div>
+    ${what}${parNote}${steps}${done}
+    ${par.length ? '' : `<div class="btns">${isServed ? btn('pri', f?.file ? 'Send update' : f ? 'Send again' : 'Send to Figma', { 'data-action': 'figma-send' }, 'share') : ''}${btn(isServed ? 'sec' : 'pri', 'Download for the plugin (.json)', { 'data-action': 'download', 'data-arg': 'figma' }, 'file')}</div>`}
     ${isServed ? '' : `<p class="faint" style="margin:0">Sending straight to Figma needs DS Studio running with <code>npm run web:serve</code>. Opened as a file, download the library and load it in the plugin instead.</p>`}</div>`;
 }
 const TYPE_COUNT = 9;
@@ -1179,8 +1185,13 @@ export function deliverableBlock(p: MP, id: string): string | null {
   if (!d) return 'No discovery yet';
   if (id === 'pilot' && !m.pilot) return 'No pilot yet';
   if (id === 'tokens') {
-    const errs = tokenErrors(tokenChecks(tokens(m, d), m.brands.map((b) => b.id)));
+    const errs = tokenErrors(projectTokenChecks(m, d));
     if (errs.length) return `Token checks failed: ${errs[0]}`;
+  }
+  // The Figma library is delivered only when it and the code tokens are one system.
+  if (id === 'figma') {
+    const errs = parityCheck(m, d).errors;
+    if (errs.length) return `Figma and code don’t match (${errs.length}): ${errs[0]}`;
   }
   return null;
 }

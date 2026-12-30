@@ -6,6 +6,7 @@ import type { Discovery } from './discovery.ts';
 import { contrastRatio } from './evidence.ts';
 import { ELEVATION, ICON_GROUPS, ICON_SIZES, colorPlan, layoutsOf, paletteOf, themes, typeSteps, type MvpRoute, type MvpState } from './mvp.ts';
 import { tokenChecks, tokenErrors, tokens, walk, type Token } from './tokensExport.ts';
+import { projectTokenChecks } from './parity.ts';
 import { statusOf } from './mvp.ts';
 
 export type FoundationId = 'color' | 'type' | 'space' | 'layout' | 'shape' | 'elevation' | 'motion' | 'icons';
@@ -340,7 +341,7 @@ export interface GateRow {
 /** Phase 2's gate: every token check passes; every foundation passes its rule and is approved; 80% of values taken unedited. */
 export function phase2Gate(m: MvpState, d: Discovery): GateRow[] {
   const t = tokens(m, d);
-  const errs = tokenErrors(tokenChecks(t, m.brands.map((b) => b.id)));
+  const errs = tokenErrors(projectTokenChecks(m, d, t));
   const checks = FOUNDATIONS.map((f) => ({ f, c: foundationCheck(m, d, f.id, t) }));
   const notPassing = checks.filter((x) => x.c.state !== 'pass');
   const unapproved = FOUNDATIONS.filter((f) => statusOf(m, f.item) !== 'approved');

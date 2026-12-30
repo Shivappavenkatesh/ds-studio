@@ -382,6 +382,7 @@ function download(name: string, text: string, type = 'text/plain'): void {
 const fileSlug = (client: string) => client.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 function deliverable(p: MP, id: string): { file: string; text: string; type: string } | null {
   const d = p.mvp.discovery;
+  if (id === 'figma' && d && S.deliverableBlock(p, 'figma')) return null;
   if (id === 'figma' && d) return { file: `${fileSlug(p.client)}-figma-library.json`, text: JSON.stringify(figmaLibrary(p.id, p.mvp, d, (p.mvp.figma?.version ?? 0) + 1)), type: 'application/json' };
   const x = S.DELIVERABLES.find((y) => y.id === id);
   if (!d || !x) return null;
@@ -1000,8 +1001,11 @@ root.addEventListener('click', (e) => {
     case 'email-remove':
       m.emails = emailsOf(m).filter((x) => x.id !== arg);
       return render();
-    case 'figma-send':
+    case 'figma-send': {
+      const why = S.deliverableBlock(p, 'figma');
+      if (why) return toast(why);
       return void sendToFigma(p);
+    }
     case 'figma-accept':
     case 'figma-reject': {
       if (!m.discovery) return;
@@ -1110,6 +1114,7 @@ root.addEventListener('click', (e) => {
     case 'download': {
       const x = deliverable(p, arg);
       if (x) download(x.file, x.text, x.type);
+      else if (arg === 'figma') toast(S.deliverableBlock(p, 'figma') ?? 'Nothing to download yet');
       return;
     }
     case 'download-all':

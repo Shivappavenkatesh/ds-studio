@@ -15,6 +15,7 @@ import { A11Y_META, SKIP_META, hostOf, isEmailUrl, pagePath, siteLabel, type Dis
 import { colorDiff, foundationCheck, FOUNDATIONS } from './foundations.ts';
 import { evidenceOf } from './evidence.ts';
 import { tokenChecks, tokenErrors, tokens } from './tokensExport.ts';
+import { projectTokenChecks } from './parity.ts';
 import { SPACE_STEPS, captureLocked, captureRequest, itemOf, components, confidence, excluded, groupsOf, permissionGaps, undecided, type Confidence, type MvpState, type Signed } from './mvp.ts';
 
 // ---------------------------------------------------------------- the contract
@@ -286,13 +287,13 @@ function buildVerifier(m: MvpState): AgentResult {
     const c = foundationCheck(m, d, f.id, t);
     findings.push({ id: `g1|${f.id}`, title: `Gate 1 · ${f.name}`, detail: c.summary, confidence: 1, evidence: [{ label: f.name, route: f.route }], tone: c.state === 'pass' ? 'ok' : c.state === 'fail' ? 'bad' : 'warn' });
   }
-  for (const c of tokenChecks(t, m.brands.map((b) => b.id))) findings.push({ id: `g2|${c.id}`, title: `Gate 2 · ${c.label}`, detail: c.errors.length ? `${n(c.errors.length, 'error')}: ${c.errors.slice(0, 3).join('; ')}` : 'Passes', confidence: 1, evidence: [{ label: 'Deliver · tokens', route: 'deliver' }], tone: c.errors.length ? 'bad' : 'ok' });
+  for (const c of projectTokenChecks(m, d, t)) findings.push({ id: `g2|${c.id}`, title: `Gate 2 · ${c.label}`, detail: c.errors.length ? `${n(c.errors.length, 'error')}: ${c.errors.slice(0, 3).join('; ')}` : 'Passes', confidence: 1, evidence: [{ label: 'Deliver · tokens', route: 'deliver' }], tone: c.errors.length ? 'bad' : 'ok' });
   for (const c of components(m, d)) {
     const e = evidenceOf(m, d, c);
     findings.push({ id: `g3|${c.id}`, title: `Gate 3 · ${c.name}`, detail: e.proof.ran ? (e.proof.failed ? `${e.proof.failed} of ${e.proof.ran} contrast and target-size checks fail.` : `${e.proof.ran} contrast and target-size checks pass.`) : 'No checks apply.', confidence: 1, evidence: [{ label: c.name, comp: itemOf(c).slice(2) }], tone: e.proof.failed ? 'bad' : 'ok' });
   }
   const fail = (g: string) => findings.filter((f) => f.id.startsWith(g) && f.tone === 'bad').length;
-  const errs = tokenErrors(tokenChecks(t, m.brands.map((b) => b.id))).length;
+  const errs = tokenErrors(projectTokenChecks(m, d, t)).length;
   return {
     summary: `Gate 1: ${fail('g1') ? `${n(fail('g1'), 'foundation')} fail` : 'passes'} · Gate 2: ${errs ? `${n(errs, 'error')}` : 'passes'} · Gate 3: ${fail('g3') ? `${n(fail('g3'), 'component')} fail` : 'passes'}.`,
     findings,
