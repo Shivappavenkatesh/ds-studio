@@ -110,6 +110,7 @@ export type FigmaOp =
   | { op: 'removeFoundationsSheet'; key: string; page: string }
   | { op: 'removeResponsiveKit'; key: string; componentsPage: string; screensPage: string }
   | { op: 'removeVariable'; key: string; collection: string; name: string }
+  | { op: 'renameVariable'; key: string; collection: string; from: string; to: string }
   | { op: 'removeTextStyle'; key: string; name: string }
   | { op: 'removeComponentSet'; key: string; page: string; name: string }
   | { op: 'ensureComponentTree'; key: string; page: string; name: string; description?: string; props: { name: string; values: string[] }[]; variants: TreeVariantList; properties?: SetProperty[]; grid?: TreeSet['grid']; captions?: boolean; backdrop?: TreeSet['backdrop'] };
@@ -521,6 +522,20 @@ export function figmaLibrary(projectId: string, m: MvpState, d: Discovery, versi
 
   // ---- code names: every variable carries the CSS custom property it is in code (Dev Mode and inspect show it)
   for (const o of ops) if (o.op === 'ensureVariable') o.codeSyntax = { WEB: `var(${webName(o.collection, o.name)})` };
+
+  // ---- released renames and removals (releases.ts): renames before any variable is ensured, so the plugin renames
+  // in place and bound layers keep their variable; each is skipped once the library no longer needs it.
+  const has = new Set(ops.filter((o) => o.op === 'ensureVariable').map((o) => `${o.collection}/${o.name}`));
+  const hasSet = new Set(ops.filter((o) => o.op === 'ensureComponentSet' || o.op === 'ensureComponentTree').map((o) => `${o.page} / ${o.name}`));
+  const life: NoKey<FigmaOp>[] = [];
+  for (const r of m.releases ?? []) {
+    for (const x of r.figma.renames) if (has.has(`${x.collection}/${x.to}`) && !has.has(`${x.collection}/${x.from}`)) life.push({ op: 'renameVariable', collection: x.collection, from: x.from, to: x.to });
+    for (const x of r.figma.removes) if (!has.has(`${x.collection}/${x.name}`)) life.push({ op: 'removeVariable', collection: x.collection, name: x.name });
+  }
+  const lateSets = (m.releases ?? []).flatMap((r) => r.figma.removeSets).filter((x) => !hasSet.has(`${x.page} / ${x.name}`)).map((x): NoKey<FigmaOp> => ({ op: 'removeComponentSet', page: x.page, name: x.name }));
+  const firstVar = ops.findIndex((o) => o.op === 'ensureVariable');
+  ops.splice(firstVar < 0 ? ops.length : firstVar, 0, ...life);
+  ops.push(...lateSets);
 
   // ---- keys, batches, inverse
   const withKeys = ops.map((o, i) => ({ ...o, key: `${projectId}:v${version}:fwd:${i}` }) as FigmaOp);

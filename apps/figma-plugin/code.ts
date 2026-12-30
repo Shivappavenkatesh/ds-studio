@@ -28,6 +28,8 @@ type PluginOp =
   | { op: 'ensureFoundationsSheet'; key: string; page: string; sections: SheetSection[] }
   | { op: 'removeFoundationsSheet'; key: string; page: string }
   | { op: 'removeVariable'; key: string; collection: string; name: string }
+  /** A released rename: renames in place, so layers bound to the variable keep it. */
+  | { op: 'renameVariable'; key: string; collection: string; from: string; to: string }
   | { op: 'removeTextStyle'; key: string; name: string }
   | { op: 'ensureEffectStyle'; key: string; name: string; description?: string; shadows: ShadowLayer[] }
   | { op: 'removeEffectStyle'; key: string; name: string }
@@ -1708,6 +1710,19 @@ class Writer {
         if (op.description !== undefined) s.description = op.description;
         return;
       }
+      case 'renameVariable': {
+        const c = this.collections.get(op.collection);
+        const old = this.findVar(op.collection, op.from);
+        if (!c || !old) return; // already renamed, or never there
+        if (this.findVar(op.collection, op.to)) {
+          this.warnings.push(`${op.collection}/${op.from} was renamed to ${op.to}, but both exist: layers bound to the old one keep it until they're rebound`);
+          return;
+        }
+        old.name = op.to;
+        this.variables.delete(`${c.id}:${op.from}`);
+        this.variables.set(`${c.id}:${op.to}`, old);
+        return;
+      }
       case 'removeVariable': {
         const v = this.findVar(op.collection, op.name);
         if (v) {
@@ -1996,6 +2011,7 @@ function describe(op: PluginOp): string {
     case 'ensureFoundationsSheet': return `Foundations page (${op.sections.length} frames)`;
     case 'removeFoundationsSheet': return `Remove foundations frames from ${op.page}`;
     case 'removeVariable': return `Remove variable ${op.collection} / ${op.name}`;
+    case 'renameVariable': return `Rename variable ${op.collection} / ${op.from} to ${op.to}`;
     case 'removeTextStyle': return `Remove text style ${op.name}`;
     case 'ensureEffectStyle': return `Effect style ${op.name}`;
     case 'removeEffectStyle': return `Remove effect style ${op.name}`;
@@ -2113,6 +2129,13 @@ async function verify(payload: PluginPayload): Promise<void> {
   const mismatches: string[] = [];
   let checked = 0;
   for (const op of payload.batches.flatMap((b) => b.ops)) {
+    if (op.op === 'renameVariable' || op.op === 'removeVariable') {
+      // A released rename or removal: the old name must be gone from the file.
+      const gone = op.op === 'renameVariable' ? op.from : op.name;
+      checked++;
+      if (w.findVar(op.collection, gone)) mismatches.push(`${op.collection}/${gone} should be ${op.op === 'renameVariable' ? `renamed to ${op.to}` : 'removed'}`);
+      continue;
+    }
     if (op.op === 'ensureCollection') {
       const c = w.collections.get(op.name);
       checked++;

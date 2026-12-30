@@ -276,6 +276,44 @@ export interface BrowserChecks {
   /** Long labels, missing content and enlarged text, drawn and measured in the browser, by spec. */
   stress?: Record<string, { at: string; total: number; failures: string[] }>;
 }
+/** One change in a release, for its notes. */
+export interface ReleaseChange {
+  kind: 'added' | 'changed' | 'renamed' | 'removed';
+  what: 'token' | 'component' | 'brand' | 'layout';
+  name: string;
+  from?: string;
+  to?: string;
+}
+/** What the system was at a release: the next release is compared with it. */
+export interface ReleaseSnapshot {
+  /** CSS name → path, type, a hash of its value in every brand and layout, and its value for the notes. */
+  tokens: Record<string, { p: string; t: string; h: string; v: string }>;
+  /** Figma variable (collection/name) → its CSS name. */
+  vars: Record<string, string>;
+  /** Component id → name and a fingerprint of what Figma draws. */
+  components: Record<string, { n: string; fp: string }>;
+  /** Figma component sets, as "page / name". */
+  sets: string[];
+  brands: string[];
+  layouts: string[];
+}
+/** A released version of the system, with what changed since the one before. */
+export interface Release {
+  version: string;
+  at: string;
+  by: string;
+  notes: string;
+  /** Breaking: removes something, or drops the names deprecated since the last major. */
+  major: boolean;
+  changes: ReleaseChange[];
+  /** Renamed tokens: the old path stays in code as a deprecated alias of the new one until the next major. */
+  aliases: { from: string; to: string }[];
+  /** What the plugin does in Figma for this release: rename in place (bindings survive), then remove. */
+  figma: { renames: { collection: string; from: string; to: string }[]; removes: { collection: string; name: string }[]; removeSets: { page: string; name: string }[] };
+  /** Kept on the latest release only. */
+  snapshot?: ReleaseSnapshot;
+}
+
 export interface MvpState {
   industry: string;
   checks?: BrowserChecks;
@@ -301,6 +339,8 @@ export interface MvpState {
   pilot?: Pilot;
   /** The last library sent to Figma, and what the plugin reported back. */
   figma?: FigmaSend;
+  /** Released versions, oldest first. The first is made at delivery (1.0.0). */
+  releases?: Release[];
   /** A capture running on the local DS Studio server (cleared once its results are imported). */
   capture?: CaptureRun;
   /** Edits made by hand in the paired Figma file, as the plugin reported them, and what the team decided. */
@@ -1516,3 +1556,13 @@ export function adoptDiscovery(m: MvpState, d: Discovery): Discovery {
   return { ...d, sites };
 }
 export const shortPath = (url: string) => (isEmailUrl(url) ? `Email · ${pagePath(url).slice(1)}` : `${hostOf(url)}${pagePath(url) === '/' ? '/' : pagePath(url)}`);
+
+/** Deprecated aliases still in code: the renames since (and including) the last major release, with where each started. */
+export function deprecatedAliases(m: Pick<MvpState, 'releases'>): { from: string; to: string; since: string }[] {
+  const out: { from: string; to: string; since: string }[] = [];
+  for (const r of m.releases ?? []) {
+    if (r.major) out.length = 0;
+    for (const a of r.aliases) out.push({ ...a, since: r.version });
+  }
+  return out;
+}

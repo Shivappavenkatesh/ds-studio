@@ -28,6 +28,7 @@ import {
   colorPlan,
   components,
   containerWidth,
+  deprecatedAliases,
   coreTheme,
   layoutsOf,
   mix,
@@ -68,6 +69,8 @@ export interface Token {
   $value: Value;
   $description: string;
   $extensions: { [EXT]: TokenMeta };
+  /** DTCG: still here so nothing breaks, but on its way out. Says what to use instead. */
+  $deprecated?: string;
 }
 type Group = { [k: string]: Group | Token | unknown };
 
@@ -237,10 +240,34 @@ export function tokens(m: MvpState, d: Discovery): Record<string, unknown> {
     put(['component', c.kind, c.addedOn || c.splitFrom ? c.id : c.role, 'radius'], 'dimension', ref('role', 'radius', radius), `Corner radius of the ${c.name}`, 'inferred');
   }
 
+  // Renamed in a release: the old name stays as a deprecated alias of the new one until the next major release.
+  const tokenAtPath = (keys: string[]): Token | undefined => {
+    let g: unknown = root;
+    for (const k of keys) g = g && typeof g === 'object' ? (g as Record<string, unknown>)[k] : undefined;
+    return g && typeof g === 'object' && '$value' in g ? (g as Token) : undefined;
+  };
+  const free = (keys: string[]) => {
+    let g: unknown = root;
+    for (const k of keys) {
+      if (!g || typeof g !== 'object') return true;
+      if ('$value' in (g as object)) return false; // a token where a group would go
+      g = (g as Record<string, unknown>)[k];
+    }
+    return g === undefined;
+  };
+  for (const a of deprecatedAliases(m)) {
+    const from = a.from.split('.');
+    const target = tokenAtPath(a.to.split('.'));
+    if (!target || !free(from)) continue;
+    put(from, target.$type, `{${a.to}}`, `Renamed to ${a.to} in ${a.since}`, 'default');
+    const tok = tokenAtPath(from) as Token;
+    tok.$deprecated = `Renamed to ${cssNameOf(a.to.split('.'))} in ${a.since}; removed in the next major release`;
+  }
+
   const brands = ts.map((t) => t.brand.id);
   return {
     $description: `DS Studio tokens, Design Tokens Community Group format ${DTCG_VERSION}. Levels: base, role, component.`,
-    $extensions: { [EXT]: { format: DTCG_VERSION, channels: channelsOf(m), levels: ['base', 'role', 'component'], modes: { layout: layouts.map((l) => l.id), brand: brands, audience: AUDIENCES.map((a) => a.id) } } },
+    $extensions: { [EXT]: { format: DTCG_VERSION, ...(m.releases?.length ? { version: m.releases[m.releases.length - 1]!.version } : {}), channels: channelsOf(m), levels: ['base', 'role', 'component'], modes: { layout: layouts.map((l) => l.id), brand: brands, audience: AUDIENCES.map((a) => a.id) } } },
     ...root,
   };
 }
@@ -316,7 +343,7 @@ function runTokenChecks(t: Record<string, unknown>, brands: string[]): TokenChec
   const broken: string[] = [];
   for (const x of all) for (const r of [...refs(x.token.$value), ...refs(x.token.$extensions?.[EXT]?.modes)]) if (!byPath.has(r)) broken.push(`${name(x.path)} points at ${r}, which does not exist`);
   check('aliases', 'Every reference points at a token that exists', broken);
-  check('levels', 'Components use role tokens, never base values', all.filter((x) => x.path[0] === 'component').filter((x) => { const r = refs(x.token.$value); return !r.length || r.some((p) => !p.startsWith('role.')); }).map((x) => `${name(x.path)} must point at a role token`));
+  check('levels', 'Components use role tokens, never base values', all.filter((x) => x.path[0] === 'component' && !x.token.$deprecated).filter((x) => { const r = refs(x.token.$value); return !r.length || r.some((p) => !p.startsWith('role.')); }).map((x) => `${name(x.path)} must point at a role token`));
   return out;
 }
 export const tokenErrors = (checks: TokenCheck[]) => checks.flatMap((c) => c.errors);

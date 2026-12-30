@@ -13,6 +13,7 @@ import { BUTTON_VARIANT } from './figmaComponents.ts';
 import { openEdits, pendingReverts } from './figmaEdits.ts';
 import { syncState } from './figmaSync.ts';
 import { parityCheck, projectTokenChecks } from './parity.ts';
+import { currentVersion, deprecatedNames, draftRelease, unreleased } from './releases.ts';
 import type { FigmaEdit, Origin } from './mvp.ts';
 import { tokens, countTokens, tokenChecks, tokenErrors } from './tokensExport.ts';
 import { preview } from './preview.ts';
@@ -1146,6 +1147,7 @@ export const DELIVERABLES: { id: string; name: string; desc: string; file: strin
   { id: 'tokens', name: 'Foundations + tokens', desc: 'Core, semantic, component tokens and brand themes (DTCG JSON)', file: 'tokens.json' },
   { id: 'architecture', name: 'Multi-brand architecture', desc: 'Enterprise Core, brand themes and reviewers', file: 'multi-brand-architecture.md' },
   { id: 'pilot', name: 'Pilot adoption report', desc: 'Coverage, mapping and sign-off of the pilot page', file: 'pilot-adoption-report.md' },
+  { id: 'changelog', name: 'Release notes', desc: 'Every version: what was added, renamed, changed or removed', file: 'CHANGELOG.md' },
 ];
 /** Figma library: what it will contain, the pairing code once sent, and what the plugin reported. */
 export function figmaCard(p: MP): string {
@@ -1178,12 +1180,47 @@ export function figmaCard(p: MP): string {
     ${isServed ? '' : `<p class="faint" style="margin:0">Sending straight to Figma needs DS Studio running with <code>npm run web:serve</code>. Opened as a file, download the library and load it in the plugin instead.</p>`}</div>`;
 }
 const TYPE_COUNT = 9;
+const BUMP_TONE: Record<string, Tone> = { major: 'bad', minor: 'info', patch: 'neutral', first: 'ok', none: 'ok' };
+const CHANGE_WORD = { added: 'added', changed: 'changed', renamed: 'renamed', removed: 'removed' } as const;
+/** Versions after v1.0: what the next release would be, and every release so far. */
+export function releasesCard(p: MP): string {
+  const m = p.mvp;
+  const d = m.discovery;
+  const rs = m.releases ?? [];
+  if (!d) return '';
+  if (!rs.length) return `<div class="card" style="display:grid;gap:8px"><div class="hrow"><span class="pcl">${iconBox('tag', 32)}<span><b>Releases</b><br><span class="faint">Delivery releases version 1.0.0. After that, every change to tokens, components, brands or layouts goes out as a new version with release notes.</span></span></span>${badge('neutral', 'Not released')}</div></div>`;
+  const drop = ui_drop.has(p.id);
+  const dr = draftRelease(m, d, { dropDeprecated: drop });
+  const counts = (['added', 'renamed', 'changed', 'removed'] as const).map((k) => [k, dr.changes.filter((c) => c.kind === k).length] as const).filter(([, c]) => c);
+  const shown = dr.changes.slice(0, 8).map((c) => `<li><code>${esc(c.name)}</code> ${CHANGE_WORD[c.kind]}${c.kind === 'renamed' ? ` → <code>${esc(c.to ?? '')}</code>` : c.kind === 'changed' && c.from && c.to ? `: ${esc(c.from)} → ${esc(c.to)}` : ''}</li>`).join('');
+  const figmaOps = dr.figma.renames.length + dr.figma.removes.length + dr.figma.removeSets.length;
+  const deprecated = deprecatedNames(m);
+  const next = dr.bump === 'none'
+    ? `<span class="faint">Nothing has changed since ${esc(currentVersion(m) ?? '')}.</span>`
+    : `<div style="display:grid;gap:8px"><span class="hrow"><b>Next: ${esc(dr.version)}</b>${badge(BUMP_TONE[dr.bump] ?? 'neutral', dr.bump)}</span>
+      <span class="faint">${esc(dr.why)}. ${esc(counts.map(([k, c]) => `${c} ${CHANGE_WORD[k]}`).join(' · '))}${figmaOps ? ` · in Figma: ${n(figmaOps, 'rename or removal', 'renames or removals')}` : ''}.</span>
+      <ul style="margin:0;padding-left:18px">${shown}</ul>${dr.changes.length > 8 ? `<span class="faint" style="font-size:12px">${dr.changes.length - 8} more in the release notes.</span>` : ''}
+      <label style="display:grid;gap:4px"><span class="faint" style="font-size:12px">Notes for teams (optional)</span><textarea id="release-notes" rows="2" placeholder="What changed and why"></textarea></label>
+      ${deprecated.length ? `<label class="hrow" style="justify-content:flex-start;gap:8px"><input type="checkbox" data-action="release-drop" ${drop ? 'checked' : ''}><span>Drop ${n(deprecated.length, 'deprecated name')} (a major release)</span></label>` : ''}
+      <div class="btns">${btn('pri', `Release ${dr.version}`, { 'data-action': 'release' }, 'tag')}</div></div>`;
+  const history = [...rs].reverse().map((r) => `<div class="hrow" style="padding:6px 0;border-top:1px solid var(--line)"><span><b style="font-weight:500">${esc(r.version)}</b> <span class="faint">${esc(r.notes || `${n(r.changes.length, 'change')}`)}</span></span><span class="faint" style="font-size:12px">${esc(r.by)} · ${esc(r.at.slice(0, 10))}</span></div>`).join('');
+  return `<div class="card" style="display:grid;gap:12px"><div class="hrow"><span class="pcl">${iconBox('tag', 32)}<span><b>Releases</b><br><span class="faint">Major removes something, minor adds or renames (old names keep working until the next major), patch changes values. Tokens and the Figma library are handed over only as a released version.</span></span></span>${badge(dr.bump === 'none' ? 'ok' : 'warn', dr.bump === 'none' ? `${currentVersion(m)}, up to date` : `${currentVersion(m)}, changes waiting`)}</div>
+    ${next}<div>${history}</div></div>`;
+}
+/** Projects whose next release drops the deprecated names (a choice on screen, not saved). */
+export const ui_drop = new Set<string>();
 /** Why a deliverable can't be handed over yet, or null when it is ready. */
 export function deliverableBlock(p: MP, id: string): string | null {
   const m = p.mvp;
   const d = m.discovery;
   if (!d) return 'No discovery yet';
   if (id === 'pilot' && !m.pilot) return 'No pilot yet';
+  if (id === 'changelog' && !m.releases?.length) return 'No release yet: the first comes with delivery';
+  // After v1.0, what teams get is always a released version: changes wait for the next release.
+  if ((id === 'tokens' || id === 'figma') && unreleased(m, d)) {
+    const dr = draftRelease(m, d);
+    return `Release ${dr.version} first: ${n(dr.changes.length, 'change')} since ${currentVersion(m)}`;
+  }
   if (id === 'tokens') {
     const errs = tokenErrors(projectTokenChecks(m, d));
     if (errs.length) return `Token checks failed: ${errs[0]}`;
@@ -1197,10 +1234,12 @@ export function deliverableBlock(p: MP, id: string): string | null {
 }
 export function deliver(p: MP): View {
   const m = p.mvp;
-  const blocked = DELIVERABLES.filter((x) => deliverableBlock(p, x.id));
+  // The release notes come with delivery, so they can't hold it up.
+  const blocked = DELIVERABLES.filter((x) => x.id !== 'changelog' && deliverableBlock(p, x.id));
   return {
-    main: `${m.delivered ? stageBanner('approved', 'Delivered', `${p.client} reached M3 Defined. Phase 2 takes it to adoption.`) : blocked.length ? stageBanner('blocked', `${n(blocked.length, 'deliverable')} not ready`, blocked.map((x) => `${x.name}: ${deliverableBlock(p, x.id)}`).join(' · ')) : stageBanner('ready', 'Six deliverables ready', 'Download them, then mark the project delivered.', btn('pri', 'Mark as delivered', { 'data-action': 'deliver' }))}
+    main: `${m.delivered ? stageBanner('approved', 'Delivered', `${p.client} reached M3 Defined. Phase 2 takes it to adoption.`) : blocked.length ? stageBanner('blocked', `${n(blocked.length, 'deliverable')} not ready`, blocked.map((x) => `${x.name}: ${deliverableBlock(p, x.id)}`).join(' · ')) : stageBanner('ready', `${n(DELIVERABLES.length - 1, 'deliverable')} ready`, 'Download them, then mark the project delivered: that releases version 1.0.0.', btn('pri', 'Mark as delivered', { 'data-action': 'deliver' }))}
     ${figmaCard(p)}
+    ${releasesCard(p)}
     <div class="g2">${DELIVERABLES.map((x, i) => {
       const why = deliverableBlock(p, x.id);
       return `<div class="card" style="display:grid;gap:8px"><span class="hrow"><span class="rk">${i + 1}</span>${why ? badge('bad', 'Not ready') : badge('ok', 'Ready')}</span><b>${esc(x.name)}</b><span class="faint">${esc(why ?? x.desc)}</span><div>${btn('sec', x.file, { 'data-action': 'download', 'data-arg': x.id, disabled: !!why }, 'file')}</div></div>`;

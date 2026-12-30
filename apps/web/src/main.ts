@@ -14,6 +14,7 @@ import { specById } from './specs.ts';
 import { acceptEdit, mergeIncoming, openEdits, rejectEdit, type Incoming } from './figmaEdits.ts';
 import { syncState } from './figmaSync.ts';
 import { figmaLibrary } from './figma.ts';
+import { changelog, release } from './releases.ts';
 import {
   MVP_ROUTES,
   ROUTE_STEP,
@@ -382,7 +383,7 @@ function download(name: string, text: string, type = 'text/plain'): void {
 const fileSlug = (client: string) => client.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 function deliverable(p: MP, id: string): { file: string; text: string; type: string } | null {
   const d = p.mvp.discovery;
-  if (id === 'figma' && d && S.deliverableBlock(p, 'figma')) return null;
+  if (d && S.deliverableBlock(p, id)) return null; // nothing goes out that isn't ready, or isn't released
   if (id === 'figma' && d) return { file: `${fileSlug(p.client)}-figma-library.json`, text: JSON.stringify(figmaLibrary(p.id, p.mvp, d, (p.mvp.figma?.version ?? 0) + 1)), type: 'application/json' };
   const x = S.DELIVERABLES.find((y) => y.id === id);
   if (!d || !x) return null;
@@ -392,6 +393,7 @@ function deliverable(p: MP, id: string): { file: string; text: string; type: str
     : id === 'rationalization' ? rationalizationReport(p.client, p.mvp, d)
     : id === 'tokens' ? JSON.stringify(tokens(p.mvp, d), null, 2)
     : id === 'architecture' ? architectureReport(p.client, p.mvp, d)
+    : id === 'changelog' ? changelog(p.client, p.mvp)
     : pilotReport(p.client, p.mvp, d);
   return { file: `${p.client.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${x.file}`, text, type: id === 'tokens' ? 'application/json' : id === 'inventory' ? 'text/csv' : 'text/markdown' };
 }
@@ -1114,7 +1116,7 @@ root.addEventListener('click', (e) => {
     case 'download': {
       const x = deliverable(p, arg);
       if (x) download(x.file, x.text, x.type);
-      else if (arg === 'figma') toast(S.deliverableBlock(p, 'figma') ?? 'Nothing to download yet');
+      else toast(S.deliverableBlock(p, arg) ?? 'Nothing to download yet');
       return;
     }
     case 'download-all':
@@ -1373,13 +1375,36 @@ root.addEventListener('click', (e) => {
       touched();
       toast('Pilot signed off');
       return render();
-    case 'deliver':
+    case 'deliver': {
       m.delivered = true;
       p.published = true;
-      log(m, 'Deliverables handed over');
+      // Delivery is version 1.0.0: what comes after is compared with it.
+      const first = m.discovery && !m.releases?.length ? release(m, m.discovery, actor(), 'First release.') : null;
+      log(m, first ? `Deliverables handed over · released ${first.version}` : 'Deliverables handed over');
       touched();
-      toast(`${p.client} delivered at M3 Defined`);
+      toast(`${p.client} delivered at M3 Defined${first ? `, version ${first.version}` : ''}`);
       return render();
+    }
+    case 'release-drop': {
+      const notes = root.querySelector<HTMLTextAreaElement>('#release-notes')?.value ?? '';
+      if (S.ui_drop.has(p.id)) S.ui_drop.delete(p.id);
+      else S.ui_drop.add(p.id);
+      render();
+      const box = root.querySelector<HTMLTextAreaElement>('#release-notes');
+      if (box) box.value = notes;
+      return;
+    }
+    case 'release': {
+      if (!m.discovery) return;
+      const notes = root.querySelector<HTMLTextAreaElement>('#release-notes')?.value ?? '';
+      const r = release(m, m.discovery, actor(), notes, { dropDeprecated: S.ui_drop.has(p.id) });
+      S.ui_drop.delete(p.id);
+      if (!r) return toast('Nothing to release: no changes since the last version');
+      log(m, `Released ${r.version} · ${r.changes.length} change${r.changes.length === 1 ? '' : 's'}`);
+      touched();
+      toast(`Released ${r.version}${r.figma.renames.length + r.figma.removes.length + r.figma.removeSets.length ? '. Send the Figma library to apply its renames and removals' : ''}`);
+      return render();
+    }
   }
 });
 
