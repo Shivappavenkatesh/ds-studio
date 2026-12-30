@@ -42,8 +42,8 @@ test('the registry lists all seventeen agents and the orchestrator, with a contr
     assert.equal(a.id, i);
     assert.ok(a.name && a.job && a.reads && a.produces && a.mustNever.length, `${a.name} has a full contract`);
   });
-  assert.deepEqual(A.AGENTS.filter((a) => A.isBuilt(a.id)).map((a) => a.id), [1, 2, 5, 12]);
-  assert.ok(A.agentOf(3).aiSlots.length, 'the brand book reader is marked as needing an AI model');
+  assert.deepEqual(A.AGENTS.filter((a) => A.isBuilt(a.id)).map((a) => a.id), [1, 2, 3, 5, 12]);
+  assert.ok(A.agentOf(3).aiSlots.length, 'reading picture pages is still marked as needing an AI model');
 });
 
 test('agents run on a frozen copy: they cannot change the project', () => {
@@ -81,7 +81,8 @@ test('orchestrator: blocking questions first, then agents in order, each waiting
   assert.deepEqual(A.blockingQuestions(m), []);
   assert.equal(A.agentState(m, 1).status, 'ready');
   assert.equal(A.agentState(m, 2).status, 'blocked');
-  assert.equal(A.agentState(m, 3).status, 'not-built');
+  assert.equal(A.agentState(m, 3).status, 'ready', 'the brand book reader needs only a book');
+  assert.equal(A.agentState(m, 4).status, 'not-built');
   assert.match(A.nextStep(m).text, /site planner/i);
 });
 
@@ -142,7 +143,7 @@ test('rationalizer waits for the reviewed capture, proposes merges and never mer
   assert.ok(!('blocked' in run));
   assert.equal(JSON.stringify(r.decisions), before, 'decisions are left to the designer at Review A');
   assert.ok(run.findings.some((f) => f.id === 'map'));
-  assert.ok(run.notMeasured.some((x) => /brand book/.test(x)));
+  assert.ok(run.notMeasured.some((x) => /brand book/.test(x)), 'with no book read, it says only the website is compared');
 });
 
 test('colors that look the same are proposed as one; spacing snaps to the scale', () => {
@@ -166,10 +167,10 @@ test('build verifier checks every gate after consolidation and links to the evid
   assert.match(run.summary, /Gate 1: .* · Gate 2: .* · Gate 3: /);
 });
 
-test('run ready agents stops at the first one waiting on a person', () => {
+test('run ready agents runs what it can; an agent waiting on a person holds up only the agents that need it', () => {
   const m = captured();
   const ran = A.runReady(m, 'Ana', AT);
-  assert.deepEqual(ran, [1], 'the site planner ran; its page list now waits for the designer');
+  assert.deepEqual(ran, [1, 3], 'the site planner ran and waits for the designer; the brand book reader doesn’t need its output');
   assert.equal(A.agentState(m, 1).status, 'waiting');
   A.approveAgent(m, 1, 'Ana', AT);
   assert.deepEqual(A.runReady(m, 'Ana', AT), [2]);

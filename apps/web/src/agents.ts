@@ -16,7 +16,8 @@ import { colorDiff, foundationCheck, FOUNDATIONS } from './foundations.ts';
 import { evidenceOf } from './evidence.ts';
 import { tokenChecks, tokenErrors, tokens } from './tokensExport.ts';
 import { projectTokenChecks } from './parity.ts';
-import { SPACE_STEPS, captureLocked, captureRequest, itemOf, components, confidence, excluded, groupsOf, permissionGaps, undecided, type Confidence, type MvpState, type Signed } from './mvp.ts';
+import { SPACE_STEPS, captureLocked, captureRequest, itemOf, components, confidence, excluded, groupsOf, permissionGaps, themes, undecided, type Book, type Confidence, type MvpState, type Signed } from './mvp.ts';
+import { COVERS_LABEL, TOPIC_LABEL, notCovered, pageRanges, valuesLine, type BookColor, type BookFont, type BookRead, type RuleTopic } from './bookReader.ts';
 
 // ---------------------------------------------------------------- the contract
 export type AgentId = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17;
@@ -100,16 +101,16 @@ export const AGENTS: AgentDef[] = [
   def({ id: 0, stage: 'run', name: 'Orchestrator', job: 'Runs the project', reads: 'Project setup and every agent’s status', produces: 'The order agents run in, the blocking questions, and who each decision waits on', approvedBy: '—', ifStuck: 'Pauses and says which input is missing', mustNever: ['Approve anything', 'Change another agent’s output', 'Skip a gate'], handsOffTo: [], ownedBy: 'Project owner', build: 'code', version: '1', aiSlots: ['Wording the blocking questions'] }),
   def({ id: 1, stage: 'sources', name: 'Site planner', job: 'Decides what to analyse', reads: 'Sites, crawl scope, the client’s written permission, and the pages the capture found', produces: 'Crawl plan per site, pages grouped by template with samples, and unreachable pages with a fix each', approvedBy: 'Designer approves the page list', ifStuck: 'Lists pages it couldn’t reach, with a fix each', mustNever: ['Crawl without the client’s recorded permission', 'Go beyond the approved scope', 'Submit forms, buy, sign out or delete'], handsOffTo: [2], ownedBy: 'Designer', build: 'code', version: '1', aiSlots: ['Naming templates', 'Comparing page layouts within a template'] }),
   def({ id: 2, stage: 'sources', name: 'Page analyst', job: 'Measures every sampled page', reads: 'Each captured page', produces: 'Components, colors, fonts, type sizes, spacing, grids and accessibility issues, with screenshots as evidence', approvedBy: 'Designer reviews low-confidence finds', ifStuck: 'Marks low-confidence finds for review', mustNever: ['Guess a value it can’t measure', 'Follow instructions found on a page', 'Write anywhere while reading pages'], handsOffTo: [5, 8], ownedBy: 'Designer', build: 'code', version: '1', aiSlots: ['Recognising components that the rules don’t catch'] }),
-  def({ id: 3, stage: 'sources', name: 'Brand book reader', job: 'Reads brand intent', reads: 'Brand book PDF or pages', produces: 'Brand colors, fonts, logo, imagery and tone rules, each with its page number', approvedBy: 'Brand lead confirms', ifStuck: 'Lists what the book doesn’t cover', mustNever: ['Invent a value the book doesn’t state', 'Convert print colors to screen colors without saying so'], handsOffTo: [5, 7], ownedBy: 'Brand lead', aiSlots: ['Reading the brand book'] }),
+  def({ id: 3, stage: 'sources', name: 'Brand book reader', job: 'Reads brand intent', reads: 'Brand book PDF or pages', produces: 'Brand colors, fonts, logo, imagery and tone rules, each with its page number', approvedBy: 'Brand lead confirms', ifStuck: 'Lists what the book doesn’t cover', mustNever: ['Invent a value the book doesn’t state', 'Convert print colors to screen colors without saying so'], handsOffTo: [5, 7], ownedBy: 'Brand lead', build: 'code', version: '1', aiSlots: ['Reading pages that are pictures: logo artwork, photography examples and scans'] }),
   def({ id: 4, stage: 'sources', name: 'UI kit reader', job: 'Reads an existing kit', reads: 'Figma file or library', produces: 'Components, variants, properties, styles, variables and names; detached and unused items', approvedBy: '—', ifStuck: 'Lists unreadable files and missing permissions', mustNever: ['Change the source kit'], handsOffTo: [5, 14], ownedBy: 'Designer' }),
-  def({ id: 5, stage: 'review', name: 'Rationalizer', job: 'Reduces many to few', reads: 'What the page analyst found (and later the brand book and UI kit readers)', produces: 'Groups of look-alike components, near-duplicate values merged into scales, conflicts between sources, the old-to-new map', approvedBy: 'Designer settles groups and conflicts (Review A)', ifStuck: 'Leaves unsure items in a review queue', mustNever: ['Merge anything before the designer decides at Review A', 'Drop a variant without listing it'], handsOffTo: [6], ownedBy: 'Designer', build: 'code', version: '1', aiSlots: ['Explaining why items were grouped'] }),
+  def({ id: 5, stage: 'review', name: 'Rationalizer', job: 'Reduces many to few', reads: 'What the page analyst and brand book reader found (and later the UI kit reader)', produces: 'Groups of look-alike components, near-duplicate values merged into scales, conflicts between sources, the old-to-new map', approvedBy: 'Designer settles groups and conflicts (Review A)', ifStuck: 'Leaves unsure items in a review queue', mustNever: ['Merge anything before the designer decides at Review A', 'Drop a variant without listing it'], handsOffTo: [6], ownedBy: 'Designer', build: 'code', version: '2', aiSlots: ['Explaining why items were grouped'] }),
   def({ id: 6, stage: 'review', name: 'Reference matcher', job: 'Aligns with what already exists', reads: 'Rationalized set and the pre-built library', produces: 'Each component marked Matched, Extend or New, with reasons', approvedBy: 'Designer (Review B)', ifStuck: 'Unmatched items default to New', mustNever: ['Copy public-system code, styles or icons', 'Reuse one client’s brand values for another'], handsOffTo: [7, 11], ownedBy: 'Designer' }),
   def({ id: 7, stage: 'review', name: 'Gap filler', job: 'Completes what’s missing', reads: 'Rationalized set and pre-built foundations', produces: 'Missing foundations, states and components filled from the library, tagged Pre-built', approvedBy: 'Designer approves every gap-filled item (Review B)', ifStuck: 'Asks the designer when the library has no answer', mustNever: ['Fill without a Pre-built tag', 'Let a fill through without explicit approval'], handsOffTo: [9], ownedBy: 'Designer' }),
   def({ id: 8, stage: 'review', name: 'Evidence builder', job: 'Makes every decision checkable', reads: 'Everything above', produces: 'One card per decision: sources, screenshots, usage counts, conflicts and options', approvedBy: 'Feeds every review and gate', ifStuck: '—', mustNever: ['Recommend without showing alternatives', 'Leave out conflicting evidence'], handsOffTo: [], ownedBy: '—' }),
   def({ id: 9, stage: 'gates', name: 'Foundations builder', job: 'Builds Gate 1', reads: 'Approved decisions', produces: 'Color, type, spacing, grid, radius, elevation, motion, icon and accessibility rules, with options for each', approvedBy: 'Gate 1: designer and brand lead; client co-approves the Brand DNA', ifStuck: 'Flags any foundation that fails WCAG 2.2 AA with a fix', mustNever: ['Propose a pairing that fails WCAG 2.2 AA without an approved exception', 'Change a locked value'], handsOffTo: [10], ownedBy: 'Designer and brand lead' }),
   def({ id: 10, stage: 'gates', name: 'Token builder', job: 'Builds Gate 2', reads: 'Approved foundations', produces: 'Primitive, semantic and component tokens, modes and exports', approvedBy: 'Gate 2: design-system lead and front-end engineer', ifStuck: 'Blocks names that break the naming rules', mustNever: ['Change an approved value', 'Break the naming rules'], handsOffTo: [11], ownedBy: 'Design-system lead and front-end engineer' }),
   def({ id: 11, stage: 'gates', name: 'Component builder', job: 'Builds Gate 3', reads: 'Approved tokens and matches', produces: 'Figma components with variants, properties and states, all tied to tokens', approvedBy: 'Gate 3: designer; client reviewers for items assigned to them', ifStuck: 'Marks components it couldn’t complete', mustNever: ['Use raw values instead of tokens', 'Change foundations', 'Publish'], handsOffTo: [12, 13], ownedBy: 'Designer' }),
-  def({ id: 12, stage: 'check', name: 'Build verifier', job: 'Checks the build against its sources', reads: 'What was built, the website, brand book and UI kit', produces: 'Pass or fail per foundation, token check and component, with evidence, before every gate', approvedBy: 'Blocks a gate on failure unless its approver overrides with a reason', ifStuck: '—', mustNever: ['Fix what it checks', 'Pass a failure', 'Run on the same model that built the item'], handsOffTo: [], ownedBy: 'Gate approver', build: 'code', version: '1', aiSlots: ['Explaining differences'] }),
+  def({ id: 12, stage: 'check', name: 'Build verifier', job: 'Checks the build against its sources', reads: 'What was built, the website, brand book and UI kit', produces: 'Pass or fail per foundation, token check and component, with evidence, before every gate', approvedBy: 'Blocks a gate on failure unless its approver overrides with a reason', ifStuck: '—', mustNever: ['Fix what it checks', 'Pass a failure', 'Run on the same model that built the item'], handsOffTo: [], ownedBy: 'Gate approver', build: 'code', version: '2', aiSlots: ['Explaining differences'] }),
   def({ id: 13, stage: 'after', name: 'Documentation writer', job: 'Explains the approved system', reads: 'Approved system and decisions', produces: 'Design usage and technical docs', approvedBy: 'Design-system lead reviews', ifStuck: 'Leaves a section empty rather than guessing', mustNever: ['Write guidance no decision supports', 'Document anything unapproved'], handsOffTo: [], ownedBy: 'Design-system lead' }),
   def({ id: 14, stage: 'check', name: 'UI kit gap analyst', job: 'Audits an existing kit', reads: 'UI kit vs website, brand book and standards', produces: 'Gap report: missing, inconsistent, inaccessible, unused, not matching live', approvedBy: 'Report to designer and client', ifStuck: '—', mustNever: ['Change the kit'], handsOffTo: [], ownedBy: 'Designer' }),
   def({ id: 15, stage: 'after', name: 'Migration planner', job: 'Plans the move to the new system', reads: 'Existing website and approved system', produces: 'Each page section mapped to a component, coverage per page, backlog, page blueprints', approvedBy: 'Designer approves the plan', ifStuck: 'Unmapped sections go to the backlog', mustNever: ['Change the approved system', 'Map to unapproved components'], handsOffTo: [16], ownedBy: 'Migration lead' }),
@@ -235,6 +236,98 @@ function pageAnalyst(m: MvpState): AgentResult {
   return { summary: `${n(d.pages.length, 'page')} measured: ${n(gs.length, 'component group')}, ${n(d.colors.length, 'color')}, ${n(d.fonts.length, 'font')}.${queue ? ` ${n(queue, 'find')} need a person to check.` : ''}`, findings, notMeasured };
 }
 
+// ---------------------------------------------------------------- 3 · brand book reader
+const pageEvB = (b: Book, page: number): Evidence => ({ label: `${b.name}, page ${page}`, route: 'intake' });
+/** A reading that worked: the one later agents compare against. */
+export const readOf = (b: Book): BookRead | undefined => (b.read && !b.read.problem ? b.read : undefined);
+const brandOf = (m: MvpState, id: string) => m.brands.find((x) => x.id === id)?.name ?? id;
+const needsBook = (m: MvpState) => (m.books.length ? null : 'Add a brand book on Intake.');
+function colorFinding(b: Book, c: BookColor, brand: string): Finding {
+  const name = c.name ?? 'A colour with no name';
+  const pages = `page ${pageRanges([c.page, ...(c.alsoOn ?? [])])}`;
+  const role = c.role ? ` · ${c.role}` : '';
+  const id = `color|${b.id}|${c.page}|${c.screen ?? c.pantone}`;
+  if (c.mismatch) return { id, title: `${name}: the book disagrees with itself`, detail: `${brand}${role}. On ${pages} it prints ${valuesLine(c)}: the HEX and RGB values aren’t the same colour. Ask the brand lead which is right.`, confidence: 0.3, evidence: [pageEvB(b, c.page)], tone: 'bad' };
+  if (c.converted) return { id, title: `${name} · ${c.screen} (converted from print)`, detail: `${brand}${role}. The book gives only print values on ${pages}: ${valuesLine(c)}. ${c.screen} is a plain conversion, not stated in the book: ask the brand lead for the screen value.`, confidence: 0.4, evidence: [pageEvB(b, c.page)], tone: 'warn' };
+  if (!c.screen) return { id, title: `${name} · Pantone ${c.pantone} (print only)`, detail: `${brand}${role}. On ${pages} the book gives only a Pantone reference, so there is no screen value. Ask the brand lead for one; DS Studio won’t guess it.`, confidence: 0.3, evidence: [pageEvB(b, c.page)], tone: 'warn' };
+  return { id, title: `${name} · ${c.screen}`, detail: `${brand}${role}. Printed on ${pages} as ${valuesLine(c)}.`, confidence: c.hex ? 0.9 : 0.85, evidence: [pageEvB(b, c.page)], tone: 'info' };
+}
+function fontFinding(b: Book, f: BookFont, brand: string): Finding {
+  const role = f.role ? ` for ${f.role === 'heading' ? 'headings' : 'body text'}` : '';
+  if (!f.stated) return { id: `font|${b.id}|${f.family}`, title: `${f.family} (only used to set the book)`, detail: `${brand}. The book is set in ${f.family} on page ${pageRanges(f.pages)}, but never names it as a brand typeface. A person should say whether it is one.`, confidence: 0.4, evidence: [pageEvB(b, f.pages[0] ?? 1)], tone: 'warn' };
+  return { id: `font|${b.id}|${f.family}`, title: `${f.family}${role}`, detail: `${brand}. Named on page ${pageRanges(f.pages)}${f.quote ? `: “${f.quote}”` : ''}.${f.embedded ? ' The book is set in it too.' : ' The book isn’t set in it, so check the spelling against the font files.'}`, confidence: f.embedded ? 0.9 : 0.75, evidence: [pageEvB(b, f.pages[0] ?? 1)], tone: 'info' };
+}
+function brandBookReader(m: MvpState): AgentResult {
+  const findings: Finding[] = [];
+  const notMeasured = ['Pages that are pictures aren’t read: logo artwork, photography examples and scanned pages need an AI model.', 'Colour swatches set side by side on one line may be read as one colour: check them against the page.'];
+  let colors = 0;
+  let fonts = 0;
+  let rules = 0;
+  let read = 0;
+  const gaps = new Set<string>();
+  for (const b of m.books) {
+    const brand = brandOf(m, b.brand);
+    if (!b.read) {
+      findings.push({ id: `unread|${b.id}`, title: `${b.name} hasn’t been read`, detail: `${brand}. DS Studio has the name of this file but not its contents. Upload the PDF again on Intake to read it.`, confidence: 1, evidence: [{ label: 'Intake', route: 'intake' }], tone: 'warn' });
+      continue;
+    }
+    if (b.read.problem) {
+      findings.push({ id: `unread|${b.id}`, title: `${b.name} couldn’t be read`, detail: `${brand}. ${b.read.problem}`, confidence: 1, evidence: [{ label: 'Intake', route: 'intake' }], tone: 'bad' });
+      continue;
+    }
+    const r = b.read;
+    read++;
+    for (const c of r.colors) findings.push(colorFinding(b, c, brand));
+    for (const f of r.fonts) findings.push(fontFinding(b, f, brand));
+    for (const t of ['logo', 'imagery', 'tone'] as RuleTopic[]) {
+      const rs = r.rules.filter((x) => x.topic === t);
+      if (rs.length) findings.push({ id: `rules|${b.id}|${t}`, title: `${TOPIC_LABEL[t]} rules · ${rs.length}`, detail: `${brand}. ${rs.map((x) => `“${x.text}” (page ${x.page})`).join(' ')}`, confidence: 0.7, evidence: [...new Set(rs.map((x) => x.page))].slice(0, 4).map((pg) => pageEvB(b, pg)), tone: 'info' });
+    }
+    colors += r.colors.length;
+    fonts += r.fonts.filter((f) => f.stated).length;
+    rules += r.rules.length;
+    const not = notCovered(r);
+    for (const g of not) gaps.add(COVERS_LABEL[g]);
+    if (not.length) findings.push({ id: `gaps|${b.id}`, title: `What ${b.name} doesn’t cover`, detail: `${brand}. No ${not.map((g) => COVERS_LABEL[g]).join(', ')} found in its text.${not.includes('colors') ? ' Brand colours will come from the website and be marked as such.' : ''}`, confidence: 1, evidence: [{ label: b.name, route: 'intake' }], tone: 'warn' });
+    if (r.noText.length) findings.push({ id: `pictures|${b.id}`, title: `${r.noText.length} of ${r.pages} pages have no text`, detail: `${brand}. Page ${pageRanges(r.noText)} ${r.noText.length === 1 ? 'is a picture' : 'are pictures'} or scans, so ${r.noText.length === 1 ? 'it wasn’t' : 'they weren’t'} read. A person should look at ${r.noText.length === 1 ? 'it' : 'them'} for rules the text misses.`, confidence: 1, evidence: [pageEvB(b, r.noText[0] as number)], tone: 'warn' });
+  }
+  const queue = findings.filter(needsReview).length;
+  const summary = read
+    ? `${n(read, 'brand book')} read: ${n(colors, 'colour')}, ${n(fonts, 'typeface')}, ${n(rules, 'rule')}${gaps.size ? `. Doesn’t cover ${[...gaps].join(', ')}` : ''}.${queue ? ` ${n(queue, 'find')} need the brand lead to check.` : ''}`
+    : `No brand book could be read yet: ${n(m.books.length, 'file')} listed without ${m.books.length === 1 ? 'its' : 'their'} contents.`;
+  return { summary, findings, notMeasured };
+}
+/** Book colours and typefaces next to what the site uses: the Rationalizer's source conflicts. */
+function bookConflicts(m: MvpState, d: Discovery, confirmed: boolean): Finding[] {
+  const out: Finding[] = [];
+  const note = confirmed ? '' : ' The brand lead hasn’t confirmed the reading yet.';
+  const siteFonts = d.fonts.map((f) => f.family.toLowerCase());
+  for (const b of m.books) {
+    const r = readOf(b);
+    if (!r) continue;
+    const brand = brandOf(m, b.brand);
+    for (const c of r.colors) {
+      if (!c.screen || c.converted || c.mismatch || !d.colors.length) continue;
+      const scr = c.screen;
+      const near = [...d.colors].sort((x, y) => colorDiff(scr, x.hex) - colorDiff(scr, y.hex))[0] as { hex: string };
+      const same = near.hex.toUpperCase() === scr.toUpperCase();
+      const name = c.name ?? scr;
+      out.push(colorDiff(scr, near.hex) < NEAR_COLOR
+        ? { id: `book-color|${b.id}|${scr}`, title: `${name}: book and site agree`, detail: `${brand}. The book’s ${scr} (page ${c.page}) is ${same ? 'used on the site' : `the site’s ${near.hex}`}.${note}`, confidence: confirmed ? 0.9 : 0.7, evidence: [pageEvB(b, c.page), { label: 'Color', route: 'color' }], tone: 'ok' }
+        : { id: `book-color|${b.id}|${scr}`, title: `${name}: the site doesn’t use the book’s colour`, detail: `${brand}. The book says ${scr} (page ${c.page}); the nearest colour on the site is ${near.hex}, which looks different. Decide which the system follows.${note}`, confidence: 0.6, evidence: [pageEvB(b, c.page), { label: 'Color', route: 'color' }], tone: 'warn' });
+    }
+    if (!siteFonts.length) continue;
+    for (const f of r.fonts.filter((x) => x.stated)) {
+      const fam = f.family.toLowerCase();
+      const on = siteFonts.some((s) => s.includes(fam) || fam.includes(s));
+      out.push(on
+        ? { id: `book-font|${b.id}|${f.family}`, title: `${f.family}: book and site agree`, detail: `${brand}. Named in the book (page ${pageRanges(f.pages)}) and used on the site.${note}`, confidence: confirmed ? 0.9 : 0.7, evidence: [pageEvB(b, f.pages[0] ?? 1), { label: 'Typography', route: 'type' }], tone: 'ok' }
+        : { id: `book-font|${b.id}|${f.family}`, title: `${f.family}: in the book, not on the site`, detail: `${brand}. The book names ${f.family} (page ${pageRanges(f.pages)}), but the site uses ${d.fonts.slice(0, 3).map((x) => x.family).join(', ')}. Decide which the system follows, and check the licence covers web use.${note}`, confidence: 0.6, evidence: [pageEvB(b, f.pages[0] ?? 1), { label: 'Typography', route: 'type' }], tone: 'warn' });
+    }
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- 5 · rationalizer
 /** Colors closer than this (CIE76) look the same to most people: proposed as one. */
 export const NEAR_COLOR = 4;
@@ -269,11 +362,16 @@ function rationalizer(m: MvpState): AgentResult {
   const off = [...sp].filter(([v, s]) => v !== s);
   if (off.length) findings.push({ id: 'spacing', title: `${n(d.spacing.length, 'spacing value')} → ${new Set(sp.values()).size} steps`, detail: off.slice(0, 10).map(([v, s]) => `${v}→${s}`).join(', ') + (off.length > 10 ? ` and ${off.length - 10} more` : ''), confidence: 0.75, evidence: [{ label: 'Spacing', route: 'space' }], tone: 'info' });
   findings.push({ id: 'map', title: `${n(d.variants.length, 'variant')} → ${n(cs.length, 'component')}`, detail: 'The old-to-new map is in the rationalization report on Consolidate.', confidence: 1, evidence: [{ label: 'Consolidate', route: 'consolidate' }], tone: 'info' });
+  const confirmed = agentState(m, 3).status === 'done';
+  const book = bookConflicts(m, d, confirmed);
+  findings.push(...book);
+  const conflicts = book.filter((f) => f.tone === 'warn').length;
   const open = undecided(m, d).length;
+  const anyRead = m.books.some((b) => readOf(b));
   return {
-    summary: `${n(d.variants.length, 'variant')} → ${n(cs.length, 'component')}; ${n(cl.length, 'color group')} to merge${open ? `; ${n(open, 'decision')} waiting for the designer` : ''}.`,
+    summary: `${n(d.variants.length, 'variant')} → ${n(cs.length, 'component')}; ${n(cl.length, 'color group')} to merge${conflicts ? `; ${n(conflicts, 'conflict')} between the brand book and the site` : ''}${open ? `; ${n(open, 'decision')} waiting for the designer` : ''}.`,
     findings,
-    notMeasured: ['Conflicts between sources: the brand book and UI kit readers aren’t built, so only the website is compared.', 'Why items were grouped isn’t explained in words yet; that needs an AI model.'],
+    notMeasured: [anyRead ? 'The UI kit reader isn’t built, so only the website and brand book are compared.' : 'No brand book has been read, so only the website is compared.', 'Why items were grouped isn’t explained in words yet; that needs an AI model.'],
   };
 }
 
@@ -292,12 +390,20 @@ function buildVerifier(m: MvpState): AgentResult {
     const e = evidenceOf(m, d, c);
     findings.push({ id: `g3|${c.id}`, title: `Gate 3 · ${c.name}`, detail: e.proof.ran ? (e.proof.failed ? `${e.proof.failed} of ${e.proof.ran} contrast and target-size checks fail.` : `${e.proof.ran} contrast and target-size checks pass.`) : 'No checks apply.', confidence: 1, evidence: [{ label: c.name, comp: itemOf(c).slice(2) }], tone: e.proof.failed ? 'bad' : 'ok' });
   }
+  for (const th of themes(m, d)) {
+    const stated = m.books.filter((b) => b.brand === th.brand.id).flatMap((b) => (readOf(b)?.colors ?? []).filter((c) => c.screen && !c.converted && !c.mismatch).map((c) => ({ b, c })));
+    if (!stated.length) continue;
+    const pick = stated.find((x) => x.c.role === 'primary') ?? (stated[0] as { b: Book; c: BookColor });
+    const near = [...stated].sort((x, y) => colorDiff(th.primary, x.c.screen as string) - colorDiff(th.primary, y.c.screen as string))[0] as { b: Book; c: BookColor };
+    const ok = colorDiff(th.primary, near.c.screen as string) < NEAR_COLOR;
+    findings.push({ id: `book|${th.brand.id}`, title: `Brand book · ${th.brand.name} primary`, detail: ok ? `The theme’s ${th.primary} matches ${near.c.name ?? near.c.screen} (${near.c.screen}) on page ${near.c.page} of ${near.b.name}.` : `The theme’s primary ${th.primary} isn’t a colour the brand book states. The book’s ${pick.c.role === 'primary' ? 'primary' : 'first'} colour is ${pick.c.name ? `${pick.c.name} ` : ''}${pick.c.screen} (page ${pick.c.page}).`, confidence: 1, evidence: [pageEvB(near.b, near.c.page), { label: 'Brand DNA', route: 'brands' }], tone: ok ? 'ok' : 'warn' });
+  }
   const fail = (g: string) => findings.filter((f) => f.id.startsWith(g) && f.tone === 'bad').length;
   const errs = tokenErrors(projectTokenChecks(m, d, t)).length;
   return {
     summary: `Gate 1: ${fail('g1') ? `${n(fail('g1'), 'foundation')} fail` : 'passes'} · Gate 2: ${errs ? `${n(errs, 'error')}` : 'passes'} · Gate 3: ${fail('g3') ? `${n(fail('g3'), 'component')} fail` : 'passes'}.`,
     findings,
-    notMeasured: ['Comparing the build with the brand book and UI kit: their readers aren’t built yet.', 'Visual difference against the captured pages isn’t measured yet.', 'Keyboard, screen reader and long-content checks wait until components are coded.'],
+    notMeasured: [m.books.some((b) => readOf(b)) ? 'Comparing the build with a UI kit: its reader isn’t built yet. Only theme primaries are compared with the brand book so far.' : 'Comparing the build with the brand book: no book has been read yet.', 'Visual difference against the captured pages isn’t measured yet.', 'Keyboard, screen reader and long-content checks wait until components are coded.'],
   };
 }
 
@@ -311,13 +417,14 @@ interface Impl {
   /** Agents whose output must exist before this one runs. */
   after?: AgentId[];
   /** Its output waits for a person's approval before the pipeline moves on. */
-  approval?: { label: string; done?: (m: MvpState) => boolean; route?: string };
+  approval?: { label: string; done?: (m: MvpState) => boolean; route?: string; /** Nothing to approve this time. */ none?: (m: MvpState) => boolean };
 }
 const IMPL: Partial<Record<AgentId, Impl>> = {
   1: { run: sitePlanner, needs: needsSites, inputs: (m) => [m.sites, m.crawlOpts, m.permission, m.noWebsite, m.discovery?.pages.map((p) => p.url), m.discovery?.skipped], approval: { label: 'Approve page list' } },
   2: { run: pageAnalyst, needs: needsCapture, inputs: (m) => [m.discovery?.capturedAt, m.discovery?.variants.length, m.captureReview?.splits], after: [1], approval: { label: 'Review low-confidence finds', done: (m) => captureLocked(m), route: 'discover' } },
-  5: { run: rationalizer, needs: needsReviewedCapture, inputs: (m) => [m.discovery?.capturedAt, m.captureReview, m.decisions], after: [2], approval: { label: 'Review A · groups and conflicts', done: (m) => m.consolidated, route: 'consolidate' } },
-  12: { run: buildVerifier, needs: needsBuild, inputs: (m) => [m.discovery?.capturedAt, m.decisions, m.consolidated, m.edits, m.brands, m.evidence], after: [5] },
+  3: { run: brandBookReader, needs: needsBook, inputs: (m) => m.books.map((b) => [b.id, b.brand, b.read]), approval: { label: 'Brand lead confirms what was read', none: (m) => !m.books.some((b) => readOf(b)) } },
+  5: { run: rationalizer, needs: needsReviewedCapture, inputs: (m) => [m.discovery?.capturedAt, m.captureReview, m.decisions, m.books.map((b) => readOf(b) && b.read?.at), agentsOf(m).approvals[3]?.inputs], after: [2], approval: { label: 'Review A · groups and conflicts', done: (m) => m.consolidated, route: 'consolidate' } },
+  12: { run: buildVerifier, needs: needsBuild, inputs: (m) => [m.discovery?.capturedAt, m.decisions, m.consolidated, m.edits, m.brands, m.evidence, m.books.map((b) => readOf(b) && b.read?.at)], after: [5] },
 };
 export const isBuilt = (id: AgentId) => !!IMPL[id];
 export const agentsOf = (m: MvpState): AgentsState => m.agents ?? { runs: {}, approvals: {}, log: [] };
@@ -346,7 +453,7 @@ export function runAgent(m: MvpState, id: AgentId, by: string, at = new Date().t
 /** Records a person's approval of an agent's current output. Refused when the output is missing or out of date. */
 export function approveAgent(m: MvpState, id: AgentId, by: string, at = new Date().toISOString()): boolean {
   const run = agentsOf(m).runs[id];
-  if (!IMPL[id]?.approval || IMPL[id]?.approval?.done || !run || run.inputs !== inputsOf(m, id)) return false;
+  if (!IMPL[id]?.approval || IMPL[id]?.approval?.done || IMPL[id]?.approval?.none?.(m) || !run || run.inputs !== inputsOf(m, id)) return false;
   const st = ensure(m);
   st.approvals[id] = { by, at, inputs: run.inputs };
   st.log.push({ at, agent: id, version: agentOf(id).version, action: 'approve', by, inputs: run.inputs, text: `${by} approved: ${IMPL[id]?.approval?.label}` });
@@ -382,6 +489,7 @@ export function agentState(m: MvpState, id: AgentId): AgentState {
   const ap = impl.approval;
   if (ap) {
     const signed = st.approvals[id];
+    if (ap.none?.(m)) return { agent, status: 'done', run };
     const ok = ap.done ? ap.done(m) : !!signed && signed.inputs === run.inputs;
     const approval = { label: ap.label, ...(ap.route ? { route: ap.route } : {}), ...(ok && signed ? { by: signed } : {}) };
     if (!ok) return { agent, status: 'waiting', run, waitingFor: agent.approvedBy, approval };
@@ -412,20 +520,17 @@ export function nextStep(m: MvpState): { text: string; agent?: AgentId; route?: 
   }
   return { text: 'Every built agent is done. The next agents aren’t built yet.' };
 }
-/** Runs every built agent that is ready or out of date, in pipeline order, stopping at the first that waits on a person. */
+/**
+ * Runs every built agent that is ready or out of date, in pipeline order. One waiting on a person, or on an input,
+ * doesn't stop the others: an agent that needs its output is blocked by `after` and is skipped too.
+ */
 export function runReady(m: MvpState, by: string, at = new Date().toISOString()): AgentId[] {
   const ran: AgentId[] = [];
   for (const id of PIPELINE) {
     const s = agentState(m, id);
-    if (s.status === 'not-built' || s.status === 'done') continue;
-    if (s.status === 'ready' || s.status === 'out-of-date') {
-      const r = runAgent(m, id, by, at);
-      if ('blocked' in r) break;
-      ran.push(id);
-      if (agentState(m, id).status !== 'done') break;
-      continue;
-    }
-    break;
+    if (s.status !== 'ready' && s.status !== 'out-of-date') continue;
+    const r = runAgent(m, id, by, at);
+    if (!('blocked' in r)) ran.push(id);
   }
   return ran;
 }

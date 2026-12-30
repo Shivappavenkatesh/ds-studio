@@ -16,7 +16,8 @@ import { parityCheck, projectTokenChecks } from './parity.ts';
 import { currentVersion, deprecatedNames, draftRelease, unreleased } from './releases.ts';
 import { linkState, sendable, type GuestLink } from './guest.ts';
 import { when } from './guestPage.ts';
-import type { FigmaEdit, Origin } from './mvp.ts';
+import { COVERS_LABEL, bookLine, notCovered } from './bookReader.ts';
+import type { Book, FigmaEdit, Origin } from './mvp.ts';
 import { tokens, countTokens, tokenChecks, tokenErrors } from './tokensExport.ts';
 import { preview } from './preview.ts';
 import { capturedCard } from './captured.ts';
@@ -276,7 +277,15 @@ export function intake(p: MP): View {
   const m = p.mvp;
   const locked = m.crawl !== undefined || !!m.discovery;
   const brandSel = (id: string) => `<select id="${id}" aria-label="Brand">${m.brands.map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select>`;
-  const books = m.books.map((b) => `<div class="srow"><div class="sh">${iconBox('book', 32)}<span class="sm"><b style="font-weight:500">${esc(b.name)}</b><span class="faint">${esc(brandName(m, b.brand))} · ${fmtSize(b.size)}${b.pages ? ` · ${b.pages} pages` : ''}</span></span><span class="sa">${locked ? '' : btn('ghost', '', { 'data-action': 'book-remove', 'data-arg': b.id, 'aria-label': `Remove ${b.name}` }, 'x')}</span></div></div>`).join('');
+  const readBtn = (b: Book, label: string) => `<label class="btn ghost" style="position:relative">${icon('upload', 16)}${esc(label)}<input type="file" accept=".pdf,application/pdf" data-upload="book-read" data-book="${esc(b.id)}" aria-label="${esc(`${label}: ${b.name}`)}" style="position:absolute;inset:0;opacity:0;cursor:pointer"></label>`;
+  const readLine = (b: Book) => {
+    const r = b.read;
+    if (!r) return `<span class="faint" style="font-size:12px">Not read: DS Studio has the file name, not its contents.</span>`;
+    if (r.problem) return `<span class="bad" style="font-size:12px">${esc(r.problem)}</span>`;
+    const not = notCovered(r);
+    return `<span class="faint" style="font-size:12px">${icon('check', 12)} Read: ${esc(bookLine(r))}${not.length ? ` · doesn’t cover ${esc(not.map((g) => COVERS_LABEL[g]).join(', '))}` : ''}${r.noText.length ? ` · ${r.noText.length} picture ${r.noText.length === 1 ? 'page' : 'pages'} not read` : ''}</span>`;
+  };
+  const books = m.books.map((b) => `<div class="srow"><div class="sh">${iconBox('book', 32)}<span class="sm"><b style="font-weight:500">${esc(b.name)}</b><span class="faint">${esc(brandName(m, b.brand))} · ${fmtSize(b.size)}${b.pages ? ` · ${b.pages} pages` : ''}</span>${readLine(b)}</span><span class="sa">${!b.read || b.read.problem ? readBtn(b, b.read ? 'Try another copy' : 'Read the PDF') : ''}${locked ? '' : btn('ghost', '', { 'data-action': 'book-remove', 'data-arg': b.id, 'aria-label': `Remove ${b.name}` }, 'x')}</span></div></div>`).join('');
   const missing = m.brands.filter((b) => !m.books.some((x) => x.brand === b.id));
   const sites = m.sites.map((s, i) => `<div class="srow"><div class="sh">${iconBox('globe', 32)}<span class="sm"><b style="font-weight:500">${esc(hostOf(s.url))}</b><span class="faint">${esc(SITE_TYPES.find((t) => t.id === s.type)?.label ?? s.type)} · ${esc(brandName(m, s.brand))}${s.scope ? ` · ${esc(scopeLine(s.scope))}` : ''}</span></span><span class="sa">${locked ? '' : `${btn('ghost', 'Scope', { 'data-action': 'scope-open', 'data-arg': i, 'aria-label': `Crawl scope for ${hostOf(s.url)}` }, 'sliders')}${btn('ghost', '', { 'data-action': 'site-remove', 'data-arg': i, 'aria-label': `Remove ${s.url}` }, 'x')}`}</span></div></div>`).join('');
   const opt = m.optional.map((o) => `<span class="chip" style="display:inline-flex;align-items:center;gap:6px;cursor:default">${esc(o.name)} <span class="faint">${{ uikit: 'UI kit', docs: 'Docs', library: 'Library' }[o.kind]}</span>${locked ? '' : `<button type="button" class="btn ghost" style="height:20px;padding:0 2px" data-action="opt-remove" data-arg="${esc(o.id)}" aria-label="Remove">${icon('x', 12)}</button>`}</span>`).join('');

@@ -64,6 +64,8 @@ export interface Book {
   size: number;
   brand: string;
   pages?: number;
+  /** What the brand book reader found in the file. Only the findings are kept, never the PDF. */
+  read?: import('./bookReader.ts').BookRead;
 }
 export type ItemStatus = 'draft' | 'review' | 'approved' | 'rejected';
 export interface Comment {

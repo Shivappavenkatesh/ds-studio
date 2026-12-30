@@ -65,6 +65,8 @@ import { agents as agentsView } from './agentScreens.ts';
 import { peopleUI, peopleView, type PeopleData } from './peopleScreens.ts';
 import { LEVELS, approvalOf, canApprove, canEdit, levelFor, roleOf, type Approval, type Person } from './roles.ts';
 import { agentOf, approveAgent, runAgent, runReady, type AgentId } from './agents.ts';
+import { pdfText } from './pdfText.ts';
+import { bookLine, readBook } from './bookReader.ts';
 import { acceptOpenGaps, addUpload, decideGap, hasManual, manualOf, removeUpload, retagUpload, setSiteScope, startManual, togglePreset, withManual, type GapDecision } from './mvp.ts';
 import { SPECS as LIBRARY } from './specs.ts';
 import { recordEvidence } from './evidence.ts';
@@ -853,6 +855,23 @@ function close(a: string, b: string): boolean {
   const v = (h: string, i: number) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16);
   return Math.abs(v(a, 0) - v(b, 0)) + Math.abs(v(a, 1) - v(b, 1)) + Math.abs(v(a, 2) - v(b, 2)) < 48;
 }
+/** Agent 3's reading of one uploaded brand book. Only what it finds is kept, never the file. */
+async function readBookFile(p: MP, id: string, f: File): Promise<void> {
+  const pdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
+  const text = pdf ? await pdfText(new Uint8Array(await f.arrayBuffer())) : { pages: [], fonts: [], problem: 'Only PDFs are read. Export the brand book as a PDF and upload it again.' };
+  const r = readBook(text);
+  const m = p.mvp;
+  const b = m.books.find((x) => x.id === id);
+  if (!b) return;
+  b.read = r;
+  if (r.pages) b.pages = r.pages;
+  const line = bookLine(r);
+  log(m, r.problem ? `Couldn’t read ${b.name}: ${r.problem}` : `Read ${b.name}: ${line}`);
+  p.updated = 'just now';
+  toast(r.problem ? `Couldn’t read ${b.name}` : `Read ${b.name}: ${line}`);
+  render();
+}
+
 async function addShots(p: MP, files: File[]): Promise<void> {
   const m = p.mvp;
   const spec = (document.getElementById('up-spec') as HTMLSelectElement | null)?.value ?? '';
@@ -909,11 +928,21 @@ root.addEventListener('change', (e) => {
   const m = p.mvp;
   if (el.dataset.upload === 'book') {
     const brand = (document.getElementById('book-brand') as HTMLSelectElement | null)?.value ?? m.brands[0]?.id ?? '';
-    for (const x of files) m.books.push({ id: `bk${Date.now().toString(36)}${m.books.length}`, name: x.name, size: x.size, brand });
+    for (const x of files) {
+      const id = `bk${Date.now().toString(36)}${m.books.length}`;
+      m.books.push({ id, name: x.name, size: x.size, brand });
+      void readBookFile(p, id, x);
+    }
     log(m, `Added ${files.length === 1 ? f.name : `${files.length} brand books`}`);
     p.updated = 'just now';
     toast(`${files.length === 1 ? f.name : `${files.length} files`} added as ${m.brands.find((b) => b.id === brand)?.name ?? ''} brand book`);
     render();
+    return;
+  }
+  if (el.dataset.upload === 'book-read' && el.dataset.book) {
+    const b = m.books.find((x) => x.id === el.dataset.book);
+    if (b && f.name !== b.name) toast(`Reading ${f.name} as ${b.name}`);
+    void readBookFile(p, el.dataset.book, f);
     return;
   }
   if (el.dataset.upload === 'capture') {
