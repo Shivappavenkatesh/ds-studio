@@ -11,6 +11,7 @@ import { A11Y_META, KIND_META, KINDS, PAGE_TYPES, SCOPE_MAX, SITE_TYPES, SKIP_ME
 import { figmaLibrary, summarize as librarySummary } from './figma.ts';
 import { BUTTON_VARIANT } from './figmaComponents.ts';
 import { openEdits, pendingReverts } from './figmaEdits.ts';
+import { syncState } from './figmaSync.ts';
 import type { FigmaEdit, Origin } from './mvp.ts';
 import { tokens, countTokens, tokenChecks, tokenErrors } from './tokensExport.ts';
 import { preview } from './preview.ts';
@@ -1153,14 +1154,18 @@ export function figmaCard(p: MP): string {
   const f = m.figma;
   const isServed = served();
   const vars = Object.values(sum.variables).reduce((a, b) => a + b, 0);
-  const state = f?.report ? (f.report.failed || f.report.mismatches ? badge('warn', 'Applied with issues') : badge('ok', 'In Figma')) : f?.pulled ? badge('info', 'Received in Figma') : f ? badge('info', 'Waiting for Figma') : badge('neutral', 'Not sent');
+  const sync = syncState(f);
+  const state = badge(sync.tone, sync.label);
   const what = `<div class="g3">
       <div style="display:grid;gap:2px"><span class="faint" style="font-size:12px">Variables</span><b style="font-weight:500">${vars}</b><span class="faint" style="font-size:12px">Color: ${n(sum.modes.Color?.length ?? 0, "brand mode")} · Responsive: ${esc((sum.modes.Responsive ?? []).join(', '))}</span></div>
       <div style="display:grid;gap:2px"><span class="faint" style="font-size:12px">Text styles</span><b style="font-weight:500">${sum.textStyles}</b><span class="faint" style="font-size:12px">${TYPE_COUNT} steps × ${sum.modes.Responsive?.length ?? 0} layouts</span></div>
       <div style="display:grid;gap:2px"><span class="faint" style="font-size:12px">Components</span><b style="font-weight:500">${sum.componentSets.length}</b><span class="faint" style="font-size:12px">${esc(sum.componentSets.join(', '))}</span></div></div>
     <span class="faint" style="font-size:12px">Pages: ${esc(sum.pages.join(' · '))}. The Responsive layouts page has a screen per layout and one per brand, built from the components.</span>`;
   const steps = f && !f.file ? pairingSteps(f.code, !!f.pulled) : '';
-  const done = f?.report ? `<div class="note ${f.report.failed || f.report.mismatches ? 'warn' : 'ok'}">${icon(f.report.failed || f.report.mismatches ? 'alert' : 'check', 16)}<span>Linked to <b>${esc(f.report.file || 'a Figma file')}</b>: update ${f.report.rev ?? f.rev ?? 1} applied, ${f.report.done} operations${f.report.skipped ? `, ${f.report.skipped} already there` : ''}. Verified ${f.report.checked} checks, ${f.report.mismatches} mismatches${f.report.failed ? `, ${f.report.failed} failed` : ''}${f.report.warnings ? ` · ${n(f.report.warnings, 'warning')} in the plugin log (usually a font Figma does not have)` : ''}.</span></div>` : '';
+  // What the plugin found when it re-read the file, for whoever sent the library.
+  const shown = sync.issues.slice(0, 10);
+  const list = shown.length ? `<details style="margin-top:6px"><summary style="cursor:pointer">What doesn’t match (${sync.issues.length}${sync.issues.length === 50 ? '+' : ''})</summary><ul style="margin:6px 0 0;padding-left:18px">${shown.map((x) => `<li><code>${esc(x)}</code></li>`).join('')}</ul>${sync.issues.length > shown.length ? `<span class="faint" style="font-size:12px">${sync.issues.length - shown.length} more in the plugin log.</span>` : ''}</details>` : '';
+  const done = f?.report ? `<div class="note ${sync.tone === 'ok' ? 'ok' : sync.tone === 'warn' ? 'warn' : 'info'}">${icon(sync.tone === 'ok' ? 'check' : 'alert', 16)}<span>${esc(sync.detail)}${list}</span></div>` : '';
   return `<div class="card" style="display:grid;gap:12px"><div class="hrow"><span class="pcl">${iconBox('layers', 32)}<span><b>Figma library</b><br><span class="faint">The approved system, built in Figma by the DS Studio plugin: brand and layout modes, text styles, responsive components.</span></span></span>${state}</div>
     ${what}${steps}${done}
     <div class="btns">${isServed ? btn('pri', f?.file ? 'Send update' : f ? 'Send again' : 'Send to Figma', { 'data-action': 'figma-send' }, 'share') : ''}${btn(isServed ? 'sec' : 'pri', 'Download for the plugin (.json)', { 'data-action': 'download', 'data-arg': 'figma' }, 'file')}</div>

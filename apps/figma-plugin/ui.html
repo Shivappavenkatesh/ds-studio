@@ -78,6 +78,8 @@
   const post = (type, payload) => parent.postMessage({ pluginMessage: { type, payload } }, '*');
   // Pairing: the library comes from DS Studio by code; the result goes back so the app can show it.
   let paired = null, fileName = '', lastResult = null;
+  // Which update from DS Studio is loaded (0: a file or pasted text, whose result DS Studio can't be told about).
+  let loadedRev = 0, loadedVersion = 0;
   const server = () => $('server').value.replace(/\/+$/, '');
   // Pulls the latest library for the code. With apply, applies it straight away (an update to a paired file).
   let applyAfterLoad = false, watchTimer = 0;
@@ -88,6 +90,7 @@
       if (!res.ok) throw new Error(res.status === 404 ? 'No library for that code. Send it again from DS Studio.' : `DS Studio answered ${res.status}`);
       const data = await res.json();
       paired = { code, project: data.project, rev: data.rev || 1 };
+      loadedRev = paired.rev;
       parent.postMessage({ pluginMessage: { type: 'pair', pair: JSON.stringify({ code, server: server(), project: data.project }) } }, '*');
       log(`Received ${data.project} (update ${paired.rev}) from DS Studio`, 'ok');
       $('update').hidden = true;
@@ -146,11 +149,11 @@
 
   $('file').addEventListener('change', async (e) => {
     const f = e.target.files[0]; if (!f) return;
-    try { post('load', JSON.parse(await f.text())); }
+    try { loadedRev = 0; post('load', JSON.parse(await f.text())); }
     catch (err) { log('Could not read file: ' + err, 'bad'); }
   });
   $('loadPaste').onclick = () => {
-    try { post('load', JSON.parse($('paste').value)); }
+    try { loadedRev = 0; post('load', JSON.parse($('paste').value)); }
     catch (err) { log('Pasted text is not valid JSON: ' + err, 'bad'); }
   };
   $('apply').onclick =() => { $('status').textContent = 'Applying…'; post('apply'); };
@@ -187,6 +190,7 @@
       return;
     }
     if (m.type === 'loaded') {
+      loadedVersion = m.version || 0;
       $('meta').textContent = `${m.projectId} · version ${m.version} · ${m.ops} operations`;
       ['apply','verify','undo'].forEach((id) => $(id).disabled = false);
       $('summary').hidden = true;
@@ -207,7 +211,15 @@
     } else if (m.type === 'verify') {
       log(m.mismatches.length ? `Verify: ${m.mismatches.length} mismatches of ${m.checked} checks` : `Verify: ${m.checked} checks · 0 mismatches`, m.mismatches.length ? 'bad' : 'ok');
       m.mismatches.slice(0, 50).forEach((x) => log('  ' + x, 'bad'));
-      if (lastResult && lastResult.label === 'Apply') { report({ done: lastResult.done, skipped: lastResult.skipped, failed: lastResult.failed.length, warnings: lastResult.warnings.length, checked: m.checked, mismatches: m.mismatches.length }); lastResult = null; }
+      // Every check of a library that came from DS Studio goes back to it, so whoever sent it sees what the file has.
+      const applied = lastResult && lastResult.label === 'Apply' ? lastResult : null;
+      lastResult = null;
+      if (paired && loadedRev) {
+        const issues = [...(applied ? applied.failed.map((f) => `Failed: ${f.key}: ${f.error}`) : []), ...m.mismatches].slice(0, 50);
+        report({ kind: applied ? 'apply' : 'verify', rev: loadedRev, version: loadedVersion, done: applied ? applied.done : 0, skipped: applied ? applied.skipped : 0, failed: applied ? applied.failed.length : 0, warnings: applied ? applied.warnings.length : 0, checked: m.checked, mismatches: m.mismatches.length, issues });
+      } else if (applied) {
+        log('This library was loaded from a file, so DS Studio can’t confirm it. To have the result checked in DS Studio, send it from there and enter the pairing code.', 'warn');
+      }
     } else if (m.type === 'summary') {
       const cols = Object.entries(m.variables).map(([c, n]) => `${esc(c)} ${n}`).join(' · ');
       const total = Object.values(m.variables).reduce((a, b) => a + b, 0);

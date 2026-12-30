@@ -187,18 +187,24 @@ async function gate(req, res, url) {
   return false;
 }
 const sessions = new Map(); // code → { project, payload, at, pulled, report, rev }
-// Pairings survive a server restart, so a Figma file paired yesterday still receives updates.
-const store = join(tmpdir(), 'ds-studio-figma-pairings.json');
-try {
-  for (const [k, v] of JSON.parse(readFileSync(store, 'utf8'))) sessions.set(k, v);
-} catch {
-  /* first run */
+// Pairings survive a server restart, so a Figma file paired yesterday still receives updates. They live in the data
+// folder, beside the projects: the system temp folder gets cleaned. A store left there by an older version is read once.
+const dataDir = process.env.DS_STUDIO_DATA || join(homedir(), '.ds-studio');
+const store = join(dataDir, 'figma-pairings.json');
+for (const file of [store, join(tmpdir(), 'ds-studio-figma-pairings.json')]) {
+  try {
+    for (const [k, v] of JSON.parse(readFileSync(file, 'utf8'))) sessions.set(k, v);
+    break;
+  } catch {
+    /* not there: first run */
+  }
 }
 let saveTimer = null;
 const persist = () => {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try {
+      mkdirSync(dataDir, { recursive: true });
       writeFileSync(store, JSON.stringify([...sessions]));
     } catch {
       /* not fatal: pairings just won't survive a restart */
@@ -208,7 +214,6 @@ const persist = () => {
 const TTL = 24 * 60 * 60 * 1000;
 
 // Projects: one workspace file, written whole and atomically (to a temp file, then renamed over the old one).
-const dataDir = process.env.DS_STUDIO_DATA || join(homedir(), '.ds-studio');
 const projectsFile = join(dataDir, 'projects.json');
 const readProjects = () => {
   try {
@@ -417,7 +422,10 @@ const handler = async (req, res) => {
     if (url.pathname === '/api/figma/report' && req.method === 'POST') {
       if (!s) return json(res, 404, { error: 'Unknown or expired code' });
       const r = JSON.parse(await body(req, 64 * 1024));
-      s.report = { file: String(r.file ?? ''), done: Number(r.done) || 0, skipped: Number(r.skipped) || 0, failed: Number(r.failed) || 0, warnings: Number(r.warnings) || 0, checked: Number(r.checked) || 0, mismatches: Number(r.mismatches) || 0, rev: Number(r.rev) || s.rev, at: new Date().toISOString() };
+      // What the plugin found when it re-read the file: counts, plus the first lines of what failed or doesn't match,
+      // so whoever sent the library sees them in DS Studio. rev says which update the plugin had loaded.
+      const issues = (Array.isArray(r.issues) ? r.issues : []).slice(0, 50).map((x) => String(x ?? '').slice(0, 300));
+      s.report = { kind: r.kind === 'verify' ? 'verify' : 'apply', file: String(r.file ?? '').slice(0, 300), done: Number(r.done) || 0, skipped: Number(r.skipped) || 0, failed: Number(r.failed) || 0, warnings: Number(r.warnings) || 0, checked: Number(r.checked) || 0, mismatches: Number(r.mismatches) || 0, issues, rev: Number(r.rev) || s.rev, version: Number(r.version) || null, at: new Date().toISOString() };
       persist();
       return json(res, 200, { ok: true });
     }

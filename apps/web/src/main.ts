@@ -12,6 +12,7 @@ import { FOUNDATIONS, applyFix, foundationCheck } from './foundations.ts';
 import { approvalBlock, builders, recordDocs, specFingerprint, type DocPage } from './componentDocs.ts';
 import { specById } from './specs.ts';
 import { acceptEdit, mergeIncoming, openEdits, rejectEdit, type Incoming } from './figmaEdits.ts';
+import { syncState } from './figmaSync.ts';
 import { figmaLibrary } from './figma.ts';
 import {
   MVP_ROUTES,
@@ -531,13 +532,17 @@ function pollFigma(id: string): void {
           const st = (await res.json()) as { pulled: boolean; report: NonNullable<FigmaSend['report']> | null; changes: Incoming[] | null; changesAt: string | null };
           let changed = st.pulled !== !!f.pulled;
           f.pulled = st.pulled;
-          if (st.report && !f.report) {
+          // Every new check counts, not just the first: a re-apply or a Verify replaces what the card shows.
+          if (st.report && st.report.at !== f.report?.at) {
             f.report = st.report;
             if (st.report.file) f.file = st.report.file;
-            // What this send drew is now what Figma has.
-            if (!st.report.failed) f.applied = { ...(f.applied ?? {}), ...(f.sent ?? {}) };
-            log(p.mvp, `Figma library applied to ${st.report.file || 'a Figma file'} · ${st.report.mismatches} mismatches`);
-            toast(`${p.client}: library applied in Figma`);
+            const sync = syncState(f);
+            // What this send drew is now what Figma has, once the plugin confirms this very update.
+            if (sync.id === 'verified' || (sync.id === 'issues' && !st.report.failed)) f.applied = { ...(f.applied ?? {}), ...(f.sent ?? {}) };
+            if (sync.id !== 'older') {
+              log(p.mvp, `Figma: ${sync.detail}`);
+              toast(`${p.client}: ${sync.label.toLowerCase()}`);
+            }
             changed = true;
           }
           if (st.changes && st.changesAt && st.changesAt !== f.changesAt && p.mvp.discovery) {

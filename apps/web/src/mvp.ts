@@ -101,7 +101,8 @@ export interface FigmaSend {
   ops: number;
   sentAt: string;
   pulled?: boolean;
-  report?: { file: string; done: number; skipped: number; failed: number; warnings: number; checked: number; mismatches: number; rev?: number; at: string };
+  /** The plugin's last check of the file: after an apply, or a Verify on its own. rev: the update it had loaded. */
+  report?: { kind?: 'apply' | 'verify'; file: string; done: number; skipped: number; failed: number; warnings: number; checked: number; mismatches: number; issues?: string[]; rev?: number; version?: number | null; at: string };
   /** Component id → fingerprint of what this send drew. */
   sent?: Record<string, string>;
   /** Component id → fingerprint confirmed in Figma by the plugin's last report. */
