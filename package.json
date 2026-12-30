@@ -18,11 +18,14 @@
     "build:acme": "node apps/cli/src/main.ts build examples/acme/brand.json --out out/acme",
     "check:acme": "node apps/cli/src/main.ts check out/acme/model.json",
     "test": "npm run -s plugin:build && node --test \"packages/**/test/*.test.ts\" \"apps/**/test/*.test.ts\"",
-    "typecheck": "tsc -p tsconfig.json && tsc -p apps/playground/tsconfig.json && tsc -p apps/web/tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p apps/playground/tsconfig.json && tsc -p apps/web/tsconfig.json && tsc -p apps/capture/tsconfig.json",
     "plugin:build": "tsc -p apps/figma-plugin/tsconfig.json",
     "verify": "npm run typecheck && npm test && npm run build:acme && npm run playground:build && npm run web:build",
     "playground:build": "node apps/playground/build.mjs",
-    "web:build": "node apps/web/build.mjs"
+    "web:build": "node apps/web/build.mjs",
+    "web:serve": "node apps/web/serve.mjs",
+    "web:user": "node apps/web/users.mjs",
+    "capture": "node apps/capture/src/main.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

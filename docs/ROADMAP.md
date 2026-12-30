@@ -23,9 +23,15 @@
 - [ ] Space / Shape / Elevation / Motion tabs; foundations doc export
 
 ## Phase 2 — Components
-- [ ] Golden component + evaluator loop; tiered builds; batch review
+- [x] Component catalog (Starter · Product · Enterprise) and plan by channel (`planComponents`)
+- [x] Golden Button review: variants × states per mode, channel adaptations, deterministic evaluator (`reviewGolden`)
+- [x] Docs writer from templates in three voices, page checklist, scoped terminology changes (`generateDocs`)
+- [x] Web screens 07 plan · 08 golden review · 09 docs
+- [ ] Figma op compiler for components (component sets, variants, bindings)
+- [ ] Tiered builds of the remaining components; batch review
+- [ ] LLM docs writer and evaluator behind the same shapes
 - [ ] Reference pattern library (3–4 open-source systems) and the Expert review lenses
-- [ ] Docs writer, white-label docs site, client report, handoff
+- [ ] White-label docs site, client report
 
 ## Later
 Adoption analytics · Uplift (gap analysis) · Email, iCVA, native and hybrid mobile adapters ·

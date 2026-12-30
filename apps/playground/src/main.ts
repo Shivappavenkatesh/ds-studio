@@ -8,7 +8,7 @@ import { buildNew, GateBlockedError, toCSS, toDTCG, type BuildResult } from '#pi
 import { STARTER_RULES, type Finding } from '#knowledge';
 import { MIN_RATIO } from '#engines';
 import type { ChannelId, Conflict, DSModel, ModeId, SemanticToken } from '#model';
-import { CHANNEL_OPTIONS, PRESETS, PRESET_LABELS, toInput, type PlayState } from './presets.ts';
+import { CHANNEL_OPTIONS, PRESETS, PRESET_LABELS, sourceLabel, toInput, type PlayState } from './presets.ts';
 
 const STORE_KEY = 'ds-studio-playground-v1';
 const TABS = ['color', 'type', 'scales', 'standards', 'history', 'export'] as const;
@@ -283,7 +283,7 @@ function intakeHTML(out: Extract<Outcome, { kind: 'intake' }>): string {
   return `<div class="banner"><b>Intake gate:</b> ${esc(out.message)}. Pick one value per conflict — the pipeline continues as soon as all are resolved.</div>${out.conflicts
     .map(
       (c) => `<div class="card"><h3>${esc(c.kind === 'color' ? 'Color' : 'Typeface')} · ${esc(c.role)}</h3><div class="why">${esc(c.note ?? '')}</div><div class="cand">${c.candidates
-        .map((x) => `<button type="button" data-resolve="${esc(c.id)}" data-v="${esc(x.value)}">${c.kind === 'color' ? `<span class="dot" style="background:${esc(x.value)}"></span>` : ''}<span><b>${esc(x.value)}</b><br><span class="why">${x.sourceId === 'src-book' ? 'Brand guidelines · rank 1' : 'Client website · rank 2'}</span></span></button>`)
+        .map((x) => `<button type="button" data-resolve="${esc(c.id)}" data-v="${esc(x.value)}">${c.kind === 'color' ? `<span class="dot" style="background:${esc(x.value)}"></span>` : ''}<span><b>${esc(x.value)}</b><br><span class="why">${esc(sourceLabel(state, x.sourceId))}</span></span></button>`)
         .join('')}</div></div>`,
     )
     .join('')}`;

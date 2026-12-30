@@ -9,7 +9,7 @@ const input = async (): Promise<BrandInput> =>
 
 test('Acme builds end to end with every gate approved and zero standards errors', async () => {
   const res = buildNew(await input(), { rules: await loadStarterRules(), clock: () => 'T' });
-  assert.deepEqual(res.model.approvals.map((a) => a.stage), ['setup', 'intake', 'dna', 'foundations']);
+  assert.deepEqual(res.model.approvals.map((a) => a.stage), ['setup', 'intake', 'dna', 'foundations', 'components', 'docs']);
   assert.equal(res.report.summary.errors, 0);
   assert.ok(res.store.history.slice(1).every((v) => v.patch?.author && v.patch.reason));
   assert.equal(res.model.brand.dna?.colors.find((c) => c.role === 'primary')?.hex, '#2B59C3');
