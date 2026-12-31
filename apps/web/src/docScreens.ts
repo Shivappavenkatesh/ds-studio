@@ -393,5 +393,5 @@ export function backlogSection(p: MP): string {
   return tableCard(title('Backlog'), ['Found on the sites', 'Pages', 'Variants', 'Why it’s here'], list.map(({ c, why }) => [`<b style="font-weight:500">${esc(c.name)}</b>${c.layer === 'pharma' ? ` ${badge('info', 'Pharma')}` : ''}`, String(c.pages), String(c.variants.length), `<span class="faint">${esc(why)}</span>`]), 'Not built in this release. The page count says which to build next; three or more pages asking for the same one sends it to the system.');
 }
 /** Found components a system component replaces are listed under it, not on their own. */
-export const listedOnTheirOwn = <C extends { kind: Spec['kinds'][number]; role?: string; splitFrom?: string }>(cs: C[]) => cs.filter((c) => !specFor(c));
+export const listedOnTheirOwn = <C extends { kind: Spec['kinds'][number]; role?: string; splitFrom?: string; libSpec?: string }>(cs: C[]) => cs.filter((c) => !specFor(c));
 export { lines, tick };

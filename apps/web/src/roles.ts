@@ -117,6 +117,9 @@ export function approvalMarks(project: unknown): Map<string, Approval> {
     const cr = obj(m.captureReview);
     if (cr?.lockedAt) out.set(`capture:${String(cr.lockedAt)}`, 'review');
     if (m.consolidated) out.set('consolidated', 'review');
+    const mt = obj(m.matches);
+    if (mt?.lockedAt) out.set(`matches:${String(mt.lockedAt)}:${String(mt.lockedBy)}`, 'review');
+    for (const [id, s] of Object.entries(obj(mt?.decisions) ?? {})) out.set(`match:${id}:${JSON.stringify(s)}`, 'review');
     for (const [id, s] of Object.entries(obj(obj(m.agents)?.approvals) ?? {})) out.set(`agent:${id}:${JSON.stringify(s)}`, 'review');
     for (const [id, d] of Object.entries(obj(m.docs) ?? {})) {
       const doc = obj(d);

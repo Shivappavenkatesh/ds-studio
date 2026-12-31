@@ -356,9 +356,9 @@ export const SPECS: Spec[] = ORDER.map((id) => all.find((s) => s.id === id))
 /** Safety components: every one must reach Stable for the phase 4 gate. */
 export const SAFETY_IDS = ['isi', 'boxed-warning', 'safety-callout'];
 export const specById = (id: string): Spec | undefined => SPECS.find((s) => s.id === id);
-/** The spec that replaces a found component, if any. Components the team split off or added stay their own. */
-export const specFor = (c: { kind: Kind; role?: string; splitFrom?: string }): Spec | undefined =>
-  c.splitFrom ? undefined : SPECS.find((s) => s.kinds.includes(c.kind) && (!s.roles || (c.role !== undefined && s.roles.includes(c.role))));
+/** The spec that replaces a found component, if any: the designer's call at Review B, else by kind and role. Components the team split off stay their own unless the designer says otherwise. */
+export const specFor = (c: { kind: Kind; role?: string; splitFrom?: string; libSpec?: string }): Spec | undefined =>
+  c.libSpec !== undefined ? (c.libSpec ? specById(c.libSpec) : undefined) : c.splitFrom ? undefined : SPECS.find((s) => s.kinds.includes(c.kind) && (!s.roles || (c.role !== undefined && s.roles.includes(c.role))));
 /** The choice option a found role becomes. */
 export function optionFor(s: Spec, role: string): { choice: Choice; option: ChoiceOption } | undefined {
   for (const choice of s.choices) {

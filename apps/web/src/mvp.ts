@@ -377,6 +377,8 @@ export interface MvpState {
   guest?: import('./guest.ts').GuestState;
   /** Agent runs, people's approvals of their output, and the agents' audit log. See agents.ts. */
   agents?: import('./agents.ts').AgentsState;
+  /** Review B: the reference matcher's calls, as the designer settled them. */
+  matches?: import('./matcher.ts').MatchesState;
   proofReviews?: ProofReviews;
   delivered: boolean;
   log: { at: string; text: string }[];
@@ -642,6 +644,8 @@ export interface Component {
   addedOn?: string;
   /** Split off by the team from another group in the capture review. */
   splitFrom?: string;
+  /** Review B: the library component it is built from, or '' when the designer made it New. */
+  libSpec?: string;
 }
 /** The proposed components once the capture review (renames, exclusions, additions) and keep/merge decisions are applied. */
 /** The proof components in this system: a found component they replace, or a named reviewer's request. */
@@ -650,7 +654,7 @@ export const systemSpecs = (m: MvpState, d: Discovery): Spec[] => {
   return SPECS.filter((s) => cs.some((c) => specFor(c) === s) || !!m.docs?.[s.id]?.request);
 };
 /** The review item a found component belongs to: its proof component's, if one replaces it. */
-export const itemOf = (c: Pick<Component, 'id' | 'kind' | 'role' | 'splitFrom'>) => `c-${specFor(c)?.id ?? c.id}`;
+export const itemOf = (c: Pick<Component, 'id' | 'kind' | 'role' | 'splitFrom' | 'libSpec'>) => `c-${specFor(c)?.id ?? c.id}`;
 export function components(m: MvpState, d: Discovery): Component[] {
   const gs = groupsOf(m, d).filter((g) => !excluded(m, g.id));
   const merged = gs.filter((g) => g.decide && m.decisions[g.id] === 'merge' && !excluded(m, g.decide.into));
@@ -662,7 +666,11 @@ export function components(m: MvpState, d: Discovery): Component[] {
       return { id: g.id, name: reviewOf(m, g.id)?.name ?? g.name, kind: g.kind, role: g.role, layer: g.layer, variants, pages: extra.length ? pagesWith(d, new Set(variants.map((v) => v.id))).length : g.pages, ...(g.split ? { splitFrom: g.split.from } : {}) };
     });
   const added: Component[] = (m.captureReview?.added ?? []).map((a) => ({ id: a.id, name: a.name, kind: a.kind, role: 'added', layer: KIND_META[a.kind].layer, variants: [], pages: 1, addedOn: a.page }));
-  return [...found, ...added];
+  const calls = m.matches?.decisions ?? {};
+  return [...found, ...added].map((c) => {
+    const dec = calls[c.id];
+    return dec ? { ...c, libSpec: dec.call === 'new' ? '' : (dec.spec ?? '') } : c;
+  });
 }
 /** Which component replaces a found variant. */
 export function componentFor(m: MvpState, d: Discovery, variantId: string): Component | undefined {

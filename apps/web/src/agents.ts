@@ -17,6 +17,8 @@ import { evidenceOf } from './evidence.ts';
 import { tokenChecks, tokenErrors, tokens } from './tokensExport.ts';
 import { projectTokenChecks } from './parity.ts';
 import { SPACE_STEPS, captureLocked, captureRequest, itemOf, components, confidence, excluded, groupsOf, permissionGaps, themes, undecided, type Book, type Confidence, type MvpState, type Signed } from './mvp.ts';
+import { CALL_LABEL, LOOK_LABEL, matches, matchesLocked } from './matcher.ts';
+import { specById } from './specs.ts';
 import { COVERS_LABEL, TOPIC_LABEL, notCovered, pageRanges, valuesLine, type BookColor, type BookFont, type BookRead, type RuleTopic } from './bookReader.ts';
 
 // ---------------------------------------------------------------- the contract
@@ -104,7 +106,7 @@ export const AGENTS: AgentDef[] = [
   def({ id: 3, stage: 'sources', name: 'Brand book reader', job: 'Reads brand intent', reads: 'Brand book PDF or pages', produces: 'Brand colors, fonts, logo, imagery and tone rules, each with its page number', approvedBy: 'Brand lead confirms', ifStuck: 'Lists what the book doesn’t cover', mustNever: ['Invent a value the book doesn’t state', 'Convert print colors to screen colors without saying so'], handsOffTo: [5, 7], ownedBy: 'Brand lead', build: 'code', version: '1', aiSlots: ['Reading pages that are pictures: logo artwork, photography examples and scans'] }),
   def({ id: 4, stage: 'sources', name: 'UI kit reader', job: 'Reads an existing kit', reads: 'Figma file or library', produces: 'Components, variants, properties, styles, variables and names; detached and unused items', approvedBy: '—', ifStuck: 'Lists unreadable files and missing permissions', mustNever: ['Change the source kit'], handsOffTo: [5, 14], ownedBy: 'Designer' }),
   def({ id: 5, stage: 'review', name: 'Rationalizer', job: 'Reduces many to few', reads: 'What the page analyst and brand book reader found (and later the UI kit reader)', produces: 'Groups of look-alike components, near-duplicate values merged into scales, conflicts between sources, the old-to-new map', approvedBy: 'Designer settles groups and conflicts (Review A)', ifStuck: 'Leaves unsure items in a review queue', mustNever: ['Merge anything before the designer decides at Review A', 'Drop a variant without listing it'], handsOffTo: [6], ownedBy: 'Designer', build: 'code', version: '2', aiSlots: ['Explaining why items were grouped'] }),
-  def({ id: 6, stage: 'review', name: 'Reference matcher', job: 'Aligns with what already exists', reads: 'Rationalized set and the pre-built library', produces: 'Each component marked Matched, Extend or New, with reasons', approvedBy: 'Designer (Review B)', ifStuck: 'Unmatched items default to New', mustNever: ['Copy public-system code, styles or icons', 'Reuse one client’s brand values for another'], handsOffTo: [7, 11], ownedBy: 'Designer' }),
+  def({ id: 6, stage: 'review', name: 'Reference matcher', job: 'Aligns with what already exists', reads: 'Rationalized set and the pre-built library', produces: 'Each component marked Matched, Extend or New, with reasons', approvedBy: 'Designer (Review B)', ifStuck: 'Unmatched items default to New', mustNever: ['Copy public-system code, styles or icons', 'Reuse one client’s brand values for another'], handsOffTo: [7, 11], ownedBy: 'Designer', build: 'code', version: '1', aiSlots: ['Comparing each look visually with the library’s, beyond its role'] }),
   def({ id: 7, stage: 'review', name: 'Gap filler', job: 'Completes what’s missing', reads: 'Rationalized set and pre-built foundations', produces: 'Missing foundations, states and components filled from the library, tagged Pre-built', approvedBy: 'Designer approves every gap-filled item (Review B)', ifStuck: 'Asks the designer when the library has no answer', mustNever: ['Fill without a Pre-built tag', 'Let a fill through without explicit approval'], handsOffTo: [9], ownedBy: 'Designer' }),
   def({ id: 8, stage: 'review', name: 'Evidence builder', job: 'Makes every decision checkable', reads: 'Everything above', produces: 'One card per decision: sources, screenshots, usage counts, conflicts and options', approvedBy: 'Feeds every review and gate', ifStuck: '—', mustNever: ['Recommend without showing alternatives', 'Leave out conflicting evidence'], handsOffTo: [], ownedBy: '—' }),
   def({ id: 9, stage: 'gates', name: 'Foundations builder', job: 'Builds Gate 1', reads: 'Approved decisions', produces: 'Color, type, spacing, grid, radius, elevation, motion, icon and accessibility rules, with options for each', approvedBy: 'Gate 1: designer and brand lead; client co-approves the Brand DNA', ifStuck: 'Flags any foundation that fails WCAG 2.2 AA with a fix', mustNever: ['Propose a pairing that fails WCAG 2.2 AA without an approved exception', 'Change a locked value'], handsOffTo: [10], ownedBy: 'Designer and brand lead' }),
@@ -375,6 +377,29 @@ function rationalizer(m: MvpState): AgentResult {
   };
 }
 
+// ---------------------------------------------------------------- 6 · reference matcher
+function referenceMatcher(m: MvpState): AgentResult {
+  const d = m.discovery as Discovery;
+  const xs = matches(m, d);
+  const findings: Finding[] = xs.map(({ comp: c, proposal: p }) => {
+    const lib = p.call === 'new' ? 'its own component' : `the library’s ${specById(p.spec ?? '')?.name ?? p.spec}`;
+    return {
+      id: `match|${c.id}`,
+      title: `${c.name} → ${lib} · ${CALL_LABEL[p.call]}`,
+      detail: `${p.reasons.join(' ')}${p.looks.length ? ` For each of ${p.looks.map((r) => `“${r}”`).join(', ')}, the designer decides: ${LOOK_LABEL.nearest.toLowerCase()}, or ${LOOK_LABEL.add.toLowerCase()}.` : ''}`,
+      confidence: p.confidence,
+      evidence: [{ label: c.name, comp: itemOf(c).slice(2) }, { label: 'Review B', route: 'components' }],
+      tone: p.call === 'matched' ? 'ok' : p.call === 'extend' ? 'warn' : 'info',
+    };
+  });
+  const k = (c: 'matched' | 'extend' | 'new') => xs.filter((x) => x.proposal.call === c).length;
+  return {
+    summary: `${n(xs.length, 'component')}: ${k('matched')} Matched, ${k('extend')} Extend, ${k('new')} New. Built from DS Studio’s own library: structure and role tokens only, with values from this project’s foundations.`,
+    findings,
+    notMeasured: ['Looks are compared by their role, not by measuring each variant’s sizes, states and spacing against the library’s.', 'Only DS Studio’s own library is searched: the reference repository of agency and public systems isn’t built yet.'],
+  };
+}
+
 // ---------------------------------------------------------------- 12 · build verifier
 const needsBuild = (m: MvpState) => (m.discovery && m.consolidated ? null : 'Confirm consolidation first: there is nothing built to check yet.');
 function buildVerifier(m: MvpState): AgentResult {
@@ -424,6 +449,7 @@ const IMPL: Partial<Record<AgentId, Impl>> = {
   2: { run: pageAnalyst, needs: needsCapture, inputs: (m) => [m.discovery?.capturedAt, m.discovery?.variants.length, m.captureReview?.splits], after: [1], approval: { label: 'Review low-confidence finds', done: (m) => captureLocked(m), route: 'discover' } },
   3: { run: brandBookReader, needs: needsBook, inputs: (m) => m.books.map((b) => [b.id, b.brand, b.read]), approval: { label: 'Brand lead confirms what was read', none: (m) => !m.books.some((b) => readOf(b)) } },
   5: { run: rationalizer, needs: needsReviewedCapture, inputs: (m) => [m.discovery?.capturedAt, m.captureReview, m.decisions, m.books.map((b) => readOf(b) && b.read?.at), agentsOf(m).approvals[3]?.inputs], after: [2], approval: { label: 'Review A · groups and conflicts', done: (m) => m.consolidated, route: 'consolidate' } },
+  6: { run: referenceMatcher, needs: (m) => needsCapture(m), inputs: (m) => (m.discovery ? matches({ ...m, matches: undefined }, m.discovery).map((x) => [x.comp.id, x.comp.kind, x.comp.role, x.comp.splitFrom, x.comp.variants.map((v) => v.role)]) : null), after: [5], approval: { label: 'Review B · confirm library matches', done: (m) => matchesLocked(m), route: 'components' } },
   12: { run: buildVerifier, needs: needsBuild, inputs: (m) => [m.discovery?.capturedAt, m.decisions, m.consolidated, m.edits, m.brands, m.evidence, m.books.map((b) => readOf(b) && b.read?.at)], after: [5] },
 };
 export const isBuilt = (id: AgentId) => !!IMPL[id];

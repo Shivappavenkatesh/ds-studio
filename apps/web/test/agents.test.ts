@@ -42,7 +42,7 @@ test('the registry lists all seventeen agents and the orchestrator, with a contr
     assert.equal(a.id, i);
     assert.ok(a.name && a.job && a.reads && a.produces && a.mustNever.length, `${a.name} has a full contract`);
   });
-  assert.deepEqual(A.AGENTS.filter((a) => A.isBuilt(a.id)).map((a) => a.id), [1, 2, 3, 5, 12]);
+  assert.deepEqual(A.AGENTS.filter((a) => A.isBuilt(a.id)).map((a) => a.id), [1, 2, 3, 5, 6, 12]);
   assert.ok(A.agentOf(3).aiSlots.length, 'reading picture pages is still marked as needing an AI model');
 });
 

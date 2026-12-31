@@ -64,7 +64,8 @@ import { MAX_UPLOADS } from './manualScreens.ts';
 import { agents as agentsView } from './agentScreens.ts';
 import { peopleUI, peopleView, type PeopleData } from './peopleScreens.ts';
 import { LEVELS, approvalOf, canApprove, canEdit, levelFor, roleOf, type Approval, type Person } from './roles.ts';
-import { agentOf, approveAgent, runAgent, runReady, type AgentId } from './agents.ts';
+import { agentOf, agentState, approveAgent, runAgent, runReady, type AgentId } from './agents.ts';
+import { decideLook, decideMatch, lockMatches, matches, reopenMatches, type Call, type LookChoice } from './matcher.ts';
 import { pdfText } from './pdfText.ts';
 import { bookLine, readBook } from './bookReader.ts';
 import { acceptOpenGaps, addUpload, decideGap, hasManual, manualOf, removeUpload, retagUpload, setSiteScope, startManual, togglePreset, withManual, type GapDecision } from './mvp.ts';
@@ -722,7 +723,7 @@ const itemApproval = (id: string): Approval => (id.startsWith('c-') ? 'gate3' : 
 /** The approvals an action records. */
 function approvalsOf(action: string, arg: string): Approval[] {
   switch (action) {
-    case 'agent-approve': case 'cr-lock': case 'confirm-consolidation': case 'approve-plan': return ['review'];
+    case 'agent-approve': case 'cr-lock': case 'confirm-consolidation': case 'approve-plan': case 'matches-lock': case 'matches-reopen': return ['review'];
     case 'decide': return [itemApproval(arg)];
     case 'approve-all': return ['gate1', 'gate3'];
     case 'doc-sign': return ['gate3'];
@@ -914,6 +915,23 @@ root.addEventListener('change', (e) => {
       render();
     }
     return;
+  }
+  if (p && isMvp(p) && p.mvp.discovery && (el.dataset.match || el.dataset.matchLook)) {
+    const m = p.mvp;
+    const d = p.mvp.discovery;
+    const why = blockedReason('matches-lock', '', p);
+    if (why) return void (toast(why), render());
+    const by = actor();
+    const [comp, role] = (el.dataset.matchLook ?? '').split('|');
+    const err = el.dataset.match
+      ? decideMatch(m, d, el.dataset.match, el.value as Call, by)
+      : el.value ? decideLook(m, d, comp as string, role as string, el.value as LookChoice, by) : null;
+    if (err) toast(err);
+    else {
+      p.updated = 'just now';
+      log(m, el.dataset.match ? `${by} called ${matches(m, d).find((x) => x.comp.id === el.dataset.match)?.comp.name ?? el.dataset.match} ${el.value} at Review B` : `${by} decided “${role}” at Review B`);
+    }
+    return render();
   }
   if (p && isMvp(p) && el.dataset.upload === 'shot') {
     const files = [...(el.files ?? [])];
@@ -1464,6 +1482,22 @@ root.addEventListener('click', (e) => {
       touched();
       return render();
     }
+    case 'matches-lock': {
+      if (!m.discovery) return;
+      if (agentState(m, 6).status === 'out-of-date') return toast('Run the reference matcher again first');
+      const err = lockMatches(m, m.discovery, actor());
+      if (err) return toast(err);
+      log(m, `${actor()} confirmed the library matches (Review B)`);
+      touched();
+      toast('Library matches confirmed');
+      return render();
+    }
+    case 'matches-reopen':
+      if (reopenMatches(m)) {
+        log(m, `${actor()} reopened Review B`);
+        touched();
+      }
+      return render();
     case 'confirm-consolidation': {
       if (!m.discovery || undecided(m, m.discovery).length) return toast('Decide every rarely used variant first');
       m.consolidated = true;
