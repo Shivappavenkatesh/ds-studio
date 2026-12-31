@@ -379,6 +379,8 @@ export interface MvpState {
   agents?: import('./agents.ts').AgentsState;
   /** Review B: the reference matcher's calls, as the designer settled them. */
   matches?: import('./matcher.ts').MatchesState;
+  /** Review B: the designer's yes or no to each Pre-built fill. */
+  fills?: import('./fills.ts').FillsState;
   proofReviews?: ProofReviews;
   delivered: boolean;
   log: { at: string; text: string }[];
@@ -648,10 +650,10 @@ export interface Component {
   libSpec?: string;
 }
 /** The proposed components once the capture review (renames, exclusions, additions) and keep/merge decisions are applied. */
-/** The proof components in this system: a found component they replace, or a named reviewer's request. */
+/** The library components in this system: a found component they replace, a named reviewer's request, or a Pre-built component the designer approved at Review B. */
 export const systemSpecs = (m: MvpState, d: Discovery): Spec[] => {
   const cs = components(m, d);
-  return SPECS.filter((s) => cs.some((c) => specFor(c) === s) || !!m.docs?.[s.id]?.request);
+  return SPECS.filter((s) => cs.some((c) => specFor(c) === s) || !!m.docs?.[s.id]?.request || m.fills?.decisions[`fill|add-${s.id}`]?.ok === true);
 };
 /** The review item a found component belongs to: its proof component's, if one replaces it. */
 export const itemOf = (c: Pick<Component, 'id' | 'kind' | 'role' | 'splitFrom' | 'libSpec'>) => `c-${specFor(c)?.id ?? c.id}`;

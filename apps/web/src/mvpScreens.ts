@@ -16,7 +16,7 @@ import { parityCheck, projectTokenChecks } from './parity.ts';
 import { currentVersion, deprecatedNames, draftRelease, unreleased } from './releases.ts';
 import { linkState, sendable, type GuestLink } from './guest.ts';
 import { when } from './guestPage.ts';
-import { reviewB } from './matchScreens.ts';
+import { reviewB, reviewBFills } from './matchScreens.ts';
 import { COVERS_LABEL, bookLine, notCovered } from './bookReader.ts';
 import type { Book, FigmaEdit, Origin } from './mvp.ts';
 import { tokens, countTokens, tokenChecks, tokenErrors } from './tokensExport.ts';
@@ -986,7 +986,7 @@ export function componentsList(p: MP): View {
   return {
     main: `<div><h2 class="t">Components</h2><p class="lead">${sys.length} of the ${SPECS.length} components are in this system, replacing ${covered} of ${d.variants.length} found variants. Open one to see what it replaces, its evidence and how it is built.</p></div>
     <div class="note info">${icon('sparkles', 16)}<span><b>Draft</b>: need recorded. <b>Candidate</b>: need, precedent and standard recorded. <b>Stable</b>: all four, with proof, and approved by its reviewer. <b>User-tested</b> is given only when real research is attached.</span></div>
-    ${reviewB(m, d)}
+    ${reviewB(m, d)}${reviewBFills(m, d)}
     ${componentsFigma(p)}${figmaEditsCard(p, (e) => e.item.startsWith('c-'), 'c-')}
     ${proofSection(p)}
     ${systemSection(p)}

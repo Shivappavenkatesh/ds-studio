@@ -65,6 +65,7 @@ import { agents as agentsView } from './agentScreens.ts';
 import { peopleUI, peopleView, type PeopleData } from './peopleScreens.ts';
 import { LEVELS, approvalOf, canApprove, canEdit, levelFor, roleOf, type Approval, type Person } from './roles.ts';
 import { agentOf, agentState, approveAgent, runAgent, runReady, type AgentId } from './agents.ts';
+import { PREBUILT, decideFill, fillBlock, fillStatus, fills } from './fills.ts';
 import { decideLook, decideMatch, lockMatches, matches, reopenMatches, type Call, type LookChoice } from './matcher.ts';
 import { pdfText } from './pdfText.ts';
 import { bookLine, readBook } from './bookReader.ts';
@@ -723,7 +724,7 @@ const itemApproval = (id: string): Approval => (id.startsWith('c-') ? 'gate3' : 
 /** The approvals an action records. */
 function approvalsOf(action: string, arg: string): Approval[] {
   switch (action) {
-    case 'agent-approve': case 'cr-lock': case 'confirm-consolidation': case 'approve-plan': case 'matches-lock': case 'matches-reopen': return ['review'];
+    case 'agent-approve': case 'cr-lock': case 'confirm-consolidation': case 'approve-plan': case 'matches-lock': case 'matches-reopen': case 'fill-ok': case 'fill-no': case 'fills-ok-all': return ['review'];
     case 'decide': return [itemApproval(arg)];
     case 'approve-all': return ['gate1', 'gate3'];
     case 'doc-sign': return ['gate3'];
@@ -1492,6 +1493,30 @@ root.addEventListener('click', (e) => {
       toast('Library matches confirmed');
       return render();
     }
+    case 'fill-ok':
+    case 'fill-no': {
+      if (!m.discovery) return;
+      const ok = t.dataset.action === 'fill-ok';
+      const note = (document.getElementById(`fn-${arg}`) as HTMLInputElement | null)?.value ?? '';
+      const err = decideFill(m, m.discovery, arg, ok, actor(), { note });
+      if (err) {
+        toast(err);
+        if (!ok) document.getElementById(`fn-${arg}`)?.focus();
+        return;
+      }
+      log(m, `${actor()} ${ok ? 'approved' : 'rejected'} the ${PREBUILT} fill ${arg.replace(/^fill\|/, '')}${ok ? '' : `: ${note.trim()}`}`);
+      touched();
+      return render();
+    }
+    case 'fills-ok-all': {
+      if (!m.discovery) return;
+      const open = fills(m, m.discovery).filter((f) => fillStatus(m, f) === 'open' || fillStatus(m, f) === 'changed');
+      if (!open.length || !confirm(`Approve all ${open.length} ${PREBUILT} fills still waiting? Each is recorded as approved by you.`)) return;
+      for (const f of open) decideFill(m, m.discovery, f.id, true, actor());
+      log(m, `${actor()} approved ${open.length} ${PREBUILT} fills`);
+      touched();
+      return render();
+    }
     case 'matches-reopen':
       if (reopenMatches(m)) {
         log(m, `${actor()} reopened Review B`);
@@ -1523,7 +1548,9 @@ root.addEventListener('click', (e) => {
     }
     case 'send': {
       const failing = failingFoundations(m, arg.split(','));
-      const ids = arg.split(',').filter((id) => id && !failing.includes(id));
+      const held = arg.split(',').filter((id) => id && !failing.includes(id) && fillBlock(m, m.discovery, id));
+      if (held.length) toast(fillBlock(m, m.discovery, held[0] as string) as string);
+      const ids = arg.split(',').filter((id) => id && !failing.includes(id) && !held.includes(id));
       if (failing.length) toast(`${failing.map((id) => items(m).find((i) => i.id === id)?.name ?? id).join(', ')} ${failing.length === 1 ? 'fails its' : 'fail their'} must-pass check: fix it before sending it for approval`);
       const k = sendForReview(m, ids);
       if (k) {
@@ -1543,6 +1570,7 @@ root.addEventListener('click', (e) => {
         document.getElementById(`cm-${id}`)?.focus();
         return;
       }
+      if (v === 'ok' && fillBlock(m, m.discovery, id)) return toast(fillBlock(m, m.discovery, id) as string);
       if (v === 'ok' && failingFoundations(m, [id]).length) return toast(`${it?.name ?? id} fails its must-pass check: it can’t be approved until it passes`);
       const block = v === 'ok' && m.discovery ? approvalBlock(m, m.discovery, id, it?.reviewer?.name ?? 'Reviewer') : null;
       if (block) return toast(block);
